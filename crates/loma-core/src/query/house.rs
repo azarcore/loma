@@ -53,7 +53,7 @@ pub fn opening_span(doc: &Document, opening: &ObjectKind) -> Option<OpeningSpan>
 /// `at` moved so an opening of `width` fits inside a segment of `len`, or
 /// None when it can't fit.
 pub fn clamp_at(len: f64, at: f64, width: f64) -> Option<f64> {
-    if !(width > 0.0) || width > len + 1e-6 {
+    if width.is_nan() || width <= 0.0 || width > len + 1e-6 {
         return None;
     }
     Some(at.clamp(width / 2.0, (len - width / 2.0).max(width / 2.0)))

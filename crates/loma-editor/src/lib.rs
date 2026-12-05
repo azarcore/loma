@@ -115,6 +115,7 @@ mod draw;
 pub mod garden;
 pub mod guides;
 pub mod handles;
+pub mod house;
 pub mod inspector;
 pub mod layers;
 pub mod library;
