@@ -552,4 +552,74 @@ mod tests {
         click(&mut s, Point::new(2500., 2000.), NO);
         assert_eq!(s.doc().objects.len(), 1);
     }
+
+    #[test]
+    fn moving_a_filled_room_moves_where_it_was_filled_from() {
+        let room = ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 1000., 1000.),
+            floor: loma_core::model::FloorFinish::Wood,
+            height: 2500.,
+            seed: Some(Point::new(500., 500.)),
+        };
+        let moved = crate::objects::translate_kind(&room, kurbo::Vec2::new(3000., 0.));
+        assert!(
+            matches!(moved, ObjectKind::Room { seed: Some(p), .. } if p == Point::new(3500., 500.))
+        );
+    }
+
+    #[test]
+    fn duplicating_a_door_or_a_wall_with_its_door() {
+        let mut s = state_with(vec![wall(&[(0., 0.), (6000., 0.)], false, 200.)]);
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(2000., 0.), NO);
+        s.set_tool(ToolKind::Select);
+        let (w, door) = (s.doc().objects[0].id, s.doc().objects[1].id);
+        s.selection = vec![door];
+        s.duplicate_selection(2);
+        let ats: Vec<f64> = kinds(&s, |k| matches!(k, ObjectKind::Opening { .. }))
+            .into_iter()
+            .map(|k| match k {
+                ObjectKind::Opening { at, .. } => *at,
+                _ => 0.,
+            })
+            .collect();
+        assert_eq!(ats.len(), 2);
+        assert_ne!(ats[0], ats[1], "the copy sits beside the original");
+        // wall and door together: the copy's door is on the copied wall
+        s.selection = vec![w, door];
+        s.duplicate_selection(3);
+        let new_wall = s
+            .selection
+            .iter()
+            .copied()
+            .find(|id| matches!(s.doc().object(*id).unwrap().kind, ObjectKind::Wall { .. }))
+            .unwrap();
+        let new_door = s
+            .selection
+            .iter()
+            .copied()
+            .find(|id| {
+                matches!(
+                    s.doc().object(*id).unwrap().kind,
+                    ObjectKind::Opening { .. }
+                )
+            })
+            .unwrap();
+        assert!(
+            matches!(s.doc().object(new_door).unwrap().kind, ObjectKind::Opening { wall, at, .. } if wall == new_wall && at == 2000.)
+        );
+    }
+
+    #[test]
+    fn aligning_a_wall_with_its_door_ignores_the_door() {
+        let mut s = state_with(vec![wall(&[(5000., 1000.), (9000., 1000.)], false, 200.)]);
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(7000., 1000.), NO);
+        s.selection = s.doc().objects.iter().map(|o| o.id).collect();
+        s.align_selection(crate::layers::Align::Left, 2);
+        assert_eq!(
+            s.doc().objects[0].kind,
+            wall(&[(5000., 1000.), (9000., 1000.)], false, 200.)
+        );
+    }
 }

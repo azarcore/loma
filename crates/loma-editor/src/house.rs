@@ -56,17 +56,45 @@ fn nearest_on(a: Point, b: Point, p: Point) -> (f64, f64) {
 /// (wall, segment, distance along it to the opening's centre), clamped to the
 /// segment. None if no wall is near or the segment is too short.
 pub fn place_on_wall(doc: &Document, p: Point, width: f64) -> Option<(ObjectId, usize, f64)> {
-    let mut best: Option<(f64, ObjectId, usize, f64, f64)> = None;
-    for (id, segs, thickness, _) in walls(doc) {
-        for (i, (a, b)) in segs.iter().enumerate() {
+    let mut best: Option<(f64, ObjectId, usize, f64)> = None;
+    for o in &doc.objects {
+        let ObjectKind::Wall {
+            shape, thickness, ..
+        } = &o.kind
+        else {
+            continue;
+        };
+        for (i, (a, b)) in segments(shape).iter().enumerate() {
             let (dist, along) = nearest_on(*a, *b, p);
             if dist <= thickness / 2.0 + PLACE_REACH && best.is_none_or(|bst| dist < bst.0) {
-                best = Some((dist, id, i, along, a.distance(*b)));
+                best = Some((dist, o.id, i, along));
             }
         }
     }
-    let (_, id, seg, along, len) = best?;
-    Some((id, seg, clamp_at(len, along, width)?))
+    let (_, id, seg, along) = best?;
+    Some((id, seg, fit_on_wall(doc, id, seg, along, width)?))
+}
+
+/// `at` moved so an opening of `width` fits on segment `seg` of `wall`,
+/// clear of the wall's own corners (half its thickness at each corner end).
+pub fn fit_on_wall(doc: &Document, wall: ObjectId, seg: usize, at: f64, width: f64) -> Option<f64> {
+    let ObjectKind::Wall {
+        shape, thickness, ..
+    } = &doc.objects.iter().find(|o| o.id == wall)?.kind
+    else {
+        return None;
+    };
+    let (a, b) = shape.edge_ends(seg)?;
+    let n = shape.edge_count();
+    let half = thickness.max(0.0) / 2.0;
+    let m0 = if seg > 0 || shape.closed { half } else { 0.0 };
+    let m1 = if seg + 1 < n || shape.closed {
+        half
+    } else {
+        0.0
+    };
+    let len = a.distance(b) - m0 - m1;
+    Some(m0 + clamp_at(len, at - m0, width)?)
 }
 
 /// The plan and 3D colour of a floor finish.
@@ -175,13 +203,25 @@ pub fn fill_room(doc: &Document, seed: Point) -> Option<Shape> {
         )
     };
     // a wall at least a cell thick on the raster, so thin walls never leak
-    let grow = (cell * 0.75 - slabs.iter().map(|s| s.half).fold(f64::MAX, f64::min)).max(0.0);
-    let blocked: Vec<bool> = (0..rows * cols)
-        .map(|i| {
-            let p = centre(i % cols, i / cols);
-            slabs.iter().any(|s| s.contains(p, grow.min(cell)))
-        })
-        .collect();
+    let grow = (cell * 0.75 - slabs.iter().map(|s| s.half).fold(f64::MAX, f64::min))
+        .max(0.0)
+        .min(cell);
+    // each wall marks only the cells under it
+    let mut blocked = vec![false; rows * cols];
+    for s in &slabs {
+        let b = s.bounds().inflate(grow, grow);
+        let c0 = (((b.x0 - origin.x) / cell).floor().max(0.0) as usize).min(cols - 1);
+        let c1 = (((b.x1 - origin.x) / cell).ceil().max(0.0) as usize).min(cols - 1);
+        let r0 = (((b.y0 - origin.y) / cell).floor().max(0.0) as usize).min(rows - 1);
+        let r1 = (((b.y1 - origin.y) / cell).ceil().max(0.0) as usize).min(rows - 1);
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                if !blocked[r * cols + c] && s.contains(centre(c, r), grow) {
+                    blocked[r * cols + c] = true;
+                }
+            }
+        }
+    }
     let sc = ((seed.x - origin.x) / cell) as usize;
     let sr = ((seed.y - origin.y) / cell) as usize;
     if sc >= cols || sr >= rows || blocked[sr * cols + sc] {
@@ -387,10 +427,8 @@ pub fn slide_opening(doc: &Document, kind: &ObjectKind, delta: Vec2) -> ObjectKi
     } = &mut out
         && let Some((a, b)) = segment_ends(doc, *wall, *segment)
     {
-        let len = a.distance(b);
-        let dir = (b - a) / len.max(1e-9);
-        let current = clamp_at(len, *at, *width).unwrap_or(*at);
-        if let Some(new) = clamp_at(len, current + delta.dot(dir), *width) {
+        let dir = (b - a) / a.distance(b).max(1e-9);
+        if let Some(new) = fit_on_wall(doc, *wall, *segment, *at + delta.dot(dir), *width) {
             *at = new;
         }
     }
@@ -673,7 +711,7 @@ mod tests {
         // near the top-right corner, on the top segment
         let (id, seg, at) = place_on_wall(&d, Point::new(4950., 50.), 800.).unwrap();
         assert_eq!((id, seg), (w, 0));
-        assert_eq!(at, 4600.);
+        assert_eq!(at, 4450.); // clear of the corner wall (half its 300 mm)
         assert_eq!(place_on_wall(&d, Point::new(2500., 2000.), 800.), None);
     }
 
@@ -789,5 +827,42 @@ mod tests {
         add(&mut d, tall);
         add(&mut d, wall(&[(9000., 0.), (9000., 4000.)], false, 100.));
         assert_eq!(default_room_height(&d, &r), 2700.);
+    }
+
+    #[test]
+    fn a_door_at_a_corner_stays_clear_of_the_other_wall() {
+        let mut d = Document::new("g", 0);
+        add(&mut d, outer());
+        let (_, seg, at) = place_on_wall(&d, Point::new(30., 30.), 800.).unwrap();
+        // the corner's other wall takes 150 mm of the centreline
+        assert_eq!((seg, at), (0, 550.));
+        let (_, seg, at) = place_on_wall(&d, Point::new(4990., 10.), 800.).unwrap();
+        assert_eq!((seg, at), (0, 4450.));
+        // an open wall's free end needs no margin
+        let mut d = Document::new("g", 0);
+        add(&mut d, wall(&[(0., 0.), (4000., 0.)], false, 300.));
+        assert_eq!(
+            place_on_wall(&d, Point::new(10., 0.), 800.).unwrap().2,
+            400.
+        );
+    }
+
+    #[test]
+    fn filling_a_room_in_a_big_plan_is_quick() {
+        let mut d = Document::new("g", 0);
+        add(&mut d, outer());
+        // a long garden wall far away and many short walls make a 60 m extent
+        add(
+            &mut d,
+            wall(&[(0., 50_000.), (60_000., 50_000.)], false, 200.),
+        );
+        for i in 0..80 {
+            let x = 10_000. + i as f64 * 600.;
+            add(&mut d, wall(&[(x, 20_000.), (x, 21_000.)], false, 100.));
+        }
+        let t = std::time::Instant::now();
+        assert!(fill_room(&d, Point::new(2500., 2000.)).is_some());
+        let ms = t.elapsed().as_millis();
+        assert!(ms < 1500, "took {ms} ms");
     }
 }

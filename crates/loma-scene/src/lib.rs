@@ -12,7 +12,6 @@ use loma_core::geometry::Point;
 use loma_core::model::{
     AreaType, Color, Document, LinearKind, Object, ObjectKind, PlantCategory, PlantSymbol,
 };
-use loma_editor::objects::object_bounds;
 use loma_editor::render::default_style;
 
 pub use surfaces::flat_polygon;
@@ -228,7 +227,7 @@ pub fn build(doc: &Document) -> Scene {
         ) {
             continue;
         }
-        let b = object_bounds(&o.kind);
+        let b = loma_editor::objects::object_bounds_in(doc, &o.kind);
         bounds = Some(bounds.map_or(b, |a| a.union(b)));
         // the plot is the ground itself: it stays at the bottom, unstacked
         let flat = matches!(o.kind, ObjectKind::Area { .. } | ObjectKind::Path { .. });

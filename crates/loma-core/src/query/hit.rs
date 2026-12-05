@@ -26,7 +26,9 @@ pub(crate) fn object_shape(kind: &ObjectKind) -> Option<&Shape> {
         ObjectKind::PlotBoundary { shape }
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
-        | ObjectKind::Linear { shape, .. } => Some(shape),
+        | ObjectKind::Linear { shape, .. }
+        | ObjectKind::Wall { shape, .. }
+        | ObjectKind::Room { shape, .. } => Some(shape),
         ObjectKind::Structure { footprint, .. } => Some(footprint),
         _ => None,
     }

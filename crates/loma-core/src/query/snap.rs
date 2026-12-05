@@ -48,6 +48,11 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
         let vertices = objects.iter().flat_map(|o| match &o.kind {
             ObjectKind::Plant { position, .. } => vec![*position],
             ObjectKind::Dimension { from, to, .. } => vec![*from, *to],
+            ObjectKind::Furniture { .. } => o
+                .kind
+                .furniture_corners()
+                .map(Vec::from)
+                .unwrap_or_default(),
             kind => object_shape(kind).map(|s| s.vertices()).unwrap_or_default(),
         });
         if let Some(v) = closest(vertices, p, settings.radius) {
@@ -61,6 +66,10 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
                 let line = Line::new(*from, *to);
                 Some(line.eval(line.nearest(p, 1e-6).t))
             }
+            ObjectKind::Furniture { .. } => o
+                .kind
+                .furniture_corners()
+                .map(|c| crate::geometry::Shape::polyline(&c, true).nearest_point(p)),
             kind => object_shape(kind).map(|s| s.nearest_point(p)),
         });
         if let Some(e) = closest(edges, p, settings.radius) {
@@ -99,6 +108,40 @@ mod tests {
     use crate::geometry::Shape;
     use crate::model::{AreaType, ObjectKind};
     use crate::query::test_util::doc_with;
+
+    #[test]
+    fn house_walls_and_furniture_snap() {
+        let d = doc_with(vec![
+            ObjectKind::Wall {
+                shape: Shape::polyline(&[Point::new(0., 0.), Point::new(4000., 0.)], false),
+                thickness: 300.,
+                height: 2500.,
+            },
+            ObjectKind::Furniture {
+                catalog_id: "x".into(),
+                center: Point::new(8000., 0.),
+                width: 2000.,
+                depth: 1000.,
+                height: 800.,
+                rotation: 90.,
+            },
+        ]);
+        let s = SnapSettings {
+            grid: None,
+            objects: true,
+            radius: 100.,
+        };
+        assert_eq!(
+            snap(&d, Point::new(4040., 30.), &s, &[]).point,
+            Point::new(4000., 0.)
+        );
+        let e = snap(&d, Point::new(2000., 60.), &s, &[]);
+        assert_eq!((e.kind, e.point), (SnapKind::Edge, Point::new(2000., 0.)));
+        // a turned piece's corner
+        let c = snap(&d, Point::new(8540., 1030.), &s, &[]);
+        assert_eq!(c.kind, SnapKind::Vertex);
+        assert!(c.point.distance(Point::new(8500., 1000.)) < 1e-6, "{c:?}");
+    }
 
     #[test]
     fn snap_priority_vertex_edge_grid() {

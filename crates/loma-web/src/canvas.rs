@@ -752,7 +752,7 @@ pub fn Canvas() -> impl IntoView {
                 return None; // hide while dragging
             }
             let mm = s.viewport.px_to_mm(1.0);
-            let b = loma_editor::objects::object_bounds(&o.kind);
+            let b = loma_editor::objects::object_bounds_in(s.doc(), &o.kind);
             // sit above the rotate handle when there is one
             let lift = if s.handles().iter().any(|h| h.kind == HandleKind::Rotate) { 30.0 } else { 0.0 };
             let detail = match &o.kind {

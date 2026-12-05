@@ -436,7 +436,7 @@ pub async fn export_image(state: RwSignal<EditorState>, png: bool) {
             .doc()
             .objects
             .iter()
-            .map(|o| loma_editor::objects::object_bounds(&o.kind))
+            .map(|o| loma_editor::objects::object_bounds_in(s.doc(), &o.kind))
             .reduce(|a, b| a.union(b));
         (s.doc().name.clone(), b, s.doc().north)
     });

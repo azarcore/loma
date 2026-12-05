@@ -10,6 +10,13 @@ use crate::strings::{EN, kind_label};
 /// A copy of `kind` with every point moved by `d`.
 pub fn translate_kind(kind: &ObjectKind, d: Vec2) -> ObjectKind {
     let mut k = kind.clone();
+    // a filled room is filled again from where it was filled: that moves too
+    if let ObjectKind::Room {
+        seed: Some(seed), ..
+    } = &mut k
+    {
+        *seed += d;
+    }
     match &mut k {
         ObjectKind::PlotBoundary { shape }
         | ObjectKind::Area { shape, .. }

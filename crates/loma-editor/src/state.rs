@@ -391,14 +391,33 @@ impl EditorState {
         let Some(top) = originals.iter().filter_map(|o| doc.index_of(o.id)).max() else {
             return;
         };
+        let new_ids: std::collections::HashMap<ObjectId, ObjectId> =
+            originals.iter().map(|o| (o.id, ObjectId::new())).collect();
         let copies: Vec<Object> = originals
             .into_iter()
-            .map(|o| Object {
-                id: ObjectId::new(),
-                kind: translate_kind(&o.kind, DUPLICATE_OFFSET),
-                revision: 0,
-                locked: false,
-                ..o
+            .map(|o| {
+                let kind = match &o.kind {
+                    // a door copied with its wall goes on the copied wall;
+                    // copied alone, it goes beside the original on the same wall
+                    ObjectKind::Opening { wall, .. } => match new_ids.get(wall) {
+                        Some(copy) => {
+                            let mut k = o.kind.clone();
+                            if let ObjectKind::Opening { wall, .. } = &mut k {
+                                *wall = *copy;
+                            }
+                            k
+                        }
+                        None => crate::house::slide_opening(doc, &o.kind, DUPLICATE_OFFSET),
+                    },
+                    k => translate_kind(k, DUPLICATE_OFFSET),
+                };
+                Object {
+                    id: new_ids[&o.id],
+                    kind,
+                    revision: 0,
+                    locked: false,
+                    ..o
+                }
             })
             .collect();
         let ids: Vec<ObjectId> = copies.iter().map(|o| o.id).collect();
