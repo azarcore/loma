@@ -6,10 +6,19 @@ use serde_json::Value;
 use crate::model::{Document, PlantDef};
 
 /// Version of the JSON save format written by this build.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
-/// Files without house objects are written as version 1, so older apps still open them.
-const GARDEN_ONLY_VERSION: u32 = 1;
+/// The oldest version that can hold `doc`, so older apps still open files
+/// that don't use newer things: 1 for a garden, 2 with a house, 3 with sensors.
+fn needed_version(doc: &Document) -> u32 {
+    if doc.has_sensors() {
+        3
+    } else if doc.has_house() {
+        2
+    } else {
+        1
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -36,11 +45,8 @@ pub fn to_json(doc: &Document) -> Result<String, SaveError> {
     if !doc.is_finite() {
         return Err(SaveError::NonFinite);
     }
-    if doc.has_house() {
-        return serde_json::to_string_pretty(doc).map_err(|e| SaveError::Serialize(e.to_string()));
-    }
     let mut value = serde_json::to_value(doc).map_err(|e| SaveError::Serialize(e.to_string()))?;
-    value["schema_version"] = GARDEN_ONLY_VERSION.into();
+    value["schema_version"] = needed_version(doc).into();
     serde_json::to_string_pretty(&value).map_err(|e| SaveError::Serialize(e.to_string()))
 }
 
@@ -169,6 +175,7 @@ pub fn from_json(s: &str) -> Result<Document, LoadError> {
 type Migration = fn(Value) -> Result<Value, LoadError>;
 const MIGRATIONS: &[Migration] = &[
     // 1 → 2: house objects added; nothing in a version 1 file changes
+    Ok, // 2 → 3: sensors added; nothing in a version 2 file changes
     Ok,
 ];
 

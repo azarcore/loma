@@ -68,6 +68,7 @@ pub fn inspector_fields(kind: &ObjectKind) -> Vec<Field> {
             ..
         } => vec![Name, Width, Sill, Head],
         ObjectKind::Room { .. } => vec![Name, Height],
+        ObjectKind::Sensor { .. } => vec![Name],
         ObjectKind::Furniture { .. } => vec![Name, Width, Depth, Height, Rotation],
     }
 }
@@ -147,7 +148,9 @@ pub fn measures(doc: &Document, object: &Object, units: UnitSystem) -> Vec<(&'st
         ObjectKind::Wall { shape, .. } => {
             vec![(EN.measure_length, format_length(shape.length(), units))]
         }
-        ObjectKind::Opening { .. } | ObjectKind::Furniture { .. } => Vec::new(),
+        ObjectKind::Opening { .. } | ObjectKind::Furniture { .. } | ObjectKind::Sensor { .. } => {
+            Vec::new()
+        }
     }
 }
 

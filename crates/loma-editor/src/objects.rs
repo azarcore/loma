@@ -28,6 +28,7 @@ pub fn translate_kind(kind: &ObjectKind, d: Vec2) -> ObjectKind {
             footprint: shape, ..
         } => *shape = shape.translated(d),
         ObjectKind::Plant { position, .. }
+        | ObjectKind::Sensor { position, .. }
         | ObjectKind::Label { position, .. }
         | ObjectKind::Furniture {
             center: position, ..
@@ -58,6 +59,7 @@ pub fn object_bounds(kind: &ObjectKind) -> Rect {
             position, spread, ..
         } => around(*position, spread / 2.0),
         ObjectKind::Label { position, size, .. } => around(*position, *size),
+        ObjectKind::Sensor { position, .. } => around(*position, loma_core::query::SENSOR_RADIUS),
         ObjectKind::Dimension { from, to, offset } => {
             let (a, b) = dimension_line(*from, *to, *offset);
             Rect::from_points(*from, *to).union_pt(a).union_pt(b)
@@ -112,7 +114,9 @@ pub fn object_vertices(kind: &ObjectKind) -> Vec<Point> {
         | ObjectKind::Structure {
             footprint: shape, ..
         } => shape.vertices(),
-        ObjectKind::Plant { position, .. } | ObjectKind::Label { position, .. } => vec![*position],
+        ObjectKind::Plant { position, .. }
+        | ObjectKind::Label { position, .. }
+        | ObjectKind::Sensor { position, .. } => vec![*position],
         ObjectKind::Dimension { from, to, .. } => vec![*from, *to],
         ObjectKind::Furniture { .. } => kind.furniture_corners().map(Vec::from).unwrap_or_default(),
         ObjectKind::Opening { .. } => Vec::new(),

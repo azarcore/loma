@@ -20,6 +20,9 @@ pub fn dimension_line(from: Point, to: Point, offset: f64) -> (Point, Point) {
     (from + normal * offset, to + normal * offset)
 }
 
+/// How close (mm) a click must be to a sensor's pin to pick it.
+pub const SENSOR_RADIUS: f64 = 250.0;
+
 /// The shape an object is drawn from, if it has one.
 pub(crate) fn object_shape(kind: &ObjectKind) -> Option<&Shape> {
     match kind {
@@ -49,6 +52,7 @@ fn hits(doc: &Document, object: &Object, p: Point, tol: f64) -> bool {
             position, spread, ..
         } => position.distance(p) <= spread / 2.0 + tol,
         ObjectKind::Label { position, size, .. } => position.distance(p) <= size + tol,
+        ObjectKind::Sensor { position, .. } => position.distance(p) <= SENSOR_RADIUS + tol,
         ObjectKind::Dimension { from, to, offset } => {
             let (a, b) = dimension_line(*from, *to, *offset);
             segment_distance(a, b, p) <= tol

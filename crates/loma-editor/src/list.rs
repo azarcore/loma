@@ -121,7 +121,8 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             ObjectKind::Structure { kind, .. } => {
                 *structures.entry(structure_order(*kind)).or_default() += 1.0;
             }
-            ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => {}
+            ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
+            }
             ObjectKind::Room { shape, floor, .. } => {
                 let a = pos(crate::house::room_area(shape));
                 rooms.push((format!("room:{}", o.id.0), o.name.clone(), a, *floor));

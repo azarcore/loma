@@ -160,6 +160,13 @@ impl Document {
         self.objects.iter().any(|o| o.kind.is_house())
     }
 
+    /// True when sensors are placed on the plan.
+    pub fn has_sensors(&self) -> bool {
+        self.objects
+            .iter()
+            .any(|o| matches!(o.kind, super::ObjectKind::Sensor { .. }))
+    }
+
     /// Fix a document that came from outside (a file, storage): give it a
     /// layer if it has none, move objects on missing layers to the first
     /// layer, and drop openings whose wall segment is gone. Returns true when

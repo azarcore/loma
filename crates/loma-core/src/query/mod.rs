@@ -5,7 +5,8 @@ mod house;
 mod snap;
 
 pub use hit::{
-    dimension_line, hit_test, hit_test_selectable, hit_test_selectable_where, hit_test_where,
+    SENSOR_RADIUS, dimension_line, hit_test, hit_test_selectable, hit_test_selectable_where,
+    hit_test_where,
 };
 pub use house::{OpeningSpan, clamp_at, opening_span};
 pub use snap::{SnapKind, SnapResult, SnapSettings, snap, snap_angle};

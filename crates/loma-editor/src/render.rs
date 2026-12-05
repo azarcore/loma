@@ -74,6 +74,7 @@ pub fn style_class(kind: &ObjectKind) -> &'static str {
         ObjectKind::Opening { .. } => "opening",
         ObjectKind::Room { .. } => "room",
         ObjectKind::Furniture { .. } => "furniture",
+        ObjectKind::Sensor { .. } => "sensor",
     }
 }
 
@@ -124,7 +125,9 @@ pub fn default_style(kind: &ObjectKind) -> (Option<Color>, Option<Color>) {
             };
             (Some(fill), Some(edge))
         }
-        ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => (None, Some(INK)),
+        ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
+            (None, Some(INK))
+        }
         // drawn by the house renderer
         ObjectKind::Wall { .. }
         | ObjectKind::Opening { .. }
@@ -181,6 +184,14 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
             r: spread / 2.0,
             symbol: *symbol,
             category: *category,
+        },
+        ObjectKind::Sensor { position, .. } => RenderShape::Path {
+            d: kurbo::Shape::to_path(
+                &kurbo::Circle::new(*position, loma_core::query::SENSOR_RADIUS / 2.0),
+                0.5,
+            )
+            .to_svg(),
+            closed: true,
         },
         ObjectKind::Label {
             position,
@@ -275,6 +286,8 @@ fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
             ObjectKind::Wall { .. } | ObjectKind::Room { .. } | ObjectKind::Furniture { .. } => {
                 items.extend(crate::house_plan::items(doc, o, selected))
             }
+            // pins with live readings: drawn by the app (Task 7)
+            ObjectKind::Sensor { .. } => {}
             // drawn last, over the walls they cut through
             ObjectKind::Opening { .. } => openings.push((o, selected)),
             ObjectKind::Dimension { from, to, offset } => {

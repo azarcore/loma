@@ -158,7 +158,7 @@ fn version_1_and_2_load() {
     let v2 = to_json(&d).unwrap();
     assert_eq!(from_json(&v2).unwrap(), d);
     let mut v: serde_json::Value = serde_json::from_str(&v2).unwrap();
-    v["schema_version"] = 3.into();
+    v["schema_version"] = 4.into();
     assert!(from_json(&v.to_string()).is_err());
 }
 

@@ -46,7 +46,9 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
             .filter(|o| !exclude.contains(&o.id) && doc.layer(o.layer).is_some_and(|l| l.visible))
             .collect();
         let vertices = objects.iter().flat_map(|o| match &o.kind {
-            ObjectKind::Plant { position, .. } => vec![*position],
+            ObjectKind::Plant { position, .. } | ObjectKind::Sensor { position, .. } => {
+                vec![*position]
+            }
             ObjectKind::Dimension { from, to, .. } => vec![*from, *to],
             ObjectKind::Furniture { .. } => o
                 .kind

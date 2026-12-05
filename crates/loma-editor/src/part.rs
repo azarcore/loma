@@ -16,7 +16,7 @@ pub enum Part {
 /// both; everything else to the garden.
 pub fn in_part(kind: &ObjectKind, part: Part) -> bool {
     match kind {
-        ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => true,
+        ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => true,
         k if k.is_house() => part == Part::House,
         _ => part == Part::Garden,
     }

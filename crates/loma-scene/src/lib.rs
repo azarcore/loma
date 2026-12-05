@@ -294,7 +294,9 @@ pub fn build(doc: &Document) -> Scene {
                 plants.push(o); // placed once every bed is known
                 continue;
             }
-            ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => continue,
+            ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
+                continue;
+            }
             ObjectKind::Wall { .. } => {
                 house::add_wall(&mut mb, doc, o);
                 Some((SurfaceKind::HouseWall, own_color(o, house::WALL_COLOR)))

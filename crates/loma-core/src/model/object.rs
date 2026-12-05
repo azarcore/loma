@@ -171,6 +171,14 @@ pub enum ObjectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         seed: Option<Point>,
     },
+    /// A sensor placed where it really is; `device` is its id on the Loma Hub
+    /// and `reading` the reading its pin shows (None: the default one).
+    Sensor {
+        device: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reading: Option<String>,
+        position: Point,
+    },
     /// A piece of furniture: a `width` × `depth` box turned by `rotation`
     /// degrees (clockwise on the plan) about its centre.
     Furniture {
@@ -237,6 +245,7 @@ impl ObjectKind {
                 seed,
                 ..
             } => shape.is_finite() && height.is_finite() && seed.as_ref().is_none_or(pt),
+            ObjectKind::Sensor { position, .. } => pt(position),
             ObjectKind::Furniture {
                 center,
                 width,
