@@ -339,6 +339,14 @@
         font-size: 0.92em;
       }
 
+      /* a code block inside a list item keeps its own dark look */
+      pre code {
+        background: none;
+        padding: 0;
+        border-radius: 0;
+        font-size: inherit;
+      }
+
       .ui {
         font-weight: 600;
         white-space: nowrap;
@@ -427,13 +435,14 @@
       <main>
         <h1>Connect your garden</h1>
         <p class="lede">
-          Loma works on its own. Add a Loma Hub at home and Loma can read your
-          sensors, run your watering and lights, and show you how things are
-          while you're away.
+          Loma works on its own. Add a Loma Hub at home and Loma reads your
+          sensors and shows them on the plan, even while you're away. Watering
+          and lights come next.
         </p>
         <p class="planned">
-          This is the planned setup, shared for feedback. Loma Hub isn't
-          available yet, so the downloads and links below don't work today.
+          Loma Hub 0.1 shows your sensors on the plan. Automations, like
+          watering when a bed is dry, and a ready-made Raspberry Pi card are
+          coming; the parts of this guide about them are marked.
         </p>
 
         <figure class="scene" aria-label="A sensor in a bed sends readings to the Loma Hub at home; your phone reaches the Hub from anywhere.">
@@ -466,7 +475,7 @@
           </svg>
           <figcaption class="caption">
             <span><strong>Sensors on your plan</strong>where they are in the garden or home</span>
-            <span><strong>Loma Hub at home</strong>runs your automations, always on</span>
+            <span><strong>Loma Hub at home</strong>keeps your readings, always on</span>
             <span><strong>You, anywhere</strong>check in and take over from your phone</span>
           </figcaption>
         </figure>
@@ -491,17 +500,23 @@
             <div class="panel" id="on-pi" role="tabpanel" aria-labelledby="tab-pi">
               <ol>
                 <li>On your computer, install <a href="https://www.raspberrypi.com/software/">Raspberry Pi Imager</a>.</li>
-                <li>Choose your Pi, then <span class="ui">Choose OS</span>, <span class="ui">Use custom</span>, and pick the <a href="#">Loma Hub image</a>.</li>
-                <li>In the settings, enter your Wi-Fi name and password, and write the card.</li>
-                <li>Put the card in the Pi and plug in the power. Give it about three minutes.</li>
+                <li>Choose your Pi and <span class="ui">Raspberry Pi OS Lite (64-bit)</span>. In the settings, give it a name (say <code>garden</code>), turn on SSH, and enter your Wi-Fi name and password. Write the card.</li>
+                <li>Put the card in the Pi and plug in the power. After a few minutes, connect from your computer with <code>ssh garden.local</code>.</li>
+                <li>Install Docker, then start the Hub:
+                  <pre><code>curl -fsSL https://get.docker.com | sudo sh
+sudo docker run -d --name loma-hub --restart unless-stopped \
+  --network host -v loma-hub:/data \
+  ghcr.io/azarcore/loma-hub:latest</code></pre>
+                </li>
               </ol>
+              <p class="tip">Coming: a ready-made Loma Hub card, so you won't need these commands.</p>
             </div>
             <div class="panel" id="on-docker" role="tabpanel" aria-labelledby="tab-docker" hidden>
               <p>On any computer that stays on and has Docker, run:</p>
               <pre><code>docker run -d --name loma-hub --restart unless-stopped \
   --network host -v loma-hub:/data \
   ghcr.io/azarcore/loma-hub:latest</code></pre>
-              <p>It starts again by itself when the computer restarts.</p>
+              <p>It starts again by itself when the computer restarts. Use a Linux computer for real sensors: with Docker on a Mac or Windows computer, devices on your Wi-Fi may not reach the Hub, so it's for trying Loma with demo sensors.</p>
             </div>
           </li>
 
@@ -509,8 +524,8 @@
             <h3>Open your Hub <span class="time">1 min</span></h3>
             <p>
               On a phone or computer on your home Wi-Fi, go to
-              <a href="http://loma-hub.local:7811">loma-hub.local:7811</a> on a
-              Raspberry Pi, or the computer's address followed by
+              <code>garden.local:7811</code> on a
+              Raspberry Pi (with the name you gave it), or the computer's address followed by
               <code>:7811</code> with Docker (on that computer itself,
               <a href="http://localhost:7811">localhost:7811</a>). You'll see
               your Hub's page with a pairing code.
@@ -548,7 +563,7 @@
           </li>
 
           <li class="step">
-            <h3>Make your first automation <span class="time">2 min</span></h3>
+            <h3>Make your first automation <span class="time">coming</span></h3>
             <p>
               Select a bed, choose <span class="ui">Automate</span>, then
               <span class="ui">Water when dry</span>. Pick the valve that waters it.
@@ -556,12 +571,13 @@
               skips watering when rain is on the way.
             </p>
             <p>Your Hub runs it from now on, even when Loma is closed.</p>
+            <p class="tip">This step comes with the next Loma Hub. Until then, your sensors show on the plan with their history.</p>
           </li>
         </ol>
 
         <h2 id="away">When you're away</h2>
         <div class="away">
-          <p>Open Loma on your phone with Tailscale on. You'll see your garden and home as they are right now, and you can water, switch lights or pause an automation.</p>
+          <p>Open Loma on your phone with Tailscale on. You'll see your garden and home as they are right now: every sensor's latest reading and its history. Switching devices and automations come next.</p>
           <p>If your home internet goes down, your Hub keeps running everything at home and keeps the history, so you can see what happened once it's back.</p>
         </div>
 
@@ -576,7 +592,7 @@
         </details>
         <details>
           <summary>I moved house or changed Wi-Fi</summary>
-          <p>Write the card again with the new Wi-Fi details in Raspberry Pi Imager. Your devices, automations and history stay on the Hub.</p>
+          <p>On a Raspberry Pi, connect it by cable to the new router, or write the card again with the new Wi-Fi details and start the Hub again with the same command. Your devices, pairings and history stay in the Hub's data (the <code>loma-hub</code> volume) as long as you keep it.</p>
         </details>
 
         <p class="under">
