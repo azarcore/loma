@@ -3,6 +3,7 @@
 //! plant instances and a starting camera. No graphics library here, so it is
 //! tested natively; `loma-3d` draws it.
 
+mod house;
 mod lines;
 mod surfaces;
 
@@ -35,6 +36,9 @@ pub enum SurfaceKind {
     Wall,
     Hedge,
     Structure,
+    HouseWall,
+    Floor,
+    Furniture,
 }
 
 /// Triangles with one normal per vertex (flat shaded), in metres.
@@ -188,6 +192,11 @@ fn area_kind(t: AreaType) -> SurfaceKind {
 }
 
 /// The fill colour used in 2D (the object's own, else the palette's).
+/// The object's own fill colour, else `color` (the plan's ink colours don't apply).
+fn own_color(o: &Object, color: Color) -> Rgba {
+    rgba(o.style.fill.unwrap_or(color))
+}
+
 pub(crate) fn fill_color(o: &Object, fallback: Color) -> Rgba {
     let (fill, stroke) = default_style(&o.kind);
     rgba(
@@ -287,11 +296,20 @@ pub fn build(doc: &Document) -> Scene {
                 continue;
             }
             ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => continue,
-            // built by the house module (Task 5)
-            ObjectKind::Wall { .. }
-            | ObjectKind::Opening { .. }
-            | ObjectKind::Room { .. }
-            | ObjectKind::Furniture { .. } => continue,
+            ObjectKind::Wall { .. } => {
+                house::add_wall(&mut mb, doc, o);
+                Some((SurfaceKind::HouseWall, own_color(o, house::WALL_COLOR)))
+            }
+            ObjectKind::Room { shape, floor, .. } => house::add_floor(&mut mb, shape).map(|_| {
+                (
+                    SurfaceKind::Floor,
+                    own_color(o, loma_editor::house::floor_color(*floor)),
+                )
+            }),
+            ObjectKind::Furniture { .. } => house::add_furniture(&mut mb, &o.kind)
+                .map(|_| (SurfaceKind::Furniture, own_color(o, house::FURNITURE_COLOR))),
+            // cut into their walls
+            ObjectKind::Opening { .. } => continue,
         };
         match built {
             Some((kind, color)) if !mb.is_empty() => scene.meshes.push(mb.finish(kind, color)),

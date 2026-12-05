@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use kurbo::Vec2;
 use loma_core::command::Command;
 use loma_core::geometry::{Point, Shape};
-use loma_core::model::{Document, ObjectId, ObjectKind};
+use loma_core::model::{Color, Document, FloorFinish, ObjectId, ObjectKind};
 use loma_core::query::clamp_at;
 
 /// Height given to a room with no walls around it (mm).
@@ -67,6 +67,18 @@ pub fn place_on_wall(doc: &Document, p: Point, width: f64) -> Option<(ObjectId, 
     }
     let (_, id, seg, along, len) = best?;
     Some((id, seg, clamp_at(len, along, width)?))
+}
+
+/// The plan and 3D colour of a floor finish.
+pub fn floor_color(f: FloorFinish) -> Color {
+    match f {
+        FloorFinish::Wood => Color(226, 203, 168, 255),
+        FloorFinish::Tile => Color(214, 224, 228, 255),
+        FloorFinish::Carpet => Color(216, 206, 224, 255),
+        FloorFinish::Stone => Color(221, 215, 202, 255),
+        FloorFinish::Concrete => Color(212, 212, 208, 255),
+        FloorFinish::Other => Color(232, 228, 216, 255),
+    }
 }
 
 /// Floor area of a room outline (mm²).

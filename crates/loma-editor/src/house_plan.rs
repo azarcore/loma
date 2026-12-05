@@ -8,24 +8,13 @@ use loma_core::query::{clamp_at, opening_span};
 use loma_core::units::format_area;
 
 use crate::catalog::{FurnitureSymbol, furniture_def};
-use crate::house::{room_area, segments};
+use crate::house::{floor_color, room_area, segments};
 use crate::render::{RenderItem, RenderShape, furniture_marks};
 
 const WALL_INK: Color = Color(58, 60, 56, 255);
 const FURNITURE_FILL: Color = Color(250, 248, 242, 255);
 const FURNITURE_EDGE: Color = Color(96, 98, 92, 255);
 const OPENING_INK: Color = Color(58, 60, 56, 255);
-
-pub(crate) fn floor_color(f: FloorFinish) -> Color {
-    match f {
-        FloorFinish::Wood => Color(226, 203, 168, 255),
-        FloorFinish::Tile => Color(214, 224, 228, 255),
-        FloorFinish::Carpet => Color(216, 206, 224, 255),
-        FloorFinish::Stone => Color(221, 215, 202, 255),
-        FloorFinish::Concrete => Color(212, 212, 208, 255),
-        FloorFinish::Other => Color(232, 228, 216, 255),
-    }
-}
 
 fn floor_class(f: FloorFinish) -> &'static str {
     match f {
