@@ -2,16 +2,17 @@
 
 use leptos::prelude::*;
 use loma_core::geometry::SegmentKind;
-use loma_core::model::{AreaType, Object, ObjectKind};
+use loma_core::model::{AreaType, DoorStyle, FloorFinish, Object, ObjectKind, OpeningKind};
 use loma_core::units::UnitSystem;
 use loma_editor::inspector::{
     EdgeRow, Field, FieldError, apply_corner_angle, apply_edge_length, apply_field,
-    apply_segment_kind, edge_rows, field_value, inspector_fields, measures,
+    apply_segment_kind, edge_rows, field_value, flipped, inspector_fields, measures, room_open,
+    with_door_style, with_floor,
 };
 use loma_editor::layers::{Align, ZOrder};
 use loma_editor::render::style_class;
 use loma_editor::state::EditorState;
-use loma_editor::strings::{EN, category_label, kind_label};
+use loma_editor::strings::{EN, category_label, door_style_label, floor_label, kind_label};
 
 use crate::app::now;
 use crate::icons::{Icon, icon};
@@ -53,11 +54,17 @@ fn area_type_key(t: AreaType) -> &'static str {
 }
 
 fn commit(state: RwSignal<EditorState>, before: &Object, after: Object) {
-    if &after != before {
-        state.update(|s| {
-            let _ = s.replace_object(after, now());
-        });
+    let _ = try_commit_object(state, before, after);
+}
+
+/// Replace the object; false if the editor refused (e.g. a door too wide for its wall).
+fn try_commit_object(state: RwSignal<EditorState>, before: &Object, after: Object) -> bool {
+    if &after == before {
+        return true;
     }
+    let mut ok = true;
+    state.update(|s| ok = s.replace_object(after, now()).is_ok());
+    ok
 }
 
 /// One text field. Invalid input shows a message and changes nothing.
@@ -75,8 +82,11 @@ fn FieldInput(object: Object, field: Field, units: UnitSystem) -> impl IntoView 
         };
         match apply_field(&before, field, &input, units) {
             Ok(after) => {
-                error.set(None);
-                commit(state, &before, after);
+                if try_commit_object(state, &before, after) {
+                    error.set(None);
+                } else {
+                    error.set(Some(EN.err_too_wide));
+                }
             }
             Err(e) => error.set(Some(e.message(&EN))),
         }
@@ -213,6 +223,82 @@ fn edges_section(object: &Object, units: UnitSystem) -> Option<impl IntoView + u
             {views}
         </section>
     })
+}
+
+/// A room's floor finish (and whether its walls still enclose it); a door's
+/// style and which way it opens.
+fn house_controls(object: &Object) -> Option<AnyView> {
+    let state = expect_context::<RwSignal<EditorState>>();
+    let obj = object.clone();
+    match &object.kind {
+        ObjectKind::Room { floor, seed, .. } => {
+            let current = *floor;
+            let options = FloorFinish::ALL
+                .iter()
+                .map(|f| view! { <option value=floor_label(&EN, *f) selected=*f == current>{floor_label(&EN, *f)}</option> })
+                .collect_view();
+            let follows = seed.is_some();
+            let changes = Memo::new(move |_| state.with(|s| s.change_count()));
+            let probe = obj.clone();
+            let open = Memo::new(move |_| {
+                changes.get();
+                follows
+                    && state.with_untracked(|s| {
+                        s.doc()
+                            .object(probe.id)
+                            .is_some_and(|o| room_open(s.doc(), o))
+                    })
+            });
+            Some(view! {
+                <div class="tiles">
+                    <div class="field wide">
+                        <label for="field-floor">{EN.field_floor}</label>
+                        <select id="field-floor" on:change=move |e| {
+                            let v = event_target_value(&e);
+                            if let Some(f) = FloorFinish::ALL.iter().find(|f| floor_label(&EN, **f) == v) {
+                                commit(state, &obj, with_floor(&obj, *f));
+                            }
+                        }>{options}</select>
+                    </div>
+                </div>
+                <Show when=move || open.get()>
+                    <p class="room-open" role="status">{EN.room_open}</p>
+                </Show>
+            }
+            .into_any())
+        }
+        ObjectKind::Opening {
+            kind: OpeningKind::Door { style, .. },
+            ..
+        } => {
+            let current = *style;
+            let styles = [DoorStyle::Single, DoorStyle::Double, DoorStyle::Sliding];
+            let options = styles
+                .iter()
+                .map(|d| view! { <option value=door_style_label(&EN, *d) selected=*d == current>{door_style_label(&EN, *d)}</option> })
+                .collect_view();
+            let (a, b) = (obj.clone(), obj.clone());
+            Some(view! {
+                <div class="tiles">
+                    <div class="field wide">
+                        <label for="field-style">{EN.field_style}</label>
+                        <select id="field-style" on:change=move |e| {
+                            let v = event_target_value(&e);
+                            if let Some(d) = styles.iter().find(|d| door_style_label(&EN, **d) == v) {
+                                commit(state, &obj, with_door_style(&obj, *d));
+                            }
+                        }>{options}</select>
+                    </div>
+                </div>
+                <div class="flip-row">
+                    <button class="chip" on:click=move |_| commit(state, &a, flipped(&a, false))>{EN.flip_hinge}</button>
+                    <button class="chip" on:click=move |_| commit(state, &b, flipped(&b, true))>{EN.flip_side}</button>
+                </div>
+            }
+            .into_any())
+        }
+        _ => None,
+    }
 }
 
 /// Stacking order, alignment (two or more objects) and which layer the selection is on.
@@ -373,6 +459,7 @@ fn ObjectPanel(
         }
         _ => None,
     };
+    let house = house_controls(&object);
     let edges = edges_section(&object, units);
     let locked = object.locked;
     let obj = object.clone();
@@ -381,6 +468,7 @@ fn ObjectPanel(
         <div class="name-row">{name_field}</div>
         <p class="subtitle">{subtitle}</p>
         <div class="tiles">{tiles}{stats}{area_select}</div>
+        {house}
         <label class="lock">
             <input type="checkbox" checked=locked on:change=move |e| {
                 let mut after = obj.clone();

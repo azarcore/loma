@@ -202,7 +202,9 @@ pub fn HintBar() -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
     let info = Memo::new(move |_| {
         state.with(|s| {
-            let text = if s.node_mode() {
+            let text = if let Some(notice) = s.notice() {
+                notice
+            } else if s.node_mode() {
                 EN.hint_node
             } else {
                 hint(

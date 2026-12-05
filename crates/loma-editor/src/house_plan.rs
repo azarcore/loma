@@ -15,6 +15,8 @@ const WALL_INK: Color = Color(58, 60, 56, 255);
 const FURNITURE_FILL: Color = Color(250, 248, 242, 255);
 const FURNITURE_EDGE: Color = Color(96, 98, 92, 255);
 const OPENING_INK: Color = Color(58, 60, 56, 255);
+const THRESHOLD: Color = Color(232, 226, 214, 255);
+const GLASS: Color = Color(214, 230, 236, 255);
 
 fn floor_class(f: FloorFinish) -> &'static str {
     match f {
@@ -297,14 +299,36 @@ pub(crate) fn opening_items(doc: &Document, o: &Object, selected: bool) -> Vec<R
             }
         }
     }
-    vec![item(
-        o,
-        path(&p, false),
-        None,
-        Some(OPENING_INK),
-        selected,
-        "opening",
-    )]
+    // a threshold (door) or glass (window) across the wall, then the marks
+    let mut pane = BezPath::new();
+    let h = n * (t / 2.0);
+    pane.move_to(a + h);
+    pane.line_to(b + h);
+    pane.line_to(b - h);
+    pane.line_to(a - h);
+    pane.close_path();
+    let pane_fill = match kind {
+        OpeningKind::Door { .. } => THRESHOLD,
+        OpeningKind::Window { .. } => GLASS,
+    };
+    vec![
+        item(
+            o,
+            path(&pane, true),
+            Some(pane_fill),
+            None,
+            false,
+            "opening-pane",
+        ),
+        item(
+            o,
+            path(&p, false),
+            None,
+            Some(OPENING_INK),
+            selected,
+            "opening",
+        ),
+    ]
 }
 
 #[cfg(test)]
@@ -370,6 +394,17 @@ mod tests {
         assert!(
             !p.contains(kurbo::Point::new(1000., 0.)),
             "the doorway is open"
+        );
+        // the doorway has a threshold across the wall, under the swing
+        let pane = items
+            .iter()
+            .find(|i| i.class == "opening-pane")
+            .expect("a threshold");
+        assert!(pane.fill.is_some());
+        let pb = paths(&items, "opening-pane")[0].bounding_box();
+        assert!(
+            (pb.width() - 800.).abs() < 1. && (pb.height() - 200.).abs() < 1.,
+            "{pb:?}"
         );
         let doors = paths(&items, "opening");
         assert_eq!(doors.len(), 1);
