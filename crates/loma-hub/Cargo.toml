@@ -1,0 +1,20 @@
+[package]
+name = "loma-hub"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Loma Hub: pairs with Loma, collects sensor readings, keeps their history."
+
+[[bin]]
+name = "loma-hub"
+path = "src/main.rs"
+
+[dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.2"
+thiserror = "2"
