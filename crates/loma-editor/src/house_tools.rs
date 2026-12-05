@@ -280,10 +280,7 @@ mod tests {
         s.handle(Input::Up(to, m), 1);
     }
 
-    fn kinds(
-        s: &crate::state::EditorState,
-        f: fn(&ObjectKind) -> bool,
-    ) -> Vec<&ObjectKind> {
+    fn kinds(s: &crate::state::EditorState, f: fn(&ObjectKind) -> bool) -> Vec<&ObjectKind> {
         s.doc()
             .objects
             .iter()

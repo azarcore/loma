@@ -3,11 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use loma_core::model::{AreaType, Document, LinearKind, ObjectKind, PlantCategory, StructureKind};
+use loma_core::model::{
+    AreaType, Document, FloorFinish, LinearKind, ObjectKind, OpeningKind, PlantCategory,
+    StructureKind,
+};
 use loma_core::units::{UnitSystem, format_area, format_length};
 
 use crate::catalog::{Group, group_of};
-use crate::strings::EN;
+use crate::strings::{EN, floor_label};
 
 /// What a row is counted in. Quantities are always metric.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,7 @@ pub enum Section {
     Areas,
     Lengths,
     Structures,
+    House,
 }
 
 /// One line of the list.
@@ -59,6 +63,13 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
     let mut lengths: BTreeMap<u8, f64> = BTreeMap::new();
     let mut plot = 0.0;
     let mut structures: BTreeMap<u8, f64> = BTreeMap::new();
+    // the house: rooms (key, name, mm², floor), floor mm² by finish, wall mm by
+    // thickness, doors, windows, furniture (key, name, count)
+    let mut rooms: Vec<(String, String, f64, FloorFinish)> = Vec::new();
+    let mut floors: BTreeMap<usize, f64> = BTreeMap::new();
+    let mut walls: BTreeMap<i64, f64> = BTreeMap::new();
+    let (mut doors, mut windows) = (0.0, 0.0);
+    let mut furniture: Vec<(String, String, f64)> = Vec::new();
     let pos = |x: f64| if x.is_finite() && x > 0.0 { x } else { 0.0 };
     for o in &doc.objects {
         match &o.kind {
@@ -111,11 +122,39 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
                 *structures.entry(structure_order(*kind)).or_default() += 1.0;
             }
             ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => {}
-            // the house section (Task 4)
-            ObjectKind::Wall { .. }
-            | ObjectKind::Opening { .. }
-            | ObjectKind::Room { .. }
-            | ObjectKind::Furniture { .. } => {}
+            ObjectKind::Room { shape, floor, .. } => {
+                let a = pos(crate::house::room_area(shape));
+                rooms.push((format!("room:{}", o.id.0), o.name.clone(), a, *floor));
+                let i = FloorFinish::ALL
+                    .iter()
+                    .position(|f| f == floor)
+                    .unwrap_or(0);
+                *floors.entry(i).or_default() += a;
+            }
+            ObjectKind::Wall {
+                shape, thickness, ..
+            } => {
+                *walls.entry(pos(*thickness).round() as i64).or_default() += pos(shape.length());
+            }
+            ObjectKind::Opening {
+                kind: OpeningKind::Door { .. },
+                ..
+            } => doors += 1.0,
+            ObjectKind::Opening {
+                kind: OpeningKind::Window { .. },
+                ..
+            } => windows += 1.0,
+            ObjectKind::Furniture { catalog_id, .. } => {
+                let key = format!("furniture:{catalog_id}");
+                match furniture.iter_mut().find(|f| f.0 == key) {
+                    Some(f) => f.2 += 1.0,
+                    None => {
+                        let name = crate::catalog::furniture_def(catalog_id)
+                            .map_or_else(|| o.name.clone(), |d| d.name.to_string());
+                        furniture.push((key, name, 1.0));
+                    }
+                }
+            }
         }
     }
     plants.sort_by(|a, b| {
@@ -199,7 +238,66 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             String::new(),
         );
     }
+    for (key, name, mm2, floor) in &rooms {
+        if *mm2 > 0.0 {
+            rows.push(Row {
+                key: key.clone(),
+                section: Section::House,
+                label: name.clone(),
+                quantity: mm2 / 1e6,
+                unit: Unit::SquareMetre,
+                detail: floor_label(&EN, *floor).to_string(),
+                priceable: false,
+            });
+        }
+    }
+    let mut push = |key: String, label: String, quantity: f64, unit| {
+        if quantity > 0.0 {
+            rows.push(Row {
+                key,
+                section: Section::House,
+                label,
+                quantity,
+                unit,
+                detail: String::new(),
+                priceable: true,
+            });
+        }
+    };
+    for (&i, &mm2) in &floors {
+        let f = FloorFinish::ALL[i];
+        push(
+            format!("floor:{}", floor_key(f)),
+            format!("{} {}", floor_label(&EN, f), EN.list_flooring),
+            mm2 / 1e6,
+            Unit::SquareMetre,
+        );
+    }
+    for (&t, &mm) in &walls {
+        push(
+            format!("wall:{t}"),
+            format!("{}, {}", EN.list_walls, format_length(t as f64, units)),
+            mm / 1000.0,
+            Unit::Metre,
+        );
+    }
+    push("door".into(), EN.list_doors.into(), doors, Unit::Each);
+    push("window".into(), EN.list_windows.into(), windows, Unit::Each);
+    for (key, name, n) in furniture {
+        push(key, name, n, Unit::Each);
+    }
     rows
+}
+
+fn floor_key(f: FloorFinish) -> &'static str {
+    match f {
+        FloorFinish::Wood => "wood",
+        FloorFinish::Tile => "tile",
+        FloorFinish::Carpet => "carpet",
+        FloorFinish::Stone => "stone",
+        FloorFinish::Concrete => "concrete",
+        FloorFinish::Other => "other",
+    }
 }
 
 const SQ_FT_PER_M2: f64 = 1.0 / 0.092_903_04;
@@ -278,6 +376,7 @@ pub fn section_label(section: Section) -> &'static str {
         Section::Areas => EN.list_areas,
         Section::Lengths => EN.list_lengths,
         Section::Structures => EN.list_structures,
+        Section::House => EN.list_house,
     }
 }
 
@@ -965,5 +1064,93 @@ mod tests {
         assert!(csv.contains(",0.4181,225.00"), "{csv}");
         let html = print_html("g", "d", &[lawn], &prices, UnitSystem::Imperial, "");
         assert!(html.contains("0.4181"), "{html}");
+    }
+
+    #[test]
+    fn the_house_has_its_own_section() {
+        use loma_core::model::{DoorStyle, FloorFinish, OpeningKind};
+        let mut d = Document::new("g", 0);
+        let room = |x: f64, floor| ObjectKind::Room {
+            shape: Shape::rect(Point::new(x, 0.), 4000., 3000.),
+            floor,
+            height: 2500.,
+            seed: None,
+        };
+        add(&mut d, "Kitchen", room(0., FloorFinish::Tile));
+        add(&mut d, "Hall", room(4000., FloorFinish::Tile));
+        add(&mut d, "Den", room(8000., FloorFinish::Wood));
+        add(
+            &mut d,
+            "Wall",
+            ObjectKind::Wall {
+                shape: Shape::polyline(&[Point::ZERO, Point::new(12000., 0.)], false),
+                thickness: 300.,
+                height: 2500.,
+            },
+        );
+        let w = d.objects[3].id;
+        let opening = |kind| ObjectKind::Opening {
+            wall: w,
+            segment: 0,
+            at: 1000.,
+            width: 800.,
+            kind,
+        };
+        add(
+            &mut d,
+            "Door",
+            opening(OpeningKind::Door {
+                style: DoorStyle::Single,
+                height: 2100.,
+                flip_hinge: false,
+                flip_side: false,
+            }),
+        );
+        for _ in 0..2 {
+            add(
+                &mut d,
+                "Window",
+                opening(OpeningKind::Window {
+                    sill: 900.,
+                    head: 2100.,
+                }),
+            );
+        }
+        let chair = crate::catalog::furniture_def("chair").unwrap();
+        for i in 0..3 {
+            add(
+                &mut d,
+                chair.name,
+                chair.kind_at(Point::new(i as f64 * 1000., 0.)),
+            );
+        }
+        let rows: Vec<_> = garden_list(&d, 50.)
+            .into_iter()
+            .filter(|r| r.section == Section::House)
+            .map(|r| (r.key, r.label, r.quantity, r.unit, r.priceable))
+            .collect();
+        let rooms: Vec<_> = rows
+            .iter()
+            .filter(|r| r.0.starts_with("room:"))
+            .map(|r| (r.1.as_str(), r.2))
+            .collect();
+        assert_eq!(rooms, vec![("Kitchen", 12.), ("Hall", 12.), ("Den", 12.)]);
+        let find = |k: &str| {
+            rows.iter()
+                .find(|r| r.0 == k)
+                .cloned()
+                .unwrap_or_else(|| panic!("{k} in {rows:?}"))
+        };
+        assert_eq!(find("floor:tile").2, 24.);
+        assert_eq!(find("floor:tile").3, Unit::SquareMetre);
+        assert!(find("floor:tile").4);
+        assert_eq!(find("floor:wood").2, 12.);
+        assert_eq!(find("wall:300").2, 12.);
+        assert_eq!(find("wall:300").3, Unit::Metre);
+        assert_eq!(find("door").2, 1.);
+        assert_eq!(find("window").2, 2.);
+        assert_eq!(find("furniture:chair").2, 3.);
+        assert_eq!(find("furniture:chair").1, "Chair");
+        assert_eq!(section_label(Section::House), EN.list_house);
     }
 }

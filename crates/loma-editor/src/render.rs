@@ -199,6 +199,7 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
 /// Everything visible, bottom to top.
 pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
     let mut items = Vec::with_capacity(doc.objects.len());
+    let mut openings = Vec::new();
     for o in &doc.objects {
         if !doc.layer(o.layer).is_some_and(|l| l.visible) {
             continue;
@@ -247,11 +248,11 @@ pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
                 stroke,
                 None,
             )),
-            // drawn by the house renderer (Task 4)
-            ObjectKind::Wall { .. }
-            | ObjectKind::Opening { .. }
-            | ObjectKind::Room { .. }
-            | ObjectKind::Furniture { .. } => {}
+            ObjectKind::Wall { .. } | ObjectKind::Room { .. } | ObjectKind::Furniture { .. } => {
+                items.extend(crate::house_plan::items(doc, o, selected))
+            }
+            // drawn last, over the walls they cut through
+            ObjectKind::Opening { .. } => openings.push((o, selected)),
             ObjectKind::Dimension { from, to, offset } => {
                 let (a, b) = dimension_line(*from, *to, *offset);
                 items.push(item(
@@ -273,6 +274,9 @@ pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
                 ));
             }
         }
+    }
+    for (o, selected) in openings {
+        items.extend(crate::house_plan::opening_items(doc, o, selected));
     }
     items
 }

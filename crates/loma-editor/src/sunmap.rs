@@ -82,6 +82,30 @@ pub fn casters(doc: &Document) -> Vec<Caster> {
                     });
                 }
             }
+            // until roofs exist, a room is covered: a solid block at its height
+            ObjectKind::Room { shape, height, .. } => {
+                let pts = shape.flatten(10.0);
+                if pts.len() >= 3 {
+                    out.push(Caster::Prism {
+                        footprint: pts,
+                        height: height.max(1.0),
+                    });
+                }
+            }
+            ObjectKind::Wall {
+                shape,
+                thickness,
+                height,
+            } => {
+                for (a, b) in crate::house::segments(shape) {
+                    if let Some(footprint) = segment_box(a, b, *thickness) {
+                        out.push(Caster::Prism {
+                            footprint,
+                            height: height.max(1.0),
+                        });
+                    }
+                }
+            }
             ObjectKind::Linear {
                 kind: LinearKind::Fence | LinearKind::Wall | LinearKind::Hedge,
                 shape,
@@ -1014,5 +1038,40 @@ mod tests {
             start.elapsed(),
             job.grid().hours.len()
         );
+    }
+
+    #[test]
+    fn rooms_are_solid_blocks_and_house_walls_cast_per_segment() {
+        let room = ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            floor: loma_core::model::FloorFinish::Wood,
+            height: 2700.,
+            seed: None,
+        };
+        let walls = ObjectKind::Wall {
+            shape: Shape::polyline(
+                &[
+                    Point::new(0., 0.),
+                    Point::new(4000., 0.),
+                    Point::new(4000., 3000.),
+                ],
+                false,
+            ),
+            thickness: 300.,
+            height: 2500.,
+        };
+        let sofa = crate::catalog::furniture_def("sofa-3")
+            .unwrap()
+            .kind_at(Point::new(9000., 0.));
+        let c = casters(&doc_with(vec![room.clone(), walls, sofa]));
+        assert_eq!(c.len(), 3, "one room, two wall segments, no furniture");
+        assert!(matches!(&c[0], Caster::Prism { height, .. } if *height == 2700.));
+        // a room's floor is in shade at any sun height
+        for alt in [5., 45., 89.] {
+            assert!(shaded(vec![room.clone()], (2000., 1500.), sun(180., alt)));
+        }
+        // and it shades the ground behind it like a wall
+        assert!(shaded(vec![room.clone()], (2000., -1000.), sun(180., 45.)));
+        assert!(!shaded(vec![room], (2000., 4500.), sun(180., 45.)));
     }
 }
