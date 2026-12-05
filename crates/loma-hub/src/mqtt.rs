@@ -62,6 +62,8 @@ struct ReadingMsg {
 pub fn handle_message(store: &Store, live: &Live, topic: &str, payload: &[u8], now: i64) {
     let parts: Vec<&str> = topic.split('/').collect();
     let result = match parts.as_slice() {
+        // an empty retained announce only clears Node-RED's copy
+        ["loma", "announce", _] if payload.is_empty() => Ok(()),
         ["loma", "announce", device] if valid_device(device) => {
             match serde_json::from_slice::<Announce>(payload) {
                 Ok(a) => store.announce(device, a, now).map_err(|e| e.to_string()),

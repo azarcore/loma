@@ -1,0 +1,363 @@
+[
+ {
+  "id": "loma-broker",
+  "type": "mqtt-broker",
+  "name": "Hub broker",
+  "broker": "127.0.0.1",
+  "port": "1884",
+  "clientid": "loma-node-red",
+  "autoConnect": true,
+  "usetls": false,
+  "protocolVersion": "4",
+  "keepalive": "30",
+  "cleansession": true
+ },
+ {
+  "id": "tab-demo",
+  "type": "tab",
+  "label": "Demo sensors",
+  "disabled": false,
+  "info": ""
+ },
+ {
+  "id": "demo-switch",
+  "type": "mqtt in",
+  "z": "tab-demo",
+  "name": "loma/hub/demo",
+  "topic": "loma/hub/demo",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 80,
+  "wires": [
+   [
+    "demo-switch-fn"
+   ]
+  ]
+ },
+ {
+  "id": "demo-switch-fn",
+  "type": "function",
+  "z": "tab-demo",
+  "name": "demo on/off",
+  "func": "\nconst on = String(msg.payload) === \"on\";\nflow.set(\"on\", on);\nif (on) return null; // the 30-second tick sends readings from now on\n// off: take the demo devices away (empty retained announces clear them)\nreturn [[\"demo-bed\", \"demo-lawn\", \"demo-greenhouse\"].map(id => ({ topic: `loma/announce/${id}`, payload: \"\", retain: true }))];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 80,
+  "wires": [
+   [
+    "demo-out"
+   ]
+  ]
+ },
+ {
+  "id": "demo-tick",
+  "type": "inject",
+  "z": "tab-demo",
+  "name": "every 30 s",
+  "props": [
+   {
+    "p": "payload"
+   }
+  ],
+  "repeat": "30",
+  "crontab": "",
+  "once": true,
+  "onceDelay": "3",
+  "topic": "",
+  "payload": "",
+  "payloadType": "date",
+  "x": 140,
+  "y": 160,
+  "wires": [
+   [
+    "demo-fn"
+   ]
+  ]
+ },
+ {
+  "id": "demo-fn",
+  "type": "function",
+  "z": "tab-demo",
+  "name": "demo readings",
+  "func": "\nif (!flow.get(\"on\")) return null;\nconst now = Date.now();\nconst day = ((now / 3600000) % 24) / 24;                 // 0..1 through the day (UTC)\nconst wave = Math.sin((day - 0.25) * 2 * Math.PI);       // warmest in the afternoon\nconst slow = Math.sin(now / 86400000 * 2 * Math.PI / 3); // a three-day swing\nconst at = now;\nconst out = [];\nconst send = (id, kind, value) => out.push({ topic: `loma/reading/${id}/${kind}`,\n  payload: { value: Math.round(value * 10) / 10, at }, retain: false });\nconst ann = (id, name, readings) => out.push({ topic: `loma/announce/${id}`,\n  payload: { name, model: \"Demo sensor\", brand: \"demo\", readings }, retain: true });\nann(\"demo-bed\", \"Bed sensor (demo)\", [\"moisture\", \"temperature\", \"battery\"]);\nann(\"demo-lawn\", \"Lawn sensor (demo)\", [\"moisture\"]);\nann(\"demo-greenhouse\", \"Greenhouse sensor (demo)\", [\"temperature\", \"humidity\"]);\nsend(\"demo-bed\", \"moisture\", 32 + 10 * slow - 4 * wave);\nsend(\"demo-bed\", \"temperature\", 17 + 7 * wave);\nconst battery = (flow.get(\"battery\") || 96) - 0.01;\nflow.set(\"battery\", Math.max(battery, 20));\nsend(\"demo-bed\", \"battery\", battery);\nsend(\"demo-lawn\", \"moisture\", 27 + 8 * slow - 6 * wave);\nsend(\"demo-greenhouse\", \"temperature\", 23 + 9 * wave);\nsend(\"demo-greenhouse\", \"humidity\", 67 - 15 * wave);\nreturn [out];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 160,
+  "wires": [
+   [
+    "demo-out"
+   ]
+  ]
+ },
+ {
+  "id": "demo-out",
+  "type": "mqtt out",
+  "z": "tab-demo",
+  "name": "to the Hub",
+  "topic": "",
+  "qos": "1",
+  "retain": "",
+  "respTopic": "",
+  "contentType": "",
+  "userProps": "",
+  "correl": "",
+  "expiry": "",
+  "broker": "loma-broker",
+  "x": 680,
+  "y": 120,
+  "wires": []
+ },
+ {
+  "id": "tab-shelly",
+  "type": "tab",
+  "label": "Shelly",
+  "disabled": false,
+  "info": ""
+ },
+ {
+  "id": "shelly-in",
+  "type": "mqtt in",
+  "z": "tab-shelly",
+  "name": "+/status/+",
+  "topic": "+/status/+",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 80,
+  "wires": [
+   [
+    "shelly-fn"
+   ]
+  ]
+ },
+ {
+  "id": "shelly-fn",
+  "type": "function",
+  "z": "tab-shelly",
+  "name": "Shelly to Loma",
+  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it reports a reading kind not seen before\nfunction announce(id, name, model, brand, kinds) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || [];\n  const all = Array.from(new Set(before.concat(kinds))).filter(k => KINDS.includes(k));\n  if (all.length === before.length && before.length > 0) return null;\n  seen[id] = all;\n  flow.set(\"seen\", seen);\n  return { topic: `loma/announce/${id}`, payload: { name, model, brand, readings: all }, retain: true };\n}\n\n// topic: <prefix>/status/<component>, prefix like \"shellyhtg3-a8032ab12345\"\nconst [prefix, , component] = msg.topic.split(\"/\");\nif (!/^shelly/i.test(prefix)) return null;\nconst p = typeof msg.payload === \"object\" ? msg.payload : {};\nconst mac = (prefix.split(\"-\").pop() || prefix).toLowerCase();\nconst id = `shelly-${mac}`;\nconst out = [];\nif (component.startsWith(\"temperature:\")) out.push(reading(id, \"temperature\", p.tC));\nif (component.startsWith(\"humidity:\")) out.push(reading(id, \"humidity\", p.rh));\nif (component.startsWith(\"illuminance:\")) out.push(reading(id, \"light\", p.lux));\nif (component.startsWith(\"devicepower:\")) out.push(reading(id, \"battery\", p.battery && p.battery.percent));\nconst kinds = out.filter(Boolean).map(m => m.topic.split(\"/\")[3]);\nif (kinds.length === 0) return null;\nconst model = prefix.replace(/-[^-]*$/, \"\");\nout.unshift(announce(id, `Shelly ${mac.slice(-4)}`, model, \"shelly\", kinds));\nreturn [out.filter(Boolean)];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 80,
+  "wires": [
+   [
+    "shelly-out"
+   ]
+  ]
+ },
+ {
+  "id": "shelly-out",
+  "type": "mqtt out",
+  "z": "tab-shelly",
+  "name": "to the Hub",
+  "topic": "",
+  "qos": "1",
+  "retain": "",
+  "respTopic": "",
+  "contentType": "",
+  "userProps": "",
+  "correl": "",
+  "expiry": "",
+  "broker": "loma-broker",
+  "x": 680,
+  "y": 80,
+  "wires": []
+ },
+ {
+  "id": "tab-tasmota",
+  "type": "tab",
+  "label": "Tasmota",
+  "disabled": false,
+  "info": ""
+ },
+ {
+  "id": "tasmota-disc",
+  "type": "mqtt in",
+  "z": "tab-tasmota",
+  "name": "tasmota/discovery/+/config",
+  "topic": "tasmota/discovery/+/config",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 80,
+  "wires": [
+   [
+    "tasmota-disc-fn"
+   ]
+  ]
+ },
+ {
+  "id": "tasmota-disc-fn",
+  "type": "function",
+  "z": "tab-tasmota",
+  "name": "remember devices",
+  "func": "\nconst p = typeof msg.payload === \"object\" ? msg.payload : null;\nif (!p || !p.t || !p.mac) return null;\nconst known = flow.get(\"known\") || {};\nknown[p.t] = { mac: String(p.mac).toLowerCase(), name: p.dn || p.t, model: p.md || \"Tasmota\" };\nflow.set(\"known\", known);\nreturn null;\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 80,
+  "wires": [
+   []
+  ]
+ },
+ {
+  "id": "tasmota-in",
+  "type": "mqtt in",
+  "z": "tab-tasmota",
+  "name": "tele/+/SENSOR",
+  "topic": "tele/+/SENSOR",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 160,
+  "wires": [
+   [
+    "tasmota-fn"
+   ]
+  ]
+ },
+ {
+  "id": "tasmota-fn",
+  "type": "function",
+  "z": "tab-tasmota",
+  "name": "Tasmota to Loma",
+  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it reports a reading kind not seen before\nfunction announce(id, name, model, brand, kinds) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || [];\n  const all = Array.from(new Set(before.concat(kinds))).filter(k => KINDS.includes(k));\n  if (all.length === before.length && before.length > 0) return null;\n  seen[id] = all;\n  flow.set(\"seen\", seen);\n  return { topic: `loma/announce/${id}`, payload: { name, model, brand, readings: all }, retain: true };\n}\n\nconst t = msg.topic.split(\"/\")[1];\nconst p = typeof msg.payload === \"object\" ? msg.payload : null;\nif (!p) return null;\nconst known = (flow.get(\"known\") || {})[t];\nconst id = `tasmota-${known ? known.mac : t.toLowerCase().replace(/[^a-z0-9_-]/g, \"\")}`;\nconst out = [];\n// sensors report as {\"<Sensor>\": {\"Temperature\": \u2026, \"Humidity\": \u2026}}\nfor (const [key, v] of Object.entries(p)) {\n  if (!v || typeof v !== \"object\") continue;\n  out.push(reading(id, \"temperature\", v.Temperature));\n  out.push(reading(id, \"humidity\", v.Humidity));\n  out.push(reading(id, \"light\", v.Illuminance));\n  out.push(reading(id, \"moisture\", v.Moisture));\n}\nconst readings = out.filter(Boolean);\nif (readings.length === 0) return null;\nconst kinds = readings.map(m => m.topic.split(\"/\")[3]);\nconst a = announce(id, known ? known.name : t, known ? known.model : \"Tasmota\", \"tasmota\", kinds);\nreturn [[a].concat(readings).filter(Boolean)];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 160,
+  "wires": [
+   [
+    "tasmota-out"
+   ]
+  ]
+ },
+ {
+  "id": "tasmota-out",
+  "type": "mqtt out",
+  "z": "tab-tasmota",
+  "name": "to the Hub",
+  "topic": "",
+  "qos": "1",
+  "retain": "",
+  "respTopic": "",
+  "contentType": "",
+  "userProps": "",
+  "correl": "",
+  "expiry": "",
+  "broker": "loma-broker",
+  "x": 680,
+  "y": 160,
+  "wires": []
+ },
+ {
+  "id": "tab-esphome",
+  "type": "tab",
+  "label": "ESPHome",
+  "disabled": false,
+  "info": ""
+ },
+ {
+  "id": "esphome-in",
+  "type": "mqtt in",
+  "z": "tab-esphome",
+  "name": "+/sensor/+/state",
+  "topic": "+/sensor/+/state",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 80,
+  "wires": [
+   [
+    "esphome-fn"
+   ]
+  ]
+ },
+ {
+  "id": "esphome-fn",
+  "type": "function",
+  "z": "tab-esphome",
+  "name": "ESPHome to Loma",
+  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it reports a reading kind not seen before\nfunction announce(id, name, model, brand, kinds) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || [];\n  const all = Array.from(new Set(before.concat(kinds))).filter(k => KINDS.includes(k));\n  if (all.length === before.length && before.length > 0) return null;\n  seen[id] = all;\n  flow.set(\"seen\", seen);\n  return { topic: `loma/announce/${id}`, payload: { name, model, brand, readings: all }, retain: true };\n}\n\n// topic: <node>/sensor/<sensor>/state; sensors named after Loma's readings\nconst [node, , sensor] = msg.topic.split(\"/\");\nconst kind = KINDS.find(k => sensor.toLowerCase().includes(k));\nconst value = Number(msg.payload);\nif (!kind || !isFinite(value)) return null;\nconst id = `esphome-${node.toLowerCase().replace(/[^a-z0-9_-]/g, \"\")}`;\nreturn [[announce(id, node, \"ESPHome\", \"esphome\", [kind]), reading(id, kind, value)].filter(Boolean)];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 80,
+  "wires": [
+   [
+    "esphome-out"
+   ]
+  ]
+ },
+ {
+  "id": "esphome-out",
+  "type": "mqtt out",
+  "z": "tab-esphome",
+  "name": "to the Hub",
+  "topic": "",
+  "qos": "1",
+  "retain": "",
+  "respTopic": "",
+  "contentType": "",
+  "userProps": "",
+  "correl": "",
+  "expiry": "",
+  "broker": "loma-broker",
+  "x": 680,
+  "y": 80,
+  "wires": []
+ }
+]

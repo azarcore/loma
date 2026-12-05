@@ -1,0 +1,8 @@
+target/
+**/dist/
+.worktrees/
+.superpowers/
+.claude/
+docs/
+.git/
+**/node_modules/

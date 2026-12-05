@@ -1,0 +1,77 @@
+#!/bin/sh
+# Build the Loma Hub image and check it end to end: the Hub starts, demo
+# sensors report, pairing works, a Tasmota sensor is picked up, and a restart
+# keeps keys and history. Cleans up after itself.
+#
+#   scripts/hub-smoke.sh            build, then check
+#   scripts/hub-smoke.sh --no-build check the image already built
+set -eu
+cd "$(dirname "$0")/.."
+IMAGE=loma-hub:dev
+NAME=loma-hub-smoke-$$
+VOLUME=$NAME-data
+PORT=${HUB_SMOKE_PORT:-17811}
+URL=http://localhost:$PORT
+
+cleanup() {
+  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker volume rm "$VOLUME" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+fail() { echo "hub smoke: FAILED: $*" >&2; docker logs --tail 40 "$NAME" >&2 2>/dev/null || true; exit 1; }
+
+if [ "${1:-}" != "--no-build" ]; then
+  docker build -q -t "$IMAGE" -f hub/Dockerfile . >/dev/null || fail "image didn't build"
+fi
+docker image inspect "$IMAGE" >/dev/null 2>&1 || fail "no image $IMAGE"
+
+start() {
+  docker run -d --name "$NAME" -p "$PORT:7811" -e LOMA_HOST=localhost -v "$VOLUME:/data" "$IMAGE" >/dev/null
+}
+wait_for() { # url, seconds
+  i=0
+  until curl -fsS "$1" >/dev/null 2>&1; do
+    i=$((i + 1)); [ "$i" -gt "$2" ] && fail "no answer from $1"; sleep 1
+  done
+}
+json() { python3 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
+
+start
+wait_for "$URL/api/info" 90
+echo "hub smoke: Hub is up"
+
+curl -fsS -X POST -d on=1 "$URL/demo" >/dev/null || fail "demo switch"
+CODE=$(curl -fsS "$URL/" | sed -n 's/.*class="code">\([0-9]\{6\}\)<.*/\1/p' | head -1)
+[ -n "$CODE" ] || fail "no pairing code on the Hub page"
+KEY=$(curl -fsS -X POST -H 'content-type: application/json' -d "{\"code\":\"$CODE\",\"label\":\"smoke\"}" "$URL/api/pair" | json 'd["key"]')
+[ -n "$KEY" ] || fail "pairing"
+echo "hub smoke: paired"
+
+devices() { curl -fsS -H "authorization: Bearer $KEY" "$URL/api/devices"; }
+has() { # device id with a reading
+  devices | json "any(x['id']=='$1' and x['last'] for x in d)" | grep -q True
+}
+i=0
+until has demo-bed; do i=$((i + 1)); [ "$i" -gt 60 ] && fail "demo-bed never reported"; sleep 1; done
+echo "hub smoke: demo sensors report"
+
+PW=$(docker exec "$NAME" cat /data/mqtt-password)
+docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -r -t tasmota/discovery/A8032AB12345/config \
+  -m '{"mac":"A8032AB12345","t":"garden1","dn":"Garden sensor","md":"Sonoff TH"}'
+docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -t tele/garden1/SENSOR \
+  -m '{"Time":"2026-12-05T10:00:00","AM2301":{"Temperature":18.5,"Humidity":61.0}}'
+if docker exec "$NAME" mosquitto_pub -p 1883 -u nobody -P wrong -t tele/x/SENSOR -m '{}' 2>/dev/null; then
+  fail "the broker let a wrong login in"
+fi
+i=0
+until has tasmota-a8032ab12345; do i=$((i + 1)); [ "$i" -gt 20 ] && fail "the Tasmota sensor never appeared"; sleep 1; done
+echo "hub smoke: Tasmota sensor picked up; wrong logins refused"
+
+docker restart "$NAME" >/dev/null
+wait_for "$URL/api/info" 90
+has demo-bed || fail "devices lost after a restart"
+NOW=$(python3 -c 'import time; print(int(time.time()*1000))')
+N=$(curl -fsS -H "authorization: Bearer $KEY" "$URL/api/devices/demo-bed/history?kind=moisture&from=0&to=$NOW" | json 'len(d)')
+[ "$N" -gt 0 ] || fail "history lost after a restart"
+echo "hub smoke: key and history kept after a restart"
+echo "hub smoke: ok"
