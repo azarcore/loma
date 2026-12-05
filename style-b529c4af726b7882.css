@@ -3335,3 +3335,112 @@ button.title-card {
     white-space: normal;
   }
 }
+
+/* the house: solid walls, floors tinted by finish, doors, windows, furniture;
+   walls and door/window marks use the plan's ink so they read in both themes */
+:root {
+  --house-ink: #3a3c38;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --house-ink: #d4d8cf;
+  }
+}
+
+:root[data-theme="dark"] {
+  --house-ink: #d4d8cf;
+}
+
+.obj.house-wall .surface {
+  fill: var(--house-ink);
+}
+
+.obj.house-wall .rim {
+  stroke: none;
+}
+
+.obj.room .rim {
+  stroke: rgba(58, 60, 56, 0.18);
+}
+
+/* doors and windows sit on light thresholds, glass and floors: dark ink */
+.obj.opening .rim {
+  stroke: #3a3c38;
+  stroke-width: 1.3px;
+}
+
+.obj.opening-pane .rim {
+  stroke: none;
+}
+
+.obj.furniture .rim {
+  stroke: #60625c;
+  stroke-width: 1.2px;
+}
+
+.obj.furniture-marks .rim {
+  stroke: #60625c;
+  stroke-width: 1px;
+}
+
+/* room names sit on light floors in either theme: dark ink, light halo */
+.obj.room-name.lettering,
+.obj.room-area.lettering {
+  fill: #2f312d;
+  stroke: rgba(255, 255, 255, 0.7);
+}
+
+.obj.room-name.lettering {
+  font-weight: 600;
+}
+
+.obj.room-area.lettering {
+  fill: #5d6158;
+}
+
+.furniture-swatch .swatch-fill {
+  fill: #faf8f2;
+  stroke: #60625c;
+  stroke-width: 1.5px;
+}
+
+.furniture-swatch .swatch-marks {
+  fill: none;
+  stroke: #60625c;
+  stroke-width: 1px;
+}
+
+.sample-house-wall {
+  background: var(--house-ink);
+}
+
+.sample-room {
+  background: repeating-linear-gradient(90deg, #e2cba8 0 38px, #d3b993 38px 40px);
+}
+
+.sample-opening {
+  background: linear-gradient(#3a3c38, #3a3c38) center / 100% 30% no-repeat, var(--tile);
+}
+
+.sample-furniture {
+  background: #faf8f2;
+}
+
+.flip-row {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+
+.room-open {
+  margin: 4px 0 10px;
+  font-size: 12.5px;
+  color: var(--error);
+}
+
+/* the part not being worked on (house or garden): faded and out of reach */
+.obj.faded {
+  opacity: 0.35;
+  pointer-events: none;
+}
