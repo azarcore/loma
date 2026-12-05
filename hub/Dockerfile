@@ -7,6 +7,10 @@ COPY . .
 RUN cargo build --release -p loma-hub
 
 FROM node:20-bookworm-slim
+LABEL org.opencontainers.image.source="https://github.com/azarcore/loma" \
+      org.opencontainers.image.title="Loma Hub" \
+      org.opencontainers.image.description="Sensors for Loma: pairs with Loma, collects readings, keeps their history." \
+      org.opencontainers.image.licenses="Apache-2.0"
 RUN apt-get update \
  && apt-get install -y --no-install-recommends mosquitto mosquitto-clients tini curl ca-certificates \
  && curl -fsSL https://pkgs.tailscale.com/stable/debian/bookworm.noarmor.gpg \
