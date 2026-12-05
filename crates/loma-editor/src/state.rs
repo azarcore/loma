@@ -17,6 +17,8 @@ use crate::viewport::Viewport;
 
 /// Pointer travel (px) below which a press counts as a click.
 const DRAG_THRESHOLD_PX: f64 = 3.0;
+/// The smallest area (mm across) fitting the view to the content shows.
+const MIN_FIT_MM: f64 = 10_000.0;
 /// Offset of duplicated objects.
 const DUPLICATE_OFFSET: Vec2 = Vec2::new(500.0, 500.0);
 
@@ -659,6 +661,9 @@ impl EditorState {
             .map(|o| object_bounds(&o.kind))
             .reduce(|a, b| a.union(b))
             .unwrap_or(Rect::new(0.0, 0.0, 20_000.0, 20_000.0));
+        // never closer than 10 m across, so a single pin or plant has ground around it
+        let grow = |size: f64| ((MIN_FIT_MM - size) / 2.0).max(0.0);
+        let bounds = bounds.inflate(grow(bounds.width()), grow(bounds.height()));
         self.viewport.fit(bounds, 40.0);
     }
 

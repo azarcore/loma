@@ -241,6 +241,11 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
         format!("obj {}", it.class)
     };
     let main = match it.shape.clone() {
+        RenderShape::Pin {
+            at,
+            device,
+            reading,
+        } => pin_view(at, device, reading, mm_per_px, class),
         RenderShape::Path { d, closed } => match it.stroke_width {
             // paths, fences, walls, hedges: a darker edge under a lighter body
             Some(w) => {
@@ -377,7 +382,73 @@ pub fn highlight_view(shape: &RenderShape, mm_per_px: f64, class: &'static str) 
             let r = 6.0 * mm_per_px;
             view! { <circle cx=at.x cy=at.y r=r class=class vector-effect="non-scaling-stroke" /> }.into_any()
         }
+        RenderShape::Pin { at, .. } => {
+            let r = (PIN_PX + 4.0) * mm_per_px;
+            view! { <circle cx=at.x cy=at.y r=r class=class vector-effect="non-scaling-stroke" /> }.into_any()
+        }
     }
+}
+
+/// Radius of a sensor pin on screen (px).
+const PIN_PX: f64 = 7.0;
+
+/// A sensor pin with its live reading beside it: grey when the reading is
+/// old or the Hub can't be reached, a question mark when the Hub doesn't
+/// know the device.
+fn pin_view(
+    at: Point,
+    device: String,
+    reading: Option<String>,
+    mm_per_px: f64,
+    class: String,
+) -> AnyView {
+    use crate::hub::{Hub, HubStatus};
+    use loma_editor::sensors::{default_reading, format_reading, stale};
+    let hub = use_context::<Hub>();
+    let units = use_context::<RwSignal<loma_editor::state::EditorState>>()
+        .map(|s| s.with_untracked(|s| s.doc().units))
+        .unwrap_or_default();
+    // (text, state class), shared by the class and the text
+    let label = Memo::new(move |_| {
+        let Some(hub) = hub else {
+            return (String::new(), "");
+        };
+        if hub.conn.with(Option::is_none) {
+            return (String::new(), "off");
+        }
+        let reachable = hub.status.get() == HubStatus::Connected;
+        hub.devices
+            .with(|ds| match ds.iter().find(|d| d.id == device) {
+                None if reachable => ("?".to_string(), "missing"),
+                None => (String::new(), "off"),
+                Some(d) => {
+                    let kind = reading.clone().or_else(|| default_reading(&d.readings));
+                    match kind.as_deref().and_then(|k| d.value(k).map(|v| (k, v))) {
+                        Some((k, (v, t))) => {
+                            let old = stale(t, crate::devices::now_ms()) || !reachable;
+                            (
+                                format_reading(k, v, units),
+                                if old { "stale" } else { "live" },
+                            )
+                        }
+                        None => ("–".to_string(), "stale"),
+                    }
+                }
+            })
+    });
+    let r = PIN_PX * mm_per_px;
+    let size = LABEL_PX * mm_per_px;
+    let tx = at.x + r * 1.6;
+    view! {
+        <g class=move || format!("{class} {}", label.get().1)>
+            <circle cx=at.x cy=at.y r=r * 1.9 class="pin-halo" />
+            <circle cx=at.x cy=at.y r=r class="pin-dot" stroke-width=2.0 * mm_per_px />
+            <text x=tx y=at.y font-size=size dominant-baseline="middle" class="pin-label lettering">
+                {move || label.get().0}
+            </text>
+        </g>
+    }
+    .into_any()
 }
 
 pub fn preview_view(p: Preview, mm_per_px: f64) -> impl IntoView {

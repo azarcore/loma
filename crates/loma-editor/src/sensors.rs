@@ -1,5 +1,6 @@
 //! Readings from the Loma Hub as Loma shows them.
 
+use loma_core::model::{Object, ObjectKind};
 use loma_core::units::UnitSystem;
 
 /// How old a reading may be before its pin shows "last seen" (ms).
@@ -57,6 +58,24 @@ pub fn default_reading(readings: &[String]) -> Option<String> {
         .map(|k| k.to_string())
         .or_else(|| readings.iter().find(|r| *r != "battery").cloned())
         .or_else(|| readings.first().cloned())
+}
+
+/// A sensor showing another of its readings on its pin.
+pub fn with_reading(o: &Object, kind: &str) -> Object {
+    let mut out = o.clone();
+    if let ObjectKind::Sensor { reading, .. } = &mut out.kind {
+        *reading = Some(kind.to_string());
+    }
+    out
+}
+
+/// A sensor pointed at another device on the Hub, staying where it is.
+pub fn relinked(o: &Object, device_id: &str) -> Object {
+    let mut out = o.clone();
+    if let ObjectKind::Sensor { device, .. } = &mut out.kind {
+        *device = device_id.to_string();
+    }
+    out
 }
 
 /// "5 min ago", "3 h ago", "2 days ago".
@@ -148,5 +167,72 @@ mod tests {
         );
         assert_eq!(s.selection, vec![o.id]);
         assert_eq!(s.tool(), &ToolKind::Select);
+    }
+
+    #[test]
+    fn a_placed_sensor_is_drawn_as_a_pin() {
+        use crate::render::{RenderShape, scene};
+        use crate::test_util::doc_with;
+        use loma_core::geometry::Point;
+        use loma_core::model::ObjectKind;
+        let d = doc_with(vec![ObjectKind::Sensor {
+            device: "demo-bed".into(),
+            reading: Some("moisture".into()),
+            position: Point::new(500., 700.),
+        }]);
+        let items = scene(&d, &[]);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].class, "sensor");
+        assert_eq!(
+            items[0].shape,
+            RenderShape::Pin {
+                at: Point::new(500., 700.),
+                device: "demo-bed".into(),
+                reading: Some("moisture".into())
+            }
+        );
+    }
+
+    #[test]
+    fn a_sensor_can_show_another_reading_or_be_relinked() {
+        use loma_core::geometry::Point;
+        use loma_core::model::{LayerId, Object, ObjectKind};
+        let o = Object::new(
+            "Bed",
+            ObjectKind::Sensor {
+                device: "demo-bed".into(),
+                reading: None,
+                position: Point::new(1., 2.),
+            },
+            LayerId::new(),
+        );
+        let t = with_reading(&o, "temperature");
+        assert!(
+            matches!(&t.kind, ObjectKind::Sensor { reading: Some(r), .. } if r == "temperature")
+        );
+        let l = relinked(&t, "shelly-a8032ab12345");
+        assert!(
+            matches!(&l.kind, ObjectKind::Sensor { device, reading: Some(r), position }
+            if device == "shelly-a8032ab12345" && r == "temperature" && *position == Point::new(1., 2.))
+        );
+    }
+
+    #[test]
+    fn fitting_a_plan_with_just_a_sensor_shows_some_ground() {
+        use crate::test_util::state_with;
+        use loma_core::geometry::Point;
+        use loma_core::model::ObjectKind;
+        let mut s = state_with(vec![ObjectKind::Sensor {
+            device: "demo-bed".into(),
+            reading: None,
+            position: Point::new(500., 700.),
+        }]);
+        s.fit_to_content();
+        // the 1000 px wide view shows at least 10 m
+        assert!(
+            s.viewport.px_to_mm(1000.) >= 10_000.,
+            "{}",
+            s.viewport.px_to_mm(1000.)
+        );
     }
 }

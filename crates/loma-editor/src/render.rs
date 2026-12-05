@@ -25,6 +25,12 @@ pub enum RenderShape {
         from: Point,
         to: Point,
     },
+    /// A sensor from the Hub: the app draws it with its live reading.
+    Pin {
+        at: Point,
+        device: String,
+        reading: Option<String>,
+    },
     /// `size` in mm; 0 means "default screen size".
     Text {
         at: Point,
@@ -286,8 +292,20 @@ fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
             ObjectKind::Wall { .. } | ObjectKind::Room { .. } | ObjectKind::Furniture { .. } => {
                 items.extend(crate::house_plan::items(doc, o, selected))
             }
-            // pins with live readings: drawn by the app (Task 7)
-            ObjectKind::Sensor { .. } => {}
+            ObjectKind::Sensor {
+                device,
+                reading,
+                position,
+            } => items.push(item(
+                RenderShape::Pin {
+                    at: *position,
+                    device: device.clone(),
+                    reading: reading.clone(),
+                },
+                None,
+                None,
+                None,
+            )),
             // drawn last, over the walls they cut through
             ObjectKind::Opening { .. } => openings.push((o, selected)),
             ObjectKind::Dimension { from, to, offset } => {

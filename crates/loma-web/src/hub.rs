@@ -406,7 +406,6 @@ impl Hub {
     }
 
     /// Readings of one kind between two times: (unix ms, value).
-    #[allow(dead_code)] // the sensor chart uses it (next commit)
     pub async fn history(self, device: &str, kind: &str, from: i64, to: i64) -> Vec<(i64, f64)> {
         let Some(conn) = self.conn.get_untracked() else {
             return Vec::new();

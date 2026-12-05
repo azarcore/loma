@@ -297,6 +297,10 @@ fn house_controls(object: &Object) -> Option<AnyView> {
             }
             .into_any())
         }
+        ObjectKind::Sensor { .. } => {
+            let o = object.clone();
+            Some(view! { <crate::devices::SensorPanel object=o /> }.into_any())
+        }
         _ => None,
     }
 }

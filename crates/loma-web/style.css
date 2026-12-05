@@ -3660,3 +3660,63 @@ ul.devices {
   font-family: ui-monospace, Menlo, monospace;
   word-break: break-all;
 }
+
+/* sensors on the plan: a pin with its live reading */
+.obj.sensor .pin-dot {
+  fill: var(--accent);
+  stroke: #fff;
+}
+
+.obj.sensor .pin-halo {
+  fill: var(--accent);
+  opacity: 0.18;
+}
+
+.obj.sensor .pin-label {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.obj.sensor.stale .pin-dot,
+.obj.sensor.stale .pin-halo,
+.obj.sensor.missing .pin-dot,
+.obj.sensor.off .pin-dot {
+  fill: var(--muted);
+}
+
+.obj.sensor.stale .pin-label,
+.obj.sensor.missing .pin-label {
+  fill: var(--muted);
+}
+
+.sensor-span {
+  margin: 4px 0 6px;
+}
+
+.sensor-chart {
+  margin: 0 0 10px;
+}
+
+.sensor-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  text-transform: capitalize;
+}
+
+.sensor-chart svg {
+  width: 100%;
+  height: 70px;
+  background: var(--tile);
+  border-radius: 10px;
+}
+
+.chart-line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2px;
+}
+
+.sample-sensor {
+  background: radial-gradient(circle, var(--accent) 0 10px, transparent 11px), var(--tile);
+}

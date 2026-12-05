@@ -279,3 +279,201 @@ pub fn DevicesCard() -> impl IntoView {
         </Show>
     }
 }
+
+/// Hours shown in the chart.
+#[derive(Clone, Copy, PartialEq)]
+enum Span {
+    Day,
+    Week,
+}
+
+/// One reading's line in the chart: path data in a 300×90 box, and its range.
+fn chart_line(points: &[(i64, f64)], from: i64, to: i64) -> Option<(String, f64, f64)> {
+    if points.is_empty() {
+        return None;
+    }
+    let lo = points.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+    let hi = points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+    let span = (hi - lo).max(1e-9);
+    let mut d = String::new();
+    for (i, (t, v)) in points.iter().enumerate() {
+        let x = (t - from) as f64 / (to - from).max(1) as f64 * 300.0;
+        let y = 86.0 - (v - lo) / span * 80.0;
+        d.push_str(&format!("{}{x:.1},{y:.1}", if i == 0 { "M" } else { "L" }));
+    }
+    Some((d, lo, hi))
+}
+
+/// The selected sensor: which reading its pin shows, relinking a sensor the
+/// Hub doesn't know, and the last day or week of readings.
+#[component]
+pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
+    use loma_core::model::ObjectKind;
+    use loma_editor::sensors::{relinked, with_reading};
+    let hub = expect_context::<Hub>();
+    let state = expect_context::<RwSignal<EditorState>>();
+    let units = Memo::new(move |_| state.with(|s| s.doc().units));
+    let ObjectKind::Sensor {
+        device, reading, ..
+    } = object.kind.clone()
+    else {
+        return ().into_any();
+    };
+    let dev = {
+        let device = device.clone();
+        Memo::new(move |_| {
+            hub.devices
+                .with(|ds| ds.iter().find(|d| d.id == device).cloned())
+        })
+    };
+    let connected = move || hub.conn.with(Option::is_some);
+    let span = RwSignal::new(Span::Day);
+    // (reading, points) for the chart
+    let series = RwSignal::new(Vec::<(String, Vec<(i64, f64)>)>::new());
+    let last_seen = Memo::new(move |_| dev.with(|d| d.as_ref().and_then(DeviceView::last_at)));
+    {
+        let device = device.clone();
+        Effect::new(move |_| {
+            let span = span.get();
+            last_seen.track();
+            let kinds: Vec<String> = dev.with_untracked(|d| {
+                d.as_ref()
+                    .map(|d| {
+                        d.readings
+                            .iter()
+                            .filter(|k| *k != "battery")
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            });
+            let device = device.clone();
+            leptos::task::spawn_local(async move {
+                let to = now_ms();
+                let from = to
+                    - if span == Span::Day {
+                        86_400_000
+                    } else {
+                        7 * 86_400_000
+                    };
+                let mut out = Vec::new();
+                for k in kinds {
+                    let pts = hub.history(&device, &k, from, to).await;
+                    out.push((k, pts));
+                }
+                series.set(out);
+            });
+        });
+    }
+    let shows = {
+        let (obj, reading) = (object.clone(), reading.clone());
+        move || {
+            dev.get().map(|d| {
+                let current = reading.clone().or_else(|| default_reading(&d.readings));
+                let obj = obj.clone();
+                let options = d
+                    .readings
+                    .iter()
+                    .map(|k| {
+                        let label = d
+                            .value(k)
+                            .map(|(v, _)| format!("{k}: {}", format_reading(k, v, units.get())))
+                            .unwrap_or_else(|| k.clone());
+                        view! { <option value=k.clone() selected=current.as_deref() == Some(k.as_str())>{label}</option> }
+                    })
+                    .collect_view();
+                view! {
+                    <div class="field wide">
+                        <label for="field-reading">{EN.field_reading}</label>
+                        <select id="field-reading" on:change=move |e| {
+                            let k = event_target_value(&e);
+                            let after = with_reading(&obj, &k);
+                            state.update(|s| { let _ = s.replace_object(after, now()); });
+                        }>{options}</select>
+                    </div>
+                }
+            })
+        }
+    };
+    let missing = {
+        let obj = object.clone();
+        move || {
+            (connected() && hub.status.get() == HubStatus::Connected && dev.with(Option::is_none))
+                .then(|| {
+                    let obj = obj.clone();
+                    let options = hub
+                        .devices
+                        .get()
+                        .into_iter()
+                        .filter(|d| d.state != "hidden")
+                        .map(|d| view! { <option value=d.id.clone()>{d.name.clone()}</option> })
+                        .collect_view();
+                    view! {
+                        <p class="room-open" role="status">{EN.not_on_hub}</p>
+                        <div class="field wide">
+                            <label for="field-link">{EN.link_device}</label>
+                            <select id="field-link" on:change=move |e| {
+                                let id = event_target_value(&e);
+                                if !id.is_empty() {
+                                    let after = relinked(&obj, &id);
+                                    state.update(|s| { let _ = s.replace_object(after, now()); });
+                                }
+                            }>
+                                <option value="">"–"</option>
+                                {options}
+                            </select>
+                        </div>
+                    }
+                })
+        }
+    };
+    let battery = move || {
+        dev.get()
+            .and_then(|d| d.value("battery"))
+            .map(|(v, _)| view! { <p class="muted">{format!("Battery {}", format_reading("battery", v, units.get()))}</p> })
+    };
+    let chart = move || {
+        let to = now_ms();
+        let from = to
+            - if span.get() == Span::Day {
+                86_400_000
+            } else {
+                7 * 86_400_000
+            };
+        series
+            .get()
+            .into_iter()
+            .filter_map(|(k, pts)| {
+                let (d, lo, hi) = chart_line(&pts, from, to)?;
+                let u = units.get();
+                Some(view! {
+                    <figure class="sensor-chart">
+                        <figcaption>
+                            <span>{k.clone()}</span>
+                            <span class="muted">{format!("{} – {}", format_reading(&k, lo, u), format_reading(&k, hi, u))}</span>
+                        </figcaption>
+                        <svg viewBox="0 0 300 90" preserveAspectRatio="none" aria-hidden="true">
+                            <path d=d class="chart-line" vector-effect="non-scaling-stroke" />
+                        </svg>
+                    </figure>
+                })
+            })
+            .collect_view()
+    };
+    let tab = move |s: Span, label: &'static str| {
+        view! { <button role="tab" aria-selected=move || (span.get() == s).to_string() on:click=move |_| span.set(s)>{label}</button> }
+    };
+    view! {
+        <div class="tiles">{shows}</div>
+        {missing}
+        <Show when=move || dev.with(Option::is_some)>
+            <div class="brand-tabs sensor-span" role="tablist">
+                {tab(Span::Day, EN.last_24h)}
+                {tab(Span::Week, EN.last_7d)}
+            </div>
+            {chart}
+            {battery}
+        </Show>
+    }
+    .into_any()
+}
