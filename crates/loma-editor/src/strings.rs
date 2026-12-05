@@ -1,8 +1,8 @@
 //! All user-visible English text, kept in one place so it can be translated later.
 
 use loma_core::model::{
-    AmountUnit, AreaType, Health, Job, LinearKind, ObjectKind, PlantCategory, ProductKind,
-    StructureKind,
+    AmountUnit, AreaType, Health, Job, LinearKind, ObjectKind, OpeningKind, PlantCategory,
+    ProductKind, StructureKind,
 };
 
 pub struct Strings {
@@ -127,6 +127,10 @@ pub struct Strings {
     pub kind_path: &'static str,
     pub kind_fence: &'static str,
     pub kind_wall: &'static str,
+    pub kind_house_wall: &'static str,
+    pub kind_door: &'static str,
+    pub kind_window: &'static str,
+    pub kind_room: &'static str,
     pub kind_hedge: &'static str,
     pub kind_shed: &'static str,
     pub kind_greenhouse: &'static str,
@@ -589,6 +593,10 @@ pub static EN: Strings = Strings {
     kind_path: "Path",
     kind_fence: "Fence",
     kind_wall: "Wall",
+    kind_house_wall: "House wall",
+    kind_door: "Door",
+    kind_window: "Window",
+    kind_room: "Room",
     kind_hedge: "Hedge",
     kind_shed: "Shed",
     kind_greenhouse: "Greenhouse",
@@ -1008,6 +1016,17 @@ pub fn kind_label(s: &Strings, kind: &ObjectKind) -> &'static str {
             LinearKind::Wall => s.kind_wall,
             LinearKind::Hedge => s.kind_hedge,
         },
+        ObjectKind::Wall { .. } => s.kind_house_wall,
+        ObjectKind::Opening {
+            kind: OpeningKind::Door { .. },
+            ..
+        } => s.kind_door,
+        ObjectKind::Opening {
+            kind: OpeningKind::Window { .. },
+            ..
+        } => s.kind_window,
+        ObjectKind::Room { .. } => s.kind_room,
+        ObjectKind::Furniture { .. } => s.kind_furniture,
         ObjectKind::Structure { kind, .. } => match kind {
             StructureKind::Shed => s.kind_shed,
             StructureKind::Greenhouse => s.kind_greenhouse,

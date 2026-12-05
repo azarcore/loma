@@ -111,6 +111,11 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
                 *structures.entry(structure_order(*kind)).or_default() += 1.0;
             }
             ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => {}
+            // the house section (Task 4)
+            ObjectKind::Wall { .. }
+            | ObjectKind::Opening { .. }
+            | ObjectKind::Room { .. }
+            | ObjectKind::Furniture { .. } => {}
         }
     }
     plants.sort_by(|a, b| {

@@ -1,6 +1,6 @@
 //! Turns a document into a flat list of things to draw (in world mm).
 
-use loma_core::geometry::Point;
+use loma_core::geometry::{Point, Shape};
 use loma_core::model::{
     AreaType, Color, Document, LinearKind, ObjectId, ObjectKind, PlantCategory, PlantSymbol,
 };
@@ -68,6 +68,10 @@ pub fn style_class(kind: &ObjectKind) -> &'static str {
         ObjectKind::Plant { .. } => "plant",
         ObjectKind::Label { .. } => "label",
         ObjectKind::Dimension { .. } => "dimension",
+        ObjectKind::Wall { .. } => "house-wall",
+        ObjectKind::Opening { .. } => "opening",
+        ObjectKind::Room { .. } => "room",
+        ObjectKind::Furniture { .. } => "furniture",
     }
 }
 
@@ -119,6 +123,11 @@ pub fn default_style(kind: &ObjectKind) -> (Option<Color>, Option<Color>) {
             (Some(fill), Some(edge))
         }
         ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => (None, Some(INK)),
+        // drawn by the house renderer
+        ObjectKind::Wall { .. }
+        | ObjectKind::Opening { .. }
+        | ObjectKind::Room { .. }
+        | ObjectKind::Furniture { .. } => (None, Some(INK)),
     }
 }
 
@@ -139,11 +148,25 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
+        | ObjectKind::Wall { shape, .. }
+        | ObjectKind::Room { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
         } => RenderShape::Path {
             d: shape.to_bez_path().to_svg(),
             closed: shape.closed,
+        },
+        ObjectKind::Furniture { .. } => {
+            let c = kind.furniture_corners().unwrap_or_default();
+            RenderShape::Path {
+                d: Shape::polyline(&c, true).to_bez_path().to_svg(),
+                closed: true,
+            }
+        }
+        // drawn on its wall; nothing of its own to outline here
+        ObjectKind::Opening { .. } => RenderShape::Path {
+            d: String::new(),
+            closed: false,
         },
         ObjectKind::Plant {
             position,
@@ -224,6 +247,11 @@ pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
                 stroke,
                 None,
             )),
+            // drawn by the house renderer (Task 4)
+            ObjectKind::Wall { .. }
+            | ObjectKind::Opening { .. }
+            | ObjectKind::Room { .. }
+            | ObjectKind::Furniture { .. } => {}
             ObjectKind::Dimension { from, to, offset } => {
                 let (a, b) = dimension_line(*from, *to, *offset);
                 items.push(item(

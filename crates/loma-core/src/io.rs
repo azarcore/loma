@@ -6,7 +6,10 @@ use serde_json::Value;
 use crate::model::{Document, PlantDef};
 
 /// Version of the JSON save format written by this build.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
+
+/// Files without house objects are written as version 1, so older apps still open them.
+const GARDEN_ONLY_VERSION: u32 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -33,7 +36,12 @@ pub fn to_json(doc: &Document) -> Result<String, SaveError> {
     if !doc.is_finite() {
         return Err(SaveError::NonFinite);
     }
-    serde_json::to_string_pretty(doc).map_err(|e| SaveError::Serialize(e.to_string()))
+    if doc.has_house() {
+        return serde_json::to_string_pretty(doc).map_err(|e| SaveError::Serialize(e.to_string()));
+    }
+    let mut value = serde_json::to_value(doc).map_err(|e| SaveError::Serialize(e.to_string()))?;
+    value["schema_version"] = GARDEN_ONLY_VERSION.into();
+    serde_json::to_string_pretty(&value).map_err(|e| SaveError::Serialize(e.to_string()))
 }
 
 /// An image carried inside a `.loma.json` file (e.g. the traced photo).
@@ -159,7 +167,10 @@ pub fn from_json(s: &str) -> Result<Document, LoadError> {
 
 /// One step per old version: `MIGRATIONS[n - 1]` upgrades version n to n + 1.
 type Migration = fn(Value) -> Result<Value, LoadError>;
-const MIGRATIONS: &[Migration] = &[];
+const MIGRATIONS: &[Migration] = &[
+    // 1 → 2: house objects added; nothing in a version 1 file changes
+    Ok,
+];
 
 fn migrate(mut value: Value, from: u32) -> Result<Value, LoadError> {
     if from == 0 {

@@ -44,6 +44,65 @@ pub enum StructureKind {
     Other,
 }
 
+/// What a door or window is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoorStyle {
+    Single,
+    Double,
+    Sliding,
+}
+
+/// A door or a window in a house wall (heights in mm from the floor).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum OpeningKind {
+    Door {
+        style: DoorStyle,
+        height: f64,
+        /// Hinge at the other end.
+        flip_hinge: bool,
+        /// Opens to the other side of the wall.
+        flip_side: bool,
+    },
+    Window {
+        sill: f64,
+        head: f64,
+    },
+}
+
+impl OpeningKind {
+    pub fn is_finite(&self) -> bool {
+        match self {
+            OpeningKind::Door { height, .. } => height.is_finite(),
+            OpeningKind::Window { sill, head } => sill.is_finite() && head.is_finite(),
+        }
+    }
+}
+
+/// What a room's floor is finished with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FloorFinish {
+    Wood,
+    Tile,
+    Carpet,
+    Stone,
+    Concrete,
+    Other,
+}
+
+impl FloorFinish {
+    pub const ALL: [FloorFinish; 6] = [
+        FloorFinish::Wood,
+        FloorFinish::Tile,
+        FloorFinish::Carpet,
+        FloorFinish::Stone,
+        FloorFinish::Concrete,
+        FloorFinish::Other,
+    ];
+}
+
 /// What an object is, with its geometry. All lengths in millimetres.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -88,6 +147,40 @@ pub enum ObjectKind {
         to: Point,
         offset: f64,
     },
+    /// A house wall: a polyline centreline.
+    Wall {
+        shape: Shape,
+        thickness: f64,
+        height: f64,
+    },
+    /// A door or window on one straight segment of a house wall; `at` is the
+    /// distance from the segment's start to the opening's centre.
+    Opening {
+        wall: ObjectId,
+        segment: usize,
+        at: f64,
+        width: f64,
+        kind: OpeningKind,
+    },
+    /// A room's floor. With `seed`, it was filled from that point inside its
+    /// walls and is filled again when they change.
+    Room {
+        shape: Shape,
+        floor: FloorFinish,
+        height: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seed: Option<Point>,
+    },
+    /// A piece of furniture: a `width` × `depth` box turned by `rotation`
+    /// degrees (clockwise on the plan) about its centre.
+    Furniture {
+        catalog_id: String,
+        center: Point,
+        width: f64,
+        depth: f64,
+        height: f64,
+        rotation: f64,
+    },
 }
 
 /// Anything placed in the design.
@@ -130,7 +223,66 @@ impl ObjectKind {
             } => pt(position) && spread.is_finite() && height.is_finite(),
             ObjectKind::Label { position, size, .. } => pt(position) && size.is_finite(),
             ObjectKind::Dimension { from, to, offset } => pt(from) && pt(to) && offset.is_finite(),
+            ObjectKind::Wall {
+                shape,
+                thickness,
+                height,
+            } => shape.is_finite() && thickness.is_finite() && height.is_finite(),
+            ObjectKind::Opening {
+                at, width, kind, ..
+            } => at.is_finite() && width.is_finite() && kind.is_finite(),
+            ObjectKind::Room {
+                shape,
+                height,
+                seed,
+                ..
+            } => shape.is_finite() && height.is_finite() && seed.as_ref().is_none_or(pt),
+            ObjectKind::Furniture {
+                center,
+                width,
+                depth,
+                height,
+                rotation,
+                ..
+            } => {
+                pt(center)
+                    && width.is_finite()
+                    && depth.is_finite()
+                    && height.is_finite()
+                    && rotation.is_finite()
+            }
         }
+    }
+
+    /// True for walls, openings, rooms and furniture.
+    pub fn is_house(&self) -> bool {
+        matches!(
+            self,
+            ObjectKind::Wall { .. }
+                | ObjectKind::Opening { .. }
+                | ObjectKind::Room { .. }
+                | ObjectKind::Furniture { .. }
+        )
+    }
+
+    /// The four corners of a furniture piece's footprint (None for other kinds).
+    pub fn furniture_corners(&self) -> Option<[Point; 4]> {
+        let ObjectKind::Furniture {
+            center,
+            width,
+            depth,
+            rotation,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let (s, c) = rotation.to_radians().sin_cos();
+        let (hw, hd) = (width / 2.0, depth / 2.0);
+        Some(
+            [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)]
+                .map(|(x, y)| Point::new(center.x + x * c - y * s, center.y + x * s + y * c)),
+        )
     }
 }
 

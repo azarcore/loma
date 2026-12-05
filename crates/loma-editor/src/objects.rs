@@ -2,8 +2,8 @@
 
 use kurbo::{Rect, Vec2};
 use loma_core::geometry::{Point, Shape};
-use loma_core::model::ObjectKind;
-use loma_core::query::dimension_line;
+use loma_core::model::{Document, ObjectKind};
+use loma_core::query::{dimension_line, opening_span};
 
 use crate::strings::{EN, kind_label};
 
@@ -15,10 +15,18 @@ pub fn translate_kind(kind: &ObjectKind, d: Vec2) -> ObjectKind {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
+        | ObjectKind::Wall { shape, .. }
+        | ObjectKind::Room { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
         } => *shape = shape.translated(d),
-        ObjectKind::Plant { position, .. } | ObjectKind::Label { position, .. } => *position += d,
+        ObjectKind::Plant { position, .. }
+        | ObjectKind::Label { position, .. }
+        | ObjectKind::Furniture {
+            center: position, ..
+        } => *position += d,
+        // an opening lives on its wall: it moves with it
+        ObjectKind::Opening { .. } => {}
         ObjectKind::Dimension { from, to, .. } => {
             *from += d;
             *to += d;
@@ -47,6 +55,41 @@ pub fn object_bounds(kind: &ObjectKind) -> Rect {
             let (a, b) = dimension_line(*from, *to, *offset);
             Rect::from_points(*from, *to).union_pt(a).union_pt(b)
         }
+        ObjectKind::Wall {
+            shape, thickness, ..
+        } => shape
+            .bounding_box()
+            .inflate(thickness / 2.0, thickness / 2.0),
+        ObjectKind::Room { shape, .. } => shape.bounding_box(),
+        ObjectKind::Furniture { .. } => corners_rect(kind),
+        // an opening's bounds need its wall: see `opening_bounds`
+        ObjectKind::Opening { .. } => Rect::ZERO,
+    }
+}
+
+fn corners_rect(kind: &ObjectKind) -> Rect {
+    let c = kind.furniture_corners().unwrap_or_default();
+    c.iter()
+        .skip(1)
+        .fold(Rect::from_points(c[0], c[0]), |r, p| r.union_pt(*p))
+}
+
+/// Bounds of an opening on its wall (`Rect::ZERO` if its wall is gone).
+pub fn opening_bounds(doc: &Document, kind: &ObjectKind) -> Rect {
+    opening_span(doc, kind).map_or(Rect::ZERO, |s| {
+        let h = s.thickness / 2.0;
+        let n = Vec2::new(-s.dir.y, s.dir.x) * h;
+        Rect::from_points(s.a + n, s.a - n)
+            .union_pt(s.b + n)
+            .union_pt(s.b - n)
+    })
+}
+
+/// Bounds of any object, using its wall for an opening.
+pub fn object_bounds_in(doc: &Document, kind: &ObjectKind) -> Rect {
+    match kind {
+        ObjectKind::Opening { .. } => opening_bounds(doc, kind),
+        _ => object_bounds(kind),
     }
 }
 
@@ -57,11 +100,15 @@ pub fn object_vertices(kind: &ObjectKind) -> Vec<Point> {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
+        | ObjectKind::Wall { shape, .. }
+        | ObjectKind::Room { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
         } => shape.vertices(),
         ObjectKind::Plant { position, .. } | ObjectKind::Label { position, .. } => vec![*position],
         ObjectKind::Dimension { from, to, .. } => vec![*from, *to],
+        ObjectKind::Furniture { .. } => kind.furniture_corners().map(Vec::from).unwrap_or_default(),
+        ObjectKind::Opening { .. } => Vec::new(),
     }
 }
 
@@ -72,6 +119,8 @@ pub fn kind_shape(kind: &ObjectKind) -> Option<&Shape> {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
+        | ObjectKind::Wall { shape, .. }
+        | ObjectKind::Room { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
         } => Some(shape),
@@ -87,9 +136,15 @@ pub fn with_shape(kind: &ObjectKind, new: Shape) -> ObjectKind {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
+        | ObjectKind::Wall { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
         } => *shape = new,
+        // a room whose outline is edited by hand no longer follows its walls
+        ObjectKind::Room { shape, seed, .. } => {
+            *shape = new;
+            *seed = None;
+        }
         _ => {}
     }
     k

@@ -287,6 +287,11 @@ pub fn build(doc: &Document) -> Scene {
                 continue;
             }
             ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => continue,
+            // built by the house module (Task 5)
+            ObjectKind::Wall { .. }
+            | ObjectKind::Opening { .. }
+            | ObjectKind::Room { .. }
+            | ObjectKind::Furniture { .. } => continue,
         };
         match built {
             Some((kind, color)) if !mb.is_empty() => scene.meshes.push(mb.finish(kind, color)),

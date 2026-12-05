@@ -28,6 +28,9 @@ impl Layer {
     }
 }
 
+/// The layer house objects go on.
+pub const HOUSE_LAYER: &str = "House";
+
 /// Marker left behind when an object is deleted, so future sync can see the delete.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tombstone {
@@ -152,9 +155,15 @@ impl Document {
         }
     }
 
+    /// True when the design has walls, openings, rooms or furniture.
+    pub fn has_house(&self) -> bool {
+        self.objects.iter().any(|o| o.kind.is_house())
+    }
+
     /// Fix a document that came from outside (a file, storage): give it a
-    /// layer if it has none, and move objects on missing layers to the first
-    /// layer. Returns true when anything changed.
+    /// layer if it has none, move objects on missing layers to the first
+    /// layer, and drop openings whose wall segment is gone. Returns true when
+    /// anything changed.
     pub fn repair(&mut self) -> bool {
         let mut changed = false;
         if self.layers.is_empty() {
@@ -177,6 +186,25 @@ impl Document {
                 self.location = checked;
                 changed = true;
             }
+        }
+        // an opening whose wall or segment is gone (hand-edited file) is dropped
+        let before = self.objects.len();
+        let walls: std::collections::HashMap<ObjectId, usize> = self
+            .objects
+            .iter()
+            .filter_map(|o| match &o.kind {
+                super::ObjectKind::Wall { shape, .. } => Some((o.id, shape.edge_count())),
+                _ => None,
+            })
+            .collect();
+        self.objects.retain(|o| match &o.kind {
+            super::ObjectKind::Opening { wall, segment, .. } => {
+                walls.get(wall).is_some_and(|n| segment < n)
+            }
+            _ => true,
+        });
+        if self.objects.len() != before {
+            changed = true;
         }
         let first = self.layers[0].id;
         let known: std::collections::HashSet<LayerId> = self.layers.iter().map(|l| l.id).collect();
@@ -222,6 +250,6 @@ mod tests {
         assert_eq!(d.layers.len(), 1);
         assert_eq!(d.layers[0].name, "Garden");
         assert_eq!(d.created, 1_700_000_000_000);
-        assert_eq!(d.schema_version, 1);
+        assert_eq!(d.schema_version, SCHEMA_VERSION);
     }
 }

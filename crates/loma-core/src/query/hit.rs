@@ -1,5 +1,6 @@
 use kurbo::{Line, ParamCurveNearest};
 
+use super::house::opening_span;
 use crate::geometry::{Point, Shape};
 use crate::model::{Document, Object, ObjectId, ObjectKind};
 
@@ -31,7 +32,7 @@ pub(crate) fn object_shape(kind: &ObjectKind) -> Option<&Shape> {
     }
 }
 
-fn hits(object: &Object, p: Point, tol: f64) -> bool {
+fn hits(doc: &Document, object: &Object, p: Point, tol: f64) -> bool {
     match &object.kind {
         ObjectKind::PlotBoundary { shape } => shape.distance_to(p) <= tol,
         ObjectKind::Area { shape, .. }
@@ -50,6 +51,17 @@ fn hits(object: &Object, p: Point, tol: f64) -> bool {
             let (a, b) = dimension_line(*from, *to, *offset);
             segment_distance(a, b, p) <= tol
         }
+        ObjectKind::Wall {
+            shape, thickness, ..
+        } => shape.distance_to(p) <= thickness / 2.0 + tol,
+        ObjectKind::Room { shape, .. } => shape.contains(p) || shape.distance_to(p) <= tol,
+        ObjectKind::Furniture { .. } => {
+            let corners = object.kind.furniture_corners().unwrap_or_default();
+            let outline = Shape::polyline(&corners, true);
+            outline.contains(p) || outline.distance_to(p) <= tol
+        }
+        ObjectKind::Opening { .. } => opening_span(doc, &object.kind)
+            .is_some_and(|s| segment_distance(s.a, s.b, p) <= s.thickness / 2.0 + tol),
     }
 }
 
@@ -72,7 +84,7 @@ fn hit(doc: &Document, p: Point, tolerance: f64, include_locked: bool) -> Option
         .rev()
         .filter(|o| include_locked || !o.locked)
         .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked))
-        .find(|o| hits(o, p, tolerance))
+        .find(|o| hits(doc, o, p, tolerance))
         .map(|o| o.id)
 }
 
@@ -89,7 +101,7 @@ pub fn hit_test_where(
         .rev()
         .filter(|o| filter(o))
         .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
-        .find(|o| hits(o, p, tolerance))
+        .find(|o| hits(doc, o, p, tolerance))
         .map(|o| o.id)
 }
 

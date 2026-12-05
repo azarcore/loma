@@ -51,6 +51,10 @@ pub fn inspector_fields(kind: &ObjectKind) -> Vec<Field> {
         ObjectKind::PlotBoundary { .. }
         | ObjectKind::Area { .. }
         | ObjectKind::Dimension { .. } => vec![Name],
+        ObjectKind::Wall { .. }
+        | ObjectKind::Opening { .. }
+        | ObjectKind::Room { .. }
+        | ObjectKind::Furniture { .. } => vec![Name],
     }
 }
 
@@ -92,6 +96,10 @@ pub fn measures(doc: &Document, object: &Object, units: UnitSystem) -> Vec<(&'st
             vec![(EN.measure_in_plan, count.to_string())]
         }
         ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => Vec::new(),
+        ObjectKind::Wall { .. }
+        | ObjectKind::Opening { .. }
+        | ObjectKind::Room { .. }
+        | ObjectKind::Furniture { .. } => Vec::new(),
     }
 }
 

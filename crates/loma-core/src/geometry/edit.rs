@@ -208,6 +208,11 @@ impl Shape {
         }
     }
 
+    /// Start and end point of an edge.
+    pub fn edge_ends(&self, edge: usize) -> Option<(Point, Point)> {
+        self.edge(edge).map(|(a, b, _)| (a, b))
+    }
+
     fn edge_is_straight(&self, edge: usize) -> Option<bool> {
         self.edge(edge)
             .map(|(_, _, seg)| matches!(seg, None | Some(Segment::Line { .. })))

@@ -12,7 +12,10 @@ pub use care::{
     Amount, AmountUnit, CareTask, Health, Job, LogEntry, Photo, PlantCare, Product, ProductKind,
     Repeat, Target,
 };
-pub use document::{Document, GeoPoint, Layer, Tombstone, normalize_degrees};
+pub use document::{Document, GeoPoint, HOUSE_LAYER, Layer, Tombstone, normalize_degrees};
 pub use ids::{LayerId, LogId, ObjectId, ProductId, TaskId};
-pub use object::{AreaType, Color, LinearKind, Object, ObjectKind, StructureKind, Style};
+pub use object::{
+    AreaType, Color, DoorStyle, FloorFinish, LinearKind, Object, ObjectKind, OpeningKind,
+    StructureKind, Style,
+};
 pub use plant::{PlantCategory, PlantDef, PlantSymbol};
