@@ -4,7 +4,7 @@
 
 # Loma
 
-### Plan your garden to the centimetre. See it in 3D. Look after it, season after season.
+### Plan your garden and home to the centimetre. See it in 3D, in real sunlight. Look after it, season after season.
 
 A free garden planner that runs in your browser, installs like an app and keeps working with no signal.<br />
 No account, no server, no tracking — your designs stay on your device.
@@ -28,21 +28,22 @@ No account, no server, no tracking — your designs stay on your device.
 <br />
 
 Most garden planners stop the day you finish drawing. Loma keeps going. Draw the plot, beds, paths and plants at real
-scale, check the result in 3D and print a shopping list. Then switch to **Garden mode**, where every plant has its own
-card — health, notes, photos, a history of what was done — and a care calendar tells you what needs doing this week.
+scale — and the house beside them, room by room — check the result in 3D under the real sun for where you live, and print
+a shopping list. Then switch to **Care**, where every plant has its own card — health, notes, photos, a history of what
+was done — and a care calendar tells you what needs doing this week.
 
 <table>
 <tr>
 <td width="33%" valign="top">
 
 **📐 Plan it**<br />
-Real measurements, 94 plants with true full-grown sizes, smart guides, templates to start from.
+Real measurements, 94 plants with true full-grown sizes, smart guides, templates — and the house, with rooms and furniture.
 
 </td>
 <td width="33%" valign="top">
 
 **🌳 See it**<br />
-Walk around it in 3D, print it to scale, get a priced list of everything it needs.
+Walk around it in 3D in real sunlight, map sun and shade, print it to scale, get a priced list of everything it needs.
 
 </td>
 <td width="33%" valign="top">
@@ -60,8 +61,9 @@ Log every job, track plant health, follow spray labels, get reminded when things
 2. **Draw.** Press <kbd>B</kbd> for a bed, <kbd>/</kbd> to find a plant, then click to place it. Everything snaps and
    measures as you go.
 3. Press <kbd>3</kbd> to see it in **3D**.
-4. Switch to **Garden** in the top bar, tap a plant and **log a job**, or set up one that repeats.
-5. On your phone, choose **Add to Home Screen** (iPhone) or **Install** (Android) to keep it with you in the garden.
+4. Switch to **House** in the top bar to draw walls, doors and windows, fill rooms with a click and furnish them.
+5. Switch back to **Garden**, then **Care**, tap a plant and **log a job**, or set up one that repeats.
+6. On your phone, choose **Add to Home Screen** (iPhone) or **Install** (Android) to keep it with you in the garden.
 
 ## Features
 
@@ -90,6 +92,27 @@ Log every job, track plant health, follow spray labels, get reminded when things
 </td>
 </tr>
 </table>
+
+### Plan the house too
+
+The **Garden | House** switch at the top picks what you're working on; the other part stays on the plan, faded, so the
+house and garden always line up and share the same sun.
+
+- **Walls** with real thickness and height — outside and interior walls that join cleanly at corners and T-junctions.
+- **Doors and windows** that sit in a wall and slide along it: single, double or sliding doors with their swing shown,
+  windows with sill and head heights. In 3D they're real openings.
+- **Rooms in one click:** click inside the walls and Loma fills the room to the inside faces, with its name and floor
+  area. Move a wall and the rooms beside it follow. Pick a floor finish for each.
+- **Furniture at real sizes** — beds, sofas, tables, chairs, wardrobes, kitchen units, bath, shower and more — each with
+  a plan symbol you can recognise, to place, resize and rotate.
+- The **garden list** gains a house section: room areas, flooring by finish, wall lengths, doors, windows and furniture.
+
+### Sun and shade
+
+- **Set north and your location** and the 3D view lights the garden with the real sun for any date and time — sunrise,
+  sunset and shadows included — in your garden's own time zone (or yours).
+- The **sun map** tints the plan by hours of direct sun — full sun, part sun, shade — over the growing season or on one
+  day, with the house, walls, hedges and trees casting their shadows. Point anywhere to read its hours.
 
 ### Start from a template, see it in 3D
 
@@ -126,7 +149,7 @@ app itself stays quick to load.
 
 <p><img src="docs/screenshots/garden-mode.png" alt="Garden mode: the This week list on the left and a shrub rose's card on the right" /></p>
 
-**Garden mode** locks the layout so nothing moves by accident, and turns every plant and hedge into a card:
+**Care** locks the layout so nothing moves by accident, and turns every plant and hedge into a card:
 
 - **Health** — healthy, watch, sick or gone — shown as rings on the plan, so problems stand out.
 - **Notes and dated photos** for each plant.
@@ -165,6 +188,18 @@ app itself stays quick to load.
 </tr>
 </table>
 
+### Sensors on the plan (preview)
+
+Loma works on its own. If you want sensors, a **Loma Hub** at home — one Docker install on a Raspberry Pi or Linux
+computer — collects readings from Wi-Fi sensors (Shelly, Tasmota, ESPHome) and Loma shows them live on the plan where
+they really are, with a day or a week of history. Pairing is a QR code; reaching it from away goes through your own free
+[Tailscale](https://tailscale.com) network, so nothing about your home passes through anyone else's server. The Hub
+has demo sensors for trying it without hardware.
+
+The setup guide is in the app at [`hub/`](https://azarcore.github.io/loma/hub/). A ready-made Hub image isn't
+published yet; you can build it from [`hub/`](hub) (see [Run it yourself](#run-it-yourself)). Watering and other
+automations come next.
+
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
 
@@ -181,6 +216,9 @@ app itself stays quick to load.
 | <kbd>X</kbd> | Gravel | | <kbd>D</kbd> | Dimension |
 | <kbd>O</kbd> | Water | | <kbd>M</kbd> | Measure |
 | <kbd>P</kbd> | Path | | | |
+
+In **House**: <kbd>W</kbd> house wall, <kbd>I</kbd> interior wall, <kbd>O</kbd> door, <kbd>N</kbd> window,
+<kbd>R</kbd> room, <kbd>F</kbd> fill room; <kbd>V</kbd>, <kbd>T</kbd>, <kbd>D</kbd> and <kbd>M</kbd> as above.
 
 | Key | Does |
 | --- | --- |
@@ -203,6 +241,8 @@ app itself stays quick to load.
   **Import** it on the other side.
 - Photos stay on the device where you took them; they aren't included in exported designs.
 - The only outside request is the typeface (Onest), loaded from Google Fonts.
+- With a **Loma Hub**, sensor readings stay on the Hub in your home. Loma talks to it directly — at home or away,
+  through your own Tailscale network — and the Hub's pairing key never goes into your design files.
 
 ## FAQ
 
@@ -237,8 +277,8 @@ and warnings, and never guesses or supplies intervals of its own.
 <details>
 <summary><b>Can I use it for things other than gardens?</b></summary>
 
-Today it's built around gardens: plants, beds, paths, care. Its drawing tools work for any outdoor space, and home
-layouts are where it's heading next (see below).
+Yes — switch to **House** to plan rooms, doors, windows and furniture, on the same plan as the garden so the sun and
+shadows line up. Multiple storeys and roofs are still to come.
 </details>
 
 ## Where it's heading
@@ -252,10 +292,14 @@ layouts are where it's heading next (see below).
 - [x] Garden mode: plant cards, health, job log, photos, products and safe dates
 - [x] Care calendar with repeating jobs
 - [x] Installable, offline, reminders
+- [x] North, location and the real sun in 3D; sun map; garden time zone
+- [x] Rooms and furniture: plan the house as well as the garden
+- [x] Loma Hub, part 1: sensors on the plan (preview)
 
 **Ideas for next**
 
-- [ ] Rooms and furniture: plan the house as well as the garden
+- [ ] Loma Hub: switch devices, automations like "water when dry", a ready-made Raspberry Pi image
+- [ ] More than one storey, and roofs
 - [ ] More plants, and plant information beyond size
 - [ ] Optional sync between your devices
 - [ ] More languages
@@ -289,6 +333,19 @@ The offline cache is only switched on in release builds, so development keeps li
 `scripts/publish.sh` builds a release from the current commit and pushes it to the `gh-pages` branch, which GitHub
 Pages serves (`--dry-run` stops before the push).
 
+### The Loma Hub
+
+Build and run the Hub with Docker from the repository root, then open its page at http://localhost:7811:
+
+```bash
+docker build -t loma-hub -f hub/Dockerfile .
+docker run -d --name loma-hub -p 7811:7811 -p 1883:1883 -v loma-hub:/data loma-hub
+```
+
+On Linux, use `--network host` instead of the `-p` options so sensors on your Wi-Fi can reach it.
+`scripts/hub-smoke.sh` builds the image and checks it end to end (pairing, demo and device readings, logins,
+restarts).
+
 ### How it's put together
 
 | Crate | What it does |
@@ -297,7 +354,8 @@ Pages serves (`--dry-run` stops before the push).
 | [`loma-editor`](crates/loma-editor) | Everything the editor does, independent of the browser: tools, selection, smart guides, the catalog, the garden list, care rules and the calendar. |
 | [`loma-scene`](crates/loma-scene) | Turns a design into 3D geometry. |
 | [`loma-3d`](crates/loma-3d) | The [Bevy](https://bevyengine.org) 3D viewer, a separate bundle that loads only when you open 3D. |
-| [`loma-web`](crates/loma-web) | The app: [Leptos](https://leptos.dev) interface, SVG plan, storage, printing, the offline service worker and reminders. |
+| [`loma-web`](crates/loma-web) | The app: [Leptos](https://leptos.dev) interface, SVG plan, storage, printing, the offline service worker, reminders and the Hub connection. |
+| [`loma-hub`](crates/loma-hub) | The Loma Hub program: pairing, devices, sensor history and the API Loma talks to. Ships in the container built from [`hub/`](hub) with Node-RED, Mosquitto and Tailscale. |
 
 The browser layer is kept thin on purpose. Geometry, undo, label rules, due dates, calendar files and the list maths
 all live in plain Rust crates and are covered by fast native tests.
