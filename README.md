@@ -188,7 +188,7 @@ app itself stays quick to load.
 </tr>
 </table>
 
-### Sensors on the plan (preview)
+### Sensors on the plan
 
 Loma works on its own. If you want sensors, a **Loma Hub** at home — one Docker install on a Raspberry Pi or Linux
 computer — collects readings from Wi-Fi sensors (Shelly, Tasmota, ESPHome) and Loma shows them live on the plan where
@@ -196,9 +196,15 @@ they really are, with a day or a week of history. Pairing is a QR code; reaching
 [Tailscale](https://tailscale.com) network, so nothing about your home passes through anyone else's server. The Hub
 has demo sensors for trying it without hardware.
 
-The setup guide is in the app at [`hub/`](https://azarcore.github.io/loma/hub/). A ready-made Hub image isn't
-published yet; you can build it from [`hub/`](hub) (see [Run it yourself](#run-it-yourself)). Watering and other
-automations come next.
+Set it up with the [guide](https://azarcore.github.io/loma/hub/), or start it straight away on a Linux computer or
+Raspberry Pi with Docker:
+
+```bash
+docker run -d --name loma-hub --restart unless-stopped --network host -v loma-hub:/data ghcr.io/azarcore/loma-hub:latest
+```
+
+Then open its page at port 7811 of that computer. Watering and other automations, and a ready-made Raspberry Pi card,
+come next.
 
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
@@ -294,7 +300,7 @@ shadows line up. Multiple storeys and roofs are still to come.
 - [x] Installable, offline, reminders
 - [x] North, location and the real sun in 3D; sun map; garden time zone
 - [x] Rooms and furniture: plan the house as well as the garden
-- [x] Loma Hub, part 1: sensors on the plan (preview)
+- [x] Loma Hub, part 1: sensors on the plan ([`ghcr.io/azarcore/loma-hub`](https://github.com/azarcore/loma/pkgs/container/loma-hub))
 
 **Ideas for next**
 
@@ -335,7 +341,9 @@ Pages serves (`--dry-run` stops before the push).
 
 ### The Loma Hub
 
-Build and run the Hub with Docker from the repository root, then open its page at http://localhost:7811:
+Releases are built by GitHub Actions and published to `ghcr.io/azarcore/loma-hub` when a `hub-v<version>` tag matching
+`hub/VERSION` is pushed. To build and run your own from the repository root, then open its page at
+http://localhost:7811:
 
 ```bash
 docker build -t loma-hub -f hub/Dockerfile .
