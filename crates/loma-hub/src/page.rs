@@ -1,0 +1,158 @@
+//! The Hub page: what people see at `http://<computer>:7811` on the home
+//! network. Plain HTML in Loma's look; its buttons are form posts.
+
+use std::collections::HashMap;
+
+use axum::extract::{Form, Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+
+use crate::api::{AppState, LOMA_URL};
+use crate::mqtt::LiveEvent;
+
+pub fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+/// The link the QR code holds: opens Loma and pairs with this Hub.
+pub fn pairing_link(address: &str, code: &str) -> String {
+    format!("{LOMA_URL}#hub={}&code={code}", encode(address))
+}
+
+fn qr_svg(text: &str) -> String {
+    qrcode::QrCode::new(text.as_bytes())
+        .map(|q| {
+            q.render::<qrcode::render::svg::Color>()
+                .min_dimensions(200, 200)
+                .quiet_zone(true)
+                .build()
+        })
+        .unwrap_or_default()
+}
+
+/// Forms are only accepted from the Hub page itself, not from other sites.
+fn same_site(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) else {
+        return true; // not a browser cross-site post
+    };
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    !host.is_empty() && (origin == format!("http://{host}") || origin == format!("https://{host}"))
+}
+
+fn fmt_time(ms: i64) -> String {
+    // days ago is enough on this page
+    let days = (crate::api::now_ms() - ms) / 86_400_000;
+    match days {
+        0 => "today".into(),
+        1 => "yesterday".into(),
+        d => format!("{d} days ago"),
+    }
+}
+
+pub async fn page(State(s): State<AppState>) -> Response {
+    let now = s.now();
+    let code = match s.store.open_code(now) {
+        Ok(Some(c)) => c,
+        _ => s.store.new_code(now).unwrap_or_default(),
+    };
+    let address = s.address();
+    let link = pairing_link(&address, &code);
+    let qr = qr_svg(&link);
+    let demo_on = s.store.setting("demo").ok().flatten().as_deref() == Some("on");
+    let password = s
+        .store
+        .setting("mqtt-password")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let keys = s.store.keys().unwrap_or_default();
+    let key_rows: String = if keys.is_empty() {
+        "<p class=\"muted\">Nothing paired yet.</p>".into()
+    } else {
+        keys.iter()
+            .map(|(id, label, created)| {
+                format!(
+                    "<li><span>{} <small>paired {}</small></span>\
+                     <form method=\"post\" action=\"/keys/{id}/remove\"><button>Remove</button></form></li>",
+                    escape(label),
+                    fmt_time(*created)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    };
+    let remote = (s.remote_block)(&s);
+    let keys_list = format!("<ul class=\"keys\">{key_rows}</ul>");
+    let html = format!(
+        include_str!("page.html"),
+        version = escape(&s.info.version),
+        code = escape(&code),
+        qr = qr,
+        link = escape(&link),
+        address = escape(&address),
+        remote = remote,
+        demo_state = if demo_on { "on" } else { "off" },
+        demo_button = if demo_on {
+            "Turn demo sensors off"
+        } else {
+            "Turn demo sensors on"
+        },
+        demo_value = if demo_on { "0" } else { "1" },
+        host = escape(&s.info.lan_host),
+        password = escape(&password),
+        keys = keys_list,
+    );
+    Html(html).into_response()
+}
+
+pub async fn new_code(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if !same_site(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let _ = s.store.new_code(s.now());
+    Redirect::to("/#pair").into_response()
+}
+
+pub async fn demo(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Form(f): Form<HashMap<String, String>>,
+) -> Response {
+    if !same_site(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let on = f.get("on").map(String::as_str) == Some("1");
+    let _ = s.store.set_setting("demo", if on { "on" } else { "off" });
+    (s.demo)(on);
+    Redirect::to("/#demo").into_response()
+}
+
+pub async fn remove_key(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+) -> Response {
+    if !same_site(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let _ = s.store.remove_key(id);
+    s.live.send(LiveEvent::KeysChanged);
+    Redirect::to("/#paired").into_response()
+}

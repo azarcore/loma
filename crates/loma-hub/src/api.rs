@@ -1,0 +1,310 @@
+//! The HTTP side of the Hub: Loma's API (JSON, a live stream) and the Hub page.
+
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::json;
+use tower_http::cors::{AllowOrigin, CorsLayer};
+
+use crate::mqtt::{Live, LiveEvent};
+use crate::pairing::Throttle;
+use crate::store::{DeviceState, ReadingKind, Store, StoreError};
+
+/// The site Loma is served from.
+pub const LOMA_ORIGIN: &str = "https://azarcore.github.io";
+/// Where pairing links open Loma.
+pub const LOMA_URL: &str = "https://azarcore.github.io/loma/";
+
+/// Facts about this Hub shown to Loma and on the Hub page.
+#[derive(Clone, Debug)]
+pub struct HubInfo {
+    pub version: String,
+    /// This computer's address on the home network.
+    pub lan_host: String,
+    pub port: u16,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub store: Arc<Store>,
+    pub live: Live,
+    pub throttle: Arc<Mutex<Throttle>>,
+    pub info: Arc<HubInfo>,
+    /// The Hub's https address once remote access is on.
+    pub remote: Arc<RwLock<Option<String>>>,
+    /// Turn the demo sensors on or off (publishes to Node-RED).
+    pub demo: Arc<dyn Fn(bool) + Send + Sync>,
+    pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// The remote-access part of the Hub page (filled in by `tailscale`).
+    pub remote_block: Arc<dyn Fn(&AppState) -> String + Send + Sync>,
+}
+
+impl AppState {
+    pub fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    /// The address Loma should use: the https one when remote access is on.
+    pub fn address(&self) -> String {
+        self.remote
+            .read()
+            .ok()
+            .and_then(|r| r.clone())
+            .unwrap_or_else(|| format!("http://{}:{}", self.info.lan_host, self.info.port))
+    }
+
+    /// A state for tests: memory store, fixed-ish clock, no MQTT.
+    pub fn for_tests(store: Arc<Store>) -> AppState {
+        AppState {
+            store,
+            live: Live::default(),
+            throttle: Arc::new(Mutex::new(Throttle::default())),
+            info: Arc::new(HubInfo {
+                version: "test".into(),
+                lan_host: "192.168.1.20".into(),
+                port: 7811,
+            }),
+            remote: Arc::new(RwLock::new(None)),
+            demo: Arc::new(|_| {}),
+            clock: Arc::new(|| 1_000_000),
+            remote_block: Arc::new(|_| String::new()),
+        }
+    }
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn loma_origin(origin: &HeaderValue) -> bool {
+    let o = origin.as_bytes();
+    o == LOMA_ORIGIN.as_bytes()
+        || o.starts_with(b"http://localhost:")
+        || o.starts_with(b"http://127.0.0.1:")
+        || o == b"http://localhost"
+        || o == b"http://127.0.0.1"
+}
+
+pub fn router(state: AppState) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(|o, _| loma_origin(o)))
+        .allow_methods([Method::GET, Method::POST, Method::PATCH])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
+    Router::new()
+        .route("/api/info", get(info))
+        .route("/api/pair", post(pair))
+        .route("/api/devices", get(devices))
+        .route("/api/devices/{id}", patch(set_device))
+        .route("/api/devices/{id}/history", get(history))
+        .route("/api/device-login", get(device_login))
+        .route("/api/live", get(live))
+        .route("/", get(crate::page::page))
+        .route("/code", post(crate::page::new_code))
+        .route("/demo", post(crate::page::demo))
+        .route("/keys/{id}/remove", post(crate::page::remove_key))
+        .layer(cors)
+        .with_state(state)
+}
+
+fn error(status: StatusCode, msg: &str) -> Response {
+    (status, Json(json!({ "error": msg }))).into_response()
+}
+
+fn db_error(e: StoreError) -> Response {
+    match e {
+        StoreError::NoDevice => error(StatusCode::NOT_FOUND, "no such device"),
+        e => {
+            eprintln!("store: {e}");
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "the Hub couldn't read its data",
+            )
+        }
+    }
+}
+
+/// The paired key in `Authorization: Bearer …`, or (for the live stream
+/// only) `?key=`.
+fn key_id(s: &AppState, headers: &HeaderMap, query_key: Option<&str>) -> Option<i64> {
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "));
+    let key = bearer.or(query_key)?;
+    s.store.check_key(key).ok().flatten()
+}
+
+fn unauthorized() -> Response {
+    error(StatusCode::UNAUTHORIZED, "pair with this Hub first")
+}
+
+async fn info(State(s): State<AppState>) -> Response {
+    let paired = s.store.keys().map(|k| !k.is_empty()).unwrap_or(false);
+    let remote = s.remote.read().ok().and_then(|r| r.clone());
+    Json(json!({
+        "name": "Loma Hub",
+        "version": s.info.version,
+        "paired": paired,
+        "remote": remote,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct PairBody {
+    code: String,
+    #[serde(default)]
+    label: String,
+}
+
+async fn pair(State(s): State<AppState>, Json(b): Json<PairBody>) -> Response {
+    let now = s.now();
+    {
+        let mut t = s.throttle.lock().unwrap_or_else(|e| e.into_inner());
+        if !t.allow(now) {
+            return error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many wrong codes: try again in a minute",
+            );
+        }
+    }
+    match s.store.pair(b.code.trim(), &b.label, now) {
+        Ok(Some(key)) => Json(json!({ "key": key })).into_response(),
+        Ok(None) => {
+            s.throttle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .wrong(now);
+            error(
+                StatusCode::FORBIDDEN,
+                "that code didn't work: check it, or make a new one on the Hub page",
+            )
+        }
+        Err(e) => db_error(e),
+    }
+}
+
+async fn devices(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if key_id(&s, &headers, None).is_none() {
+        return unauthorized();
+    }
+    match s.store.devices() {
+        Ok(d) => Json(d).into_response(),
+        Err(e) => db_error(e),
+    }
+}
+
+#[derive(Deserialize)]
+struct DevicePatch {
+    name: Option<String>,
+    state: Option<DeviceState>,
+}
+
+async fn set_device(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(p): Json<DevicePatch>,
+) -> Response {
+    if key_id(&s, &headers, None).is_none() {
+        return unauthorized();
+    }
+    match s.store.set_device(&id, p.name, p.state) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => db_error(e),
+    }
+}
+
+async fn history(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    if key_id(&s, &headers, None).is_none() {
+        return unauthorized();
+    }
+    let kind = q.get("kind").and_then(|k| ReadingKind::parse(k));
+    let from = q.get("from").and_then(|v| v.parse::<i64>().ok());
+    let to = q.get("to").and_then(|v| v.parse::<i64>().ok());
+    let (Some(kind), Some(from), Some(to)) = (kind, from, to) else {
+        return error(StatusCode::BAD_REQUEST, "needs kind, from and to");
+    };
+    match s.store.history(&id, kind, from, to) {
+        Ok(h) => Json(h).into_response(),
+        Err(e) => db_error(e),
+    }
+}
+
+async fn device_login(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if key_id(&s, &headers, None).is_none() {
+        return unauthorized();
+    }
+    let password = s
+        .store
+        .setting("mqtt-password")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    Json(json!({
+        "host": s.info.lan_host,
+        "port": 1883,
+        "username": "loma",
+        "password": password,
+    }))
+    .into_response()
+}
+
+async fn live(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(id) = key_id(&s, &headers, q.get("key").map(String::as_str)) else {
+        return unauthorized();
+    };
+    let rx = s.live.subscribe();
+    let store = s.store.clone();
+    let stream = futures::stream::unfold((rx, store), move |(mut rx, store)| async move {
+        loop {
+            match rx.recv().await {
+                Ok(LiveEvent::Reading {
+                    device,
+                    kind,
+                    value,
+                    at,
+                }) => {
+                    let data = json!({ "device": device, "kind": kind, "value": value, "at": at });
+                    let e = Event::default().event("reading").data(data.to_string());
+                    return Some((Ok::<_, Infallible>(e), (rx, store)));
+                }
+                Ok(LiveEvent::KeysChanged) => {
+                    let still = store
+                        .keys()
+                        .map(|k| k.iter().any(|k| k.0 == id))
+                        .unwrap_or(false);
+                    if !still {
+                        return None;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => return None,
+            }
+        }
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(20)))
+        .into_response()
+}

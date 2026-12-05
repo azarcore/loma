@@ -1,0 +1,99 @@
+//! Messages from Node-RED. The contract:
+//! - `loma/announce/<device>`: `{"name","model","brand","readings":[…]}` (retained)
+//! - `loma/reading/<device>/<kind>`: `{"value": 32.5, "at": <unix ms, optional>}`
+
+use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
+
+use crate::store::{Announce, ReadingKind, Store};
+
+/// Something Loma's live stream passes on.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LiveEvent {
+    Reading {
+        device: String,
+        kind: ReadingKind,
+        value: f64,
+        at: i64,
+    },
+    /// A paired key was removed: streams check whether theirs still works.
+    KeysChanged,
+}
+
+/// Fans live events out to every open stream.
+#[derive(Clone)]
+pub struct Live(broadcast::Sender<LiveEvent>);
+
+impl Default for Live {
+    fn default() -> Self {
+        Live(broadcast::channel(256).0)
+    }
+}
+
+impl Live {
+    pub fn send(&self, e: LiveEvent) {
+        let _ = self.0.send(e); // nobody listening is fine
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<LiveEvent> {
+        self.0.subscribe()
+    }
+}
+
+/// A device id we accept: short, lower-case letters, digits and `-_.:`.
+pub fn valid_device(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && !id.contains("..")
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.:".contains(c))
+}
+
+#[derive(Deserialize)]
+struct ReadingMsg {
+    value: f64,
+    at: Option<i64>,
+}
+
+/// Handle one MQTT message; anything that doesn't fit the contract is
+/// logged and ignored.
+pub fn handle_message(store: &Store, live: &Live, topic: &str, payload: &[u8], now: i64) {
+    let parts: Vec<&str> = topic.split('/').collect();
+    let result = match parts.as_slice() {
+        ["loma", "announce", device] if valid_device(device) => {
+            match serde_json::from_slice::<Announce>(payload) {
+                Ok(a) => store.announce(device, a, now).map_err(|e| e.to_string()),
+                Err(e) => Err(format!("bad announce: {e}")),
+            }
+        }
+        ["loma", "reading", device, kind] if valid_device(device) => {
+            match (
+                ReadingKind::parse(kind),
+                serde_json::from_slice::<ReadingMsg>(payload),
+            ) {
+                (Some(kind), Ok(m)) if m.value.is_finite() => {
+                    let at = m.at.unwrap_or(now);
+                    store
+                        .record(device, kind, m.value, at)
+                        .map(|_| {
+                            live.send(LiveEvent::Reading {
+                                device: device.to_string(),
+                                kind,
+                                value: m.value,
+                                at,
+                            })
+                        })
+                        .map_err(|e| e.to_string())
+                }
+                (None, _) => Err(format!("unknown reading {kind}")),
+                _ => Err("bad reading".into()),
+            }
+        }
+        _ => Err("not for the Hub".into()),
+    };
+    if let Err(e) = result {
+        eprintln!("mqtt {topic}: {e}");
+    }
+}

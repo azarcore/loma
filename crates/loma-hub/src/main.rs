@@ -1,1 +1,149 @@
-fn main() {}
+//! The Loma Hub program: opens the store, listens to Node-RED over MQTT, and
+//! serves Loma's API and the Hub page.
+//!
+//! Settings (environment): `LOMA_DATA` (default `/data`), `LOMA_PORT` (7811),
+//! `LOMA_MQTT` (`127.0.0.1:1883`), `LOMA_MQTT_PASSWORD_FILE`
+//! (`$LOMA_DATA/mqtt-password`), `LOMA_HOST` (this computer's address on the
+//! home network; found automatically when unset).
+
+use std::net::{SocketAddr, UdpSocket};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Duration;
+
+use loma_hub::api::{AppState, HubInfo, now_ms, router};
+use loma_hub::mqtt::{Live, handle_message};
+use loma_hub::pairing::Throttle;
+use loma_hub::store::Store;
+use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
+
+fn env(key: &str, default: &str) -> String {
+    std::env::var(key).unwrap_or_else(|_| default.to_string())
+}
+
+/// This computer's address on the home network (no packets are sent).
+fn lan_address() -> String {
+    UdpSocket::bind("0.0.0.0:0")
+        .and_then(|s| {
+            s.connect("192.0.2.1:9")?;
+            s.local_addr()
+        })
+        .map(|a| a.ip().to_string())
+        .unwrap_or_else(|_| "localhost".into())
+}
+
+#[tokio::main]
+async fn main() {
+    let data = PathBuf::from(env("LOMA_DATA", "/data"));
+    let port: u16 = env("LOMA_PORT", "7811").parse().unwrap_or(7811);
+    let mqtt = env("LOMA_MQTT", "127.0.0.1:1883");
+    let password_file = std::env::var("LOMA_MQTT_PASSWORD_FILE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| data.join("mqtt-password"));
+    let host = std::env::var("LOMA_HOST").unwrap_or_else(|_| lan_address());
+
+    std::fs::create_dir_all(&data).expect("the data folder can be made");
+    let store = Arc::new(Store::open(&data.join("hub.sqlite")).expect("the store opens"));
+    let password = std::fs::read_to_string(&password_file)
+        .map(|p| p.trim().to_string())
+        .unwrap_or_default();
+    if !password.is_empty() {
+        let _ = store.set_setting("mqtt-password", &password);
+    }
+
+    // MQTT: everything from Node-RED, and the demo switch back to it
+    let (mqtt_host, mqtt_port) = mqtt
+        .rsplit_once(':')
+        .map(|(h, p)| (h.to_string(), p.parse().unwrap_or(1883)))
+        .unwrap_or((mqtt.clone(), 1883));
+    let mut opts = MqttOptions::new("loma-hub", mqtt_host, mqtt_port);
+    opts.set_keep_alive(Duration::from_secs(30));
+    if !password.is_empty() {
+        opts.set_credentials("loma", password);
+    }
+    let (client, mut events) = AsyncClient::new(opts, 64);
+    let live = Live::default();
+    {
+        let (store, live, client) = (store.clone(), live.clone(), client.clone());
+        tokio::spawn(async move {
+            loop {
+                match events.poll().await {
+                    Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                        let _ = client.subscribe("loma/announce/+", QoS::AtLeastOnce).await;
+                        let _ = client.subscribe("loma/reading/+/+", QoS::AtLeastOnce).await;
+                        // keep Node-RED's demo switch as the person left it
+                        let on = store.setting("demo").ok().flatten().as_deref() == Some("on");
+                        let _ = client
+                            .publish(
+                                "loma/hub/demo",
+                                QoS::AtLeastOnce,
+                                true,
+                                if on { "on" } else { "off" },
+                            )
+                            .await;
+                    }
+                    Ok(Event::Incoming(Packet::Publish(p))) => {
+                        handle_message(&store, &live, &p.topic, &p.payload, now_ms());
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("mqtt: {e}; trying again in 5 s");
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                }
+            }
+        });
+    }
+
+    // a year of history is kept: tidy once a day
+    {
+        let store = store.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(86_400));
+            loop {
+                every.tick().await;
+                if let Ok(n) = store.prune(now_ms())
+                    && n > 0
+                {
+                    eprintln!("history: removed {n} readings older than a year");
+                }
+            }
+        });
+    }
+
+    let demo_client = client.clone();
+    let state = AppState {
+        store,
+        live,
+        throttle: Arc::new(Mutex::new(Throttle::default())),
+        info: Arc::new(HubInfo {
+            version: env!("CARGO_PKG_VERSION").into(),
+            lan_host: host,
+            port,
+        }),
+        remote: Arc::new(RwLock::new(None)),
+        demo: Arc::new(move |on| {
+            let c = demo_client.clone();
+            tokio::spawn(async move {
+                let _ = c
+                    .publish(
+                        "loma/hub/demo",
+                        QoS::AtLeastOnce,
+                        true,
+                        if on { "on" } else { "off" },
+                    )
+                    .await;
+            });
+        }),
+        clock: Arc::new(now_ms),
+        remote_block: Arc::new(|_| String::new()),
+    };
+    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .expect("the Hub port is free");
+    eprintln!("Loma Hub on http://{}:{port}", state.info.lan_host);
+    axum::serve(listener, router(state))
+        .await
+        .expect("the Hub serves");
+}

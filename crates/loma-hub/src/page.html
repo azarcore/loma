@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Loma Hub</title>
+<style>
+:root {{ --desk:#eceee7; --card:#fff; --tile:#f3f5ef; --line:#e5e8e0; --text:#1c241e; --muted:#69756c; --accent:#2f8a55; --accent-strong:#1f6b45; --font:system-ui,-apple-system,"Segoe UI",sans-serif; color-scheme:light; }}
+@media (prefers-color-scheme: dark) {{ :root {{ --desk:#121714; --card:#1d2420; --tile:#252e28; --line:#2e3832; --text:#e6ece4; --muted:#9aa89e; --accent:#5cc08a; --accent-strong:#7bd3a2; color-scheme:dark; }} }}
+* {{ box-sizing:border-box; }}
+body {{ margin:0; background:var(--desk); color:var(--text); font-family:var(--font); line-height:1.55; }}
+.page {{ max-width:720px; margin:0 auto; padding:28px 16px 64px; }}
+h1 {{ font-size:30px; margin:0 0 4px; }}
+.muted, small {{ color:var(--muted); }}
+section {{ background:var(--card); border-radius:18px; padding:18px 20px; margin:16px 0; box-shadow:0 1px 2px rgba(20,32,22,.06),0 10px 30px rgba(20,32,22,.08); }}
+h2 {{ font-size:19px; margin:0 0 8px; }}
+.pair {{ display:grid; grid-template-columns:200px 1fr; gap:18px; align-items:center; }}
+.pair svg {{ width:200px; height:200px; background:#fff; border-radius:12px; }}
+.code {{ font-size:34px; font-weight:700; letter-spacing:.12em; font-variant-numeric:tabular-nums; }}
+button {{ font:inherit; font-weight:600; border:0; border-radius:999px; padding:8px 16px; background:var(--accent); color:#fff; cursor:pointer; }}
+form.inline {{ display:inline; }}
+.keys {{ list-style:none; padding:0; margin:0; }}
+.keys li {{ display:flex; justify-content:space-between; align-items:center; gap:12px; padding:8px 0; border-top:1px solid var(--line); }}
+.keys li:first-child {{ border-top:0; }}
+.keys button {{ background:var(--tile); color:var(--text); }}
+dl {{ display:grid; grid-template-columns:max-content 1fr; gap:4px 14px; margin:0; }}
+dt {{ color:var(--muted); }} dd {{ margin:0; font-family:ui-monospace,Menlo,monospace; word-break:break-all; }}
+a {{ color:var(--accent-strong); }}
+@media (max-width:540px) {{ .pair {{ grid-template-columns:1fr; justify-items:start; }} }}
+</style>
+</head>
+<body>
+<div class="page">
+<h1>Loma Hub</h1>
+<p class="muted">Version {version} · <span>{address}</span></p>
+
+<section id="pair">
+<h2>Pair Loma</h2>
+<div class="pair">
+{qr}
+<div>
+<p>Scan this with your phone's camera to open Loma and connect it to this Hub. On a computer, open Loma, choose <b>Devices</b>, then <b>Connect a Hub</b>, and type:</p>
+<p class="code">{code}</p>
+<p class="muted">Works for 10 minutes. <form class="inline" method="post" action="/code"><button>New code</button></form></p>
+<p class="muted"><a href="{link}">Pairing link</a></p>
+</div>
+</div>
+</section>
+
+<section id="remote">
+<h2>Remote access</h2>
+{remote}
+</section>
+
+<section id="demo">
+<h2>Demo sensors</h2>
+<p>Pretend sensors in a bed, a lawn and a greenhouse, to try Loma without any hardware. They're {demo_state}.</p>
+<form method="post" action="/demo"><input type="hidden" name="on" value="{demo_value}" /><button>{demo_button}</button></form>
+</section>
+
+<section id="login">
+<h2>Device login</h2>
+<p class="muted">Wi-Fi sensors use this to send their readings to the Hub. Loma shows it again when you add a device.</p>
+<dl><dt>Server</dt><dd>{host}</dd><dt>Port</dt><dd>1883</dd><dt>Username</dt><dd>loma</dd><dt>Password</dt><dd>{password}</dd></dl>
+</section>
+
+<section id="paired">
+<h2>Paired phones and browsers</h2>
+{keys}
+</section>
+</div>
+</body>
+</html>
