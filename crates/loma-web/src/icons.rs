@@ -55,6 +55,10 @@ pub enum Icon {
     Pencil,
     Bottle,
     Calendar,
+    Door,
+    Window,
+    Room,
+    FillRoom,
 }
 
 fn body(icon: Icon) -> AnyView {
@@ -136,6 +140,22 @@ fn body(icon: Icon) -> AnyView {
         Icon::Lock => view! { <path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3" /> }.into_any(),
         Icon::Unlock => view! { <path d="M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 016.8-1.2" /> }.into_any(),
         Icon::Plus => view! { <path d="M12 5v14M5 12h14" /> }.into_any(),
+        Icon::Door => view! {
+            <path d="M3 20h4M17 20h4M7 20V8" />
+            <path d="M7 8a12 12 0 0 1 10 12" stroke-dasharray="2 2" />
+        }
+        .into_any(),
+        Icon::Window => view! {
+            <path d="M3 9h18v6H3z" />
+            <path d="M3 12h18" />
+        }
+        .into_any(),
+        Icon::Room => view! { <path d="M13 20h7V4H4v16h5" /> }.into_any(),
+        Icon::FillRoom => view! {
+            <path d="M4 4h16v16H4z" />
+            <path d="M8 8h.01M12 8h.01M16 8h.01M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01" stroke-linecap="round" stroke-width="2.4" />
+        }
+        .into_any(),
         Icon::Calendar => view! { <path d="M5 6h14v14H5zM5 10h14M9 3.5v4M15 3.5v4M9 14h2M13 14h2M9 17h2" /> }.into_any(),
         Icon::Bottle => view! { <path d="M10 3h4M10.5 3v4L8 10v9.5A1.5 1.5 0 0 0 9.5 21h5a1.5 1.5 0 0 0 1.5-1.5V10l-2.5-3V3M8 13h8" /> }.into_any(),
         Icon::Pencil => view! { <path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" /> }.into_any(),

@@ -4,7 +4,7 @@ use leptos::prelude::*;
 use loma_core::model::{PlantCategory, PlantDef, PlantSymbol};
 use loma_core::units::format_length;
 use loma_editor::catalog::{
-    EntryKind, FeatureId, Group, builtin_plants, catalog_with, feature_tool,
+    EntryKind, FeatureId, Group, HouseTool, builtin_plants, catalog_with, feature_tool, house_tool,
 };
 use loma_editor::custom_plants::{FormError, PlantForm, form_from_plant, plant_from_form};
 use loma_editor::search::{recent_entries, remember, search};
@@ -68,11 +68,21 @@ fn feature_icon(f: FeatureId) -> Icon {
     }
 }
 
+fn house_icon(t: HouseTool) -> Icon {
+    match t {
+        HouseTool::ExteriorWall | HouseTool::InteriorWall => Icon::Wall,
+        HouseTool::Door => Icon::Door,
+        HouseTool::Window => Icon::Window,
+        HouseTool::Room => Icon::Room,
+        HouseTool::FillRoom => Icon::FillRoom,
+    }
+}
+
 /// Close the catalog; it also shows while the plant tool is on, so that goes
 /// back to the select tool.
 pub fn close_catalog(open: RwSignal<bool>, state: RwSignal<EditorState>) {
     open.set(false);
-    if state.with_untracked(|s| matches!(s.tool(), ToolKind::Plant(_))) {
+    if state.with_untracked(|s| matches!(s.tool(), ToolKind::Plant(_) | ToolKind::Furniture(_))) {
         state.update(|s| s.switch_tool(ToolKind::Select, now()));
     }
 }
@@ -240,6 +250,13 @@ pub fn CatalogPanel() -> impl IntoView {
             EntryKind::Feature(f) => {
                 open.set(false);
                 state.update(|s| s.switch_tool(feature_tool(f), now()));
+            }
+            EntryKind::House(t) => {
+                open.set(false);
+                state.update(|s| s.switch_tool(house_tool(t), now()));
+            }
+            EntryKind::Furniture(f) => {
+                state.update(|s| s.switch_tool(ToolKind::Furniture(f), now()));
             }
         }
     };
@@ -435,6 +452,38 @@ pub fn CatalogPanel() -> impl IntoView {
                 </button>
             }
             .into_any(),
+            EntryKind::House(t) => view! {
+                <button class="specimen feature" class:highlight=is_hl on:click=move |_| pick(i)>
+                    <span class="feature-icon">{icon(house_icon(*t))}</span>
+                    <span class="specimen-name">{entry.name.clone()}</span>
+                </button>
+            }
+            .into_any(),
+            EntryKind::Furniture(f) => {
+                let f = *f;
+                let selected = move || {
+                    state
+                        .with(|s| matches!(s.tool(), ToolKind::Furniture(d) if d.id == f.id))
+                        .to_string()
+                };
+                let size = move || {
+                    let u = units.get();
+                    format!(
+                        "{} × {}",
+                        format_length(f.width, u),
+                        format_length(f.depth, u)
+                    )
+                };
+                view! {
+                    <button class="specimen furniture" aria-pressed=selected class:highlight=is_hl
+                        on:click=move |_| pick(i)>
+                        {crate::plan_art::furniture_swatch(f)}
+                        <span class="specimen-name">{f.name}</span>
+                        <span class="specimen-size">{size}</span>
+                    </button>
+                }
+                .into_any()
+            }
         }
     };
 

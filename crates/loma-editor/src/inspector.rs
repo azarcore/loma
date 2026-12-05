@@ -1,7 +1,7 @@
 //! Which properties the inspector shows for an object, and how typed text is applied.
 
 use loma_core::geometry::{EdgeEditError, Segment, SegmentKind, Shape};
-use loma_core::model::{Document, Object, ObjectKind};
+use loma_core::model::{Document, DoorStyle, FloorFinish, Object, ObjectKind, OpeningKind};
 use loma_core::units::{UnitSystem, format_area, format_length, parse_length};
 
 use crate::objects::{kind_shape, with_shape};
@@ -15,6 +15,11 @@ pub enum Field {
     Height,
     Spread,
     Text,
+    Depth,
+    Sill,
+    Head,
+    /// Degrees, clockwise on the plan.
+    Rotation,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +30,7 @@ pub enum FieldError {
     NotStraight,
     NotAnAngle,
     AngleNotPossible,
+    SillAboveHead,
 }
 
 impl FieldError {
@@ -36,6 +42,7 @@ impl FieldError {
             FieldError::NotStraight => s.err_not_straight,
             FieldError::NotAnAngle => s.err_not_an_angle,
             FieldError::AngleNotPossible => s.err_angle_not_possible,
+            FieldError::SillAboveHead => s.err_sill_above_head,
         }
     }
 }
@@ -51,10 +58,17 @@ pub fn inspector_fields(kind: &ObjectKind) -> Vec<Field> {
         ObjectKind::PlotBoundary { .. }
         | ObjectKind::Area { .. }
         | ObjectKind::Dimension { .. } => vec![Name],
-        ObjectKind::Wall { .. }
-        | ObjectKind::Opening { .. }
-        | ObjectKind::Room { .. }
-        | ObjectKind::Furniture { .. } => vec![Name],
+        ObjectKind::Wall { .. } => vec![Name, Thickness, Height],
+        ObjectKind::Opening {
+            kind: OpeningKind::Door { .. },
+            ..
+        } => vec![Name, Width, Height],
+        ObjectKind::Opening {
+            kind: OpeningKind::Window { .. },
+            ..
+        } => vec![Name, Width, Sill, Head],
+        ObjectKind::Room { .. } => vec![Name, Height],
+        ObjectKind::Furniture { .. } => vec![Name, Width, Depth, Height, Rotation],
     }
 }
 
@@ -67,6 +81,34 @@ fn length_slot(kind: &mut ObjectKind, field: Field) -> Option<&mut f64> {
         | (ObjectKind::Structure { height, .. }, Field::Height)
         | (ObjectKind::Plant { height, .. }, Field::Height) => Some(height),
         (ObjectKind::Plant { spread, .. }, Field::Spread) => Some(spread),
+        (ObjectKind::Wall { thickness, .. }, Field::Thickness) => Some(thickness),
+        (ObjectKind::Wall { height, .. }, Field::Height)
+        | (ObjectKind::Room { height, .. }, Field::Height)
+        | (ObjectKind::Furniture { height, .. }, Field::Height)
+        | (
+            ObjectKind::Opening {
+                kind: OpeningKind::Door { height, .. },
+                ..
+            },
+            Field::Height,
+        ) => Some(height),
+        (ObjectKind::Opening { width, .. }, Field::Width)
+        | (ObjectKind::Furniture { width, .. }, Field::Width) => Some(width),
+        (ObjectKind::Furniture { depth, .. }, Field::Depth) => Some(depth),
+        (
+            ObjectKind::Opening {
+                kind: OpeningKind::Window { sill, .. },
+                ..
+            },
+            Field::Sill,
+        ) => Some(sill),
+        (
+            ObjectKind::Opening {
+                kind: OpeningKind::Window { head, .. },
+                ..
+            },
+            Field::Head,
+        ) => Some(head),
         _ => None,
     }
 }
@@ -96,10 +138,16 @@ pub fn measures(doc: &Document, object: &Object, units: UnitSystem) -> Vec<(&'st
             vec![(EN.measure_in_plan, count.to_string())]
         }
         ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => Vec::new(),
-        ObjectKind::Wall { .. }
-        | ObjectKind::Opening { .. }
-        | ObjectKind::Room { .. }
-        | ObjectKind::Furniture { .. } => Vec::new(),
+        ObjectKind::Room { shape, .. } => {
+            vec![(
+                EN.measure_area,
+                format_area(crate::house::room_area(shape), units),
+            )]
+        }
+        ObjectKind::Wall { shape, .. } => {
+            vec![(EN.measure_length, format_length(shape.length(), units))]
+        }
+        ObjectKind::Opening { .. } | ObjectKind::Furniture { .. } => Vec::new(),
     }
 }
 
@@ -108,6 +156,9 @@ pub fn field_value(object: &Object, field: Field, units: UnitSystem) -> String {
     match (field, &object.kind) {
         (Field::Name, _) => object.name.clone(),
         (Field::Text, ObjectKind::Label { text, .. }) => text.clone(),
+        (Field::Rotation, ObjectKind::Furniture { rotation, .. }) => {
+            format!("{}°", round1(*rotation))
+        }
         _ => {
             let mut kind = object.kind.clone();
             length_slot(&mut kind, field)
@@ -136,6 +187,17 @@ pub fn apply_field(
                 _ => out.name = text.to_string(),
             }
         }
+        Field::Rotation => {
+            let text = input.trim().trim_end_matches('°').trim();
+            let degrees: f64 = text.parse().map_err(|_| FieldError::NotAnAngle)?;
+            if !degrees.is_finite() {
+                return Err(FieldError::NotAnAngle);
+            }
+            if let ObjectKind::Furniture { rotation, .. } = &mut out.kind {
+                let r = loma_core::model::normalize_degrees(degrees);
+                *rotation = if (r - 360.0).abs() < 1e-9 { 0.0 } else { r };
+            }
+        }
         _ => {
             let value = parse_length(input, units).map_err(|_| FieldError::NotALength)?;
             if value <= 0.0 {
@@ -143,6 +205,14 @@ pub fn apply_field(
             }
             if let Some(slot) = length_slot(&mut out.kind, field) {
                 *slot = value;
+            }
+            if let ObjectKind::Opening {
+                kind: OpeningKind::Window { sill, head },
+                ..
+            } = out.kind
+                && sill >= head
+            {
+                return Err(FieldError::SillAboveHead);
             }
         }
     }
@@ -259,6 +329,183 @@ pub fn apply_segment_kind(
         s.convert_segment(edge, kind)
             .map_err(|_| FieldError::NotStraight)
     })
+}
+
+fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// A room with its floor finish changed.
+pub fn with_floor(object: &Object, floor: FloorFinish) -> Object {
+    let mut out = object.clone();
+    if let ObjectKind::Room { floor: f, .. } = &mut out.kind {
+        *f = floor;
+    }
+    out
+}
+
+/// A door with its style changed.
+pub fn with_door_style(object: &Object, style: DoorStyle) -> Object {
+    let mut out = object.clone();
+    if let ObjectKind::Opening {
+        kind: OpeningKind::Door { style: s, .. },
+        ..
+    } = &mut out.kind
+    {
+        *s = style;
+    }
+    out
+}
+
+/// A door hinged at its other end (`side` false) or opening to the other
+/// side of its wall (`side` true).
+pub fn flipped(object: &Object, side: bool) -> Object {
+    let mut out = object.clone();
+    if let ObjectKind::Opening {
+        kind:
+            OpeningKind::Door {
+                flip_hinge,
+                flip_side,
+                ..
+            },
+        ..
+    } = &mut out.kind
+    {
+        if side {
+            *flip_side = !*flip_side;
+        } else {
+            *flip_hinge = !*flip_hinge;
+        }
+    }
+    out
+}
+
+/// True for a room that follows its walls but they no longer enclose it.
+pub fn room_open(doc: &Document, object: &Object) -> bool {
+    matches!(&object.kind, ObjectKind::Room { seed: Some(p), .. } if crate::house::fill_room(doc, *p).is_none())
+}
+
+#[cfg(test)]
+mod house_tests {
+    use super::*;
+    use loma_core::geometry::Point;
+    use loma_core::model::LayerId;
+
+    fn obj(kind: ObjectKind) -> Object {
+        Object::new("x", kind, LayerId::new())
+    }
+
+    fn window() -> Object {
+        obj(ObjectKind::Opening {
+            wall: loma_core::model::ObjectId::new(),
+            segment: 0,
+            at: 1000.,
+            width: 1200.,
+            kind: OpeningKind::Window {
+                sill: 900.,
+                head: 2100.,
+            },
+        })
+    }
+
+    fn sofa() -> Object {
+        obj(crate::catalog::furniture_def("sofa-3")
+            .unwrap()
+            .kind_at(Point::ZERO))
+    }
+
+    #[test]
+    fn house_fields() {
+        use Field::*;
+        assert_eq!(
+            inspector_fields(&window().kind),
+            vec![Name, Width, Sill, Head]
+        );
+        assert_eq!(
+            inspector_fields(&sofa().kind),
+            vec![Name, Width, Depth, Height, Rotation]
+        );
+        let w = apply_field(&window(), Sill, "1 m", UnitSystem::Metric).unwrap();
+        assert!(
+            matches!(w.kind, ObjectKind::Opening { kind: OpeningKind::Window { sill, .. }, .. } if sill == 1000.)
+        );
+        assert_eq!(
+            apply_field(&window(), Sill, "2.2 m", UnitSystem::Metric),
+            Err(FieldError::SillAboveHead)
+        );
+        assert_eq!(
+            field_value(&window(), Head, UnitSystem::Metric),
+            format_length(2100., UnitSystem::Metric)
+        );
+        let s = apply_field(&sofa(), Rotation, "-90°", UnitSystem::Metric).unwrap();
+        assert!(matches!(s.kind, ObjectKind::Furniture { rotation, .. } if rotation == 270.));
+        assert_eq!(field_value(&s, Rotation, UnitSystem::Metric), "270°");
+        assert_eq!(
+            apply_field(&sofa(), Rotation, "abc", UnitSystem::Metric),
+            Err(FieldError::NotAnAngle)
+        );
+        let s = apply_field(&sofa(), Depth, "1 m", UnitSystem::Metric).unwrap();
+        assert!(matches!(s.kind, ObjectKind::Furniture { depth, .. } if depth == 1000.));
+    }
+
+    #[test]
+    fn door_and_room_choices() {
+        let door = obj(ObjectKind::Opening {
+            wall: loma_core::model::ObjectId::new(),
+            segment: 0,
+            at: 1000.,
+            width: 800.,
+            kind: OpeningKind::Door {
+                style: DoorStyle::Single,
+                height: 2100.,
+                flip_hinge: false,
+                flip_side: false,
+            },
+        });
+        let d = flipped(&flipped(&door, false), true);
+        assert!(matches!(
+            d.kind,
+            ObjectKind::Opening {
+                kind: OpeningKind::Door {
+                    flip_hinge: true,
+                    flip_side: true,
+                    ..
+                },
+                ..
+            }
+        ));
+        let d = with_door_style(&d, DoorStyle::Sliding);
+        assert!(matches!(
+            d.kind,
+            ObjectKind::Opening {
+                kind: OpeningKind::Door {
+                    style: DoorStyle::Sliding,
+                    ..
+                },
+                ..
+            }
+        ));
+        let room = obj(ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 1000., 1000.),
+            floor: FloorFinish::Wood,
+            height: 2500.,
+            seed: Some(Point::new(500., 500.)),
+        });
+        assert!(matches!(
+            with_floor(&room, FloorFinish::Tile).kind,
+            ObjectKind::Room {
+                floor: FloorFinish::Tile,
+                ..
+            }
+        ));
+        // no walls around it any more
+        assert!(room_open(&Document::new("g", 0), &room));
+        let m = measures(&Document::new("g", 0), &room, UnitSystem::Metric);
+        assert_eq!(
+            m,
+            vec![(EN.measure_area, format_area(1_000_000., UnitSystem::Metric))]
+        );
+    }
 }
 
 #[cfg(test)]

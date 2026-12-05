@@ -116,6 +116,7 @@ pub mod garden;
 pub mod guides;
 pub mod handles;
 pub mod house;
+mod house_tools;
 pub mod inspector;
 pub mod layers;
 pub mod library;

@@ -19,10 +19,17 @@ pub enum Group {
     Climbers,
     Edibles,
     Features,
+    House,
+    Living,
+    Dining,
+    Bedroom,
+    Kitchen,
+    Bathroom,
+    Office,
 }
 
 impl Group {
-    pub const ALL: [Group; 8] = [
+    pub const ALL: [Group; 15] = [
         Group::Trees,
         Group::FruitTrees,
         Group::Shrubs,
@@ -31,6 +38,13 @@ impl Group {
         Group::Climbers,
         Group::Edibles,
         Group::Features,
+        Group::House,
+        Group::Living,
+        Group::Dining,
+        Group::Bedroom,
+        Group::Kitchen,
+        Group::Bathroom,
+        Group::Office,
     ];
 
     pub fn label(self) -> &'static str {
@@ -43,6 +57,13 @@ impl Group {
             Group::Climbers => EN.grp_climbers,
             Group::Edibles => EN.grp_edibles,
             Group::Features => EN.grp_features,
+            Group::House => EN.grp_house,
+            Group::Living => EN.grp_living,
+            Group::Dining => EN.grp_dining,
+            Group::Bedroom => EN.grp_bedroom,
+            Group::Kitchen => EN.grp_kitchen,
+            Group::Bathroom => EN.grp_bathroom,
+            Group::Office => EN.grp_office,
         }
     }
 }
@@ -70,6 +91,436 @@ pub enum FeatureId {
 pub enum EntryKind {
     Plant(PlantDef),
     Feature(FeatureId),
+    House(HouseTool),
+    Furniture(FurnitureDef),
+}
+
+/// The house's drawing tools.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HouseTool {
+    ExteriorWall,
+    InteriorWall,
+    Door,
+    Window,
+    Room,
+    FillRoom,
+}
+
+impl HouseTool {
+    pub const ALL: [HouseTool; 6] = [
+        HouseTool::ExteriorWall,
+        HouseTool::InteriorWall,
+        HouseTool::Door,
+        HouseTool::Window,
+        HouseTool::Room,
+        HouseTool::FillRoom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            HouseTool::ExteriorWall => EN.house_ext_wall,
+            HouseTool::InteriorWall => EN.house_int_wall,
+            HouseTool::Door => EN.house_door,
+            HouseTool::Window => EN.house_window,
+            HouseTool::Room => EN.house_room,
+            HouseTool::FillRoom => EN.house_fill_room,
+        }
+    }
+}
+
+/// Wall, door and window defaults (mm).
+pub const EXTERIOR_WALL: f64 = 300.0;
+pub const INTERIOR_WALL: f64 = 100.0;
+pub const WALL_HEIGHT: f64 = 2500.0;
+pub const DOOR_WIDTH: f64 = 800.0;
+pub const DOOR_HEIGHT: f64 = 2100.0;
+pub const WINDOW_WIDTH: f64 = 1200.0;
+pub const WINDOW_SILL: f64 = 900.0;
+pub const WINDOW_HEAD: f64 = 2100.0;
+
+/// The tool (with its defaults) for a house catalog entry.
+pub fn house_tool(t: HouseTool) -> ToolKind {
+    use loma_core::model::{DoorStyle, FloorFinish, OpeningKind};
+    match t {
+        HouseTool::ExteriorWall => ToolKind::Polyline(LineTarget::Wall {
+            thickness: EXTERIOR_WALL,
+            height: WALL_HEIGHT,
+        }),
+        HouseTool::InteriorWall => ToolKind::Polyline(LineTarget::Wall {
+            thickness: INTERIOR_WALL,
+            height: WALL_HEIGHT,
+        }),
+        HouseTool::Door => ToolKind::Opening {
+            kind: OpeningKind::Door {
+                style: DoorStyle::Single,
+                height: DOOR_HEIGHT,
+                flip_hinge: false,
+                flip_side: false,
+            },
+            width: DOOR_WIDTH,
+        },
+        HouseTool::Window => ToolKind::Opening {
+            kind: OpeningKind::Window {
+                sill: WINDOW_SILL,
+                head: WINDOW_HEAD,
+            },
+            width: WINDOW_WIDTH,
+        },
+        HouseTool::Room => ToolKind::Polygon(DrawTarget::Room(FloorFinish::Wood)),
+        HouseTool::FillRoom => ToolKind::FillRoom,
+    }
+}
+
+/// How a piece of furniture is drawn on the plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FurnitureSymbol {
+    Bed,
+    Sofa,
+    Armchair,
+    Chair,
+    Table,
+    RoundTable,
+    Desk,
+    Wardrobe,
+    Unit,
+    Fridge,
+    Cooker,
+    Sink,
+    Bath,
+    Shower,
+    Wc,
+    Basin,
+    Other,
+}
+
+/// A piece of furniture the catalog offers, at a typical size (mm).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FurnitureDef {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub group: Group,
+    pub width: f64,
+    pub depth: f64,
+    pub height: f64,
+    pub symbol: FurnitureSymbol,
+    pub aliases: &'static [&'static str],
+}
+
+impl FurnitureDef {
+    /// The new object's kind, centred at `at`.
+    pub fn kind_at(&self, at: loma_core::geometry::Point) -> loma_core::model::ObjectKind {
+        loma_core::model::ObjectKind::Furniture {
+            catalog_id: self.id.to_string(),
+            center: at,
+            width: self.width,
+            depth: self.depth,
+            height: self.height,
+            rotation: 0.0,
+        }
+    }
+}
+
+/// Every built-in piece of furniture, in catalog order.
+pub fn furniture() -> Vec<FurnitureDef> {
+    use FurnitureSymbol as Y;
+    use Group as G;
+    let f = |id, name, group, width, depth, height, symbol, aliases| FurnitureDef {
+        id,
+        name,
+        group,
+        width,
+        depth,
+        height,
+        symbol,
+        aliases,
+    };
+    vec![
+        f(
+            "sofa-2",
+            "2-seat sofa",
+            G::Living,
+            1600.,
+            900.,
+            800.,
+            Y::Sofa,
+            &["couch", "settee"],
+        ),
+        f(
+            "sofa-3",
+            "3-seat sofa",
+            G::Living,
+            2100.,
+            900.,
+            800.,
+            Y::Sofa,
+            &["couch", "settee"],
+        ),
+        f(
+            "armchair",
+            "Armchair",
+            G::Living,
+            850.,
+            850.,
+            800.,
+            Y::Armchair,
+            &["chair", "seat"],
+        ),
+        f(
+            "coffee-table",
+            "Coffee table",
+            G::Living,
+            1100.,
+            600.,
+            450.,
+            Y::Table,
+            &["table"],
+        ),
+        f(
+            "tv-unit",
+            "TV unit",
+            G::Living,
+            1600.,
+            450.,
+            500.,
+            Y::Unit,
+            &["television", "sideboard"],
+        ),
+        f(
+            "bookcase",
+            "Bookcase",
+            G::Living,
+            800.,
+            300.,
+            1800.,
+            Y::Unit,
+            &["shelves", "shelf"],
+        ),
+        f(
+            "dining-4",
+            "Dining table for 4",
+            G::Dining,
+            1200.,
+            800.,
+            750.,
+            Y::Table,
+            &["table"],
+        ),
+        f(
+            "dining-6",
+            "Dining table for 6",
+            G::Dining,
+            1800.,
+            900.,
+            750.,
+            Y::Table,
+            &["table"],
+        ),
+        f(
+            "round-table",
+            "Round table",
+            G::Dining,
+            1000.,
+            1000.,
+            750.,
+            Y::RoundTable,
+            &["table"],
+        ),
+        f(
+            "chair",
+            "Chair",
+            G::Dining,
+            450.,
+            500.,
+            900.,
+            Y::Chair,
+            &["seat", "dining chair"],
+        ),
+        f(
+            "bed-single",
+            "Single bed",
+            G::Bedroom,
+            900.,
+            2000.,
+            500.,
+            Y::Bed,
+            &["bed"],
+        ),
+        f(
+            "bed-double",
+            "Double bed",
+            G::Bedroom,
+            1400.,
+            2000.,
+            500.,
+            Y::Bed,
+            &["bed"],
+        ),
+        f(
+            "bed-king",
+            "King bed",
+            G::Bedroom,
+            1500.,
+            2000.,
+            500.,
+            Y::Bed,
+            &["bed", "king size"],
+        ),
+        f(
+            "bedside",
+            "Bedside table",
+            G::Bedroom,
+            450.,
+            400.,
+            550.,
+            Y::Unit,
+            &["nightstand"],
+        ),
+        f(
+            "wardrobe",
+            "Wardrobe",
+            G::Bedroom,
+            1000.,
+            600.,
+            2000.,
+            Y::Wardrobe,
+            &["closet", "cupboard"],
+        ),
+        f(
+            "drawers",
+            "Chest of drawers",
+            G::Bedroom,
+            800.,
+            450.,
+            800.,
+            Y::Unit,
+            &["dresser"],
+        ),
+        f(
+            "base-unit",
+            "Base unit",
+            G::Kitchen,
+            600.,
+            600.,
+            900.,
+            Y::Unit,
+            &["cupboard", "cabinet", "worktop"],
+        ),
+        f(
+            "tall-unit",
+            "Tall unit",
+            G::Kitchen,
+            600.,
+            600.,
+            2100.,
+            Y::Wardrobe,
+            &["larder", "cupboard"],
+        ),
+        f(
+            "fridge",
+            "Fridge",
+            G::Kitchen,
+            600.,
+            650.,
+            1800.,
+            Y::Fridge,
+            &["refrigerator", "freezer"],
+        ),
+        f(
+            "cooker",
+            "Cooker",
+            G::Kitchen,
+            600.,
+            600.,
+            900.,
+            Y::Cooker,
+            &["oven", "stove", "hob"],
+        ),
+        f(
+            "kitchen-sink",
+            "Kitchen sink",
+            G::Kitchen,
+            1000.,
+            600.,
+            900.,
+            Y::Sink,
+            &["sink"],
+        ),
+        f(
+            "island",
+            "Kitchen island",
+            G::Kitchen,
+            1800.,
+            900.,
+            900.,
+            Y::Unit,
+            &["island"],
+        ),
+        f(
+            "bath",
+            "Bath",
+            G::Bathroom,
+            1700.,
+            700.,
+            550.,
+            Y::Bath,
+            &["bathtub", "tub"],
+        ),
+        f(
+            "shower",
+            "Shower",
+            G::Bathroom,
+            900.,
+            900.,
+            2000.,
+            Y::Shower,
+            &["shower tray"],
+        ),
+        f(
+            "wc",
+            "Toilet",
+            G::Bathroom,
+            400.,
+            650.,
+            800.,
+            Y::Wc,
+            &["wc", "loo"],
+        ),
+        f(
+            "basin",
+            "Basin",
+            G::Bathroom,
+            500.,
+            400.,
+            850.,
+            Y::Basin,
+            &["sink", "washbasin"],
+        ),
+        f(
+            "desk",
+            "Desk",
+            G::Office,
+            1200.,
+            600.,
+            750.,
+            Y::Desk,
+            &["table", "workstation"],
+        ),
+        f(
+            "office-chair",
+            "Office chair",
+            G::Office,
+            600.,
+            600.,
+            1000.,
+            Y::Chair,
+            &["chair"],
+        ),
+    ]
+}
+
+/// A built-in piece of furniture by id.
+pub fn furniture_def(id: &str) -> Option<FurnitureDef> {
+    furniture().into_iter().find(|f| f.id == id)
 }
 
 /// One thing the catalog offers.
@@ -1016,6 +1467,20 @@ pub fn catalog() -> Vec<CatalogEntry> {
                 kind: EntryKind::Feature(f),
             }),
     );
+    entries.extend(HouseTool::ALL.into_iter().map(|t| CatalogEntry {
+        id: format!("house-{t:?}").to_lowercase(),
+        name: t.label().into(),
+        aliases: Vec::new(),
+        group: Group::House,
+        kind: EntryKind::House(t),
+    }));
+    entries.extend(furniture().into_iter().map(|f| CatalogEntry {
+        id: format!("furniture-{}", f.id),
+        name: f.name.into(),
+        aliases: f.aliases.iter().map(|a| a.to_string()).collect(),
+        group: f.group,
+        kind: EntryKind::Furniture(f),
+    }));
     entries
 }
 
@@ -1054,7 +1519,7 @@ pub fn builtin_plants() -> Vec<PlantDef> {
         .into_iter()
         .filter_map(|e| match e.kind {
             EntryKind::Plant(p) => Some(p),
-            EntryKind::Feature(_) => None,
+            _ => None,
         })
         .collect()
 }

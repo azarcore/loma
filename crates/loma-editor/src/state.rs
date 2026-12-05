@@ -4,11 +4,13 @@ use kurbo::{Rect, Vec2};
 use loma_core::command::{Command, CommandError};
 use loma_core::editor::Editor;
 use loma_core::geometry::Point;
-use loma_core::model::{BackgroundImage, CalibrationError, Document, LayerId, Object, ObjectId};
+use loma_core::model::{
+    BackgroundImage, CalibrationError, Document, LayerId, Object, ObjectId, ObjectKind,
+};
 use loma_core::query::{SnapKind, SnapResult, SnapSettings, hit_test_selectable, snap};
 use loma_core::units::{UnitSystem, parse_length};
 
-use crate::objects::{object_bounds, object_vertices, translate_kind};
+use crate::objects::{object_bounds, object_bounds_in, object_vertices, translate_kind};
 use crate::render::outline;
 use crate::tools::{Input, Key, Modifiers, Preview, ToolKind};
 use crate::viewport::Viewport;
@@ -122,6 +124,8 @@ pub struct EditorState {
     /// Successful document changes so far (for autosave).
     changes: u64,
     pub(crate) mode: Mode,
+    /// A one-off message about the last click (e.g. a room that isn't enclosed).
+    pub(crate) notice: Option<&'static str>,
 }
 
 impl EditorState {
@@ -143,6 +147,7 @@ impl EditorState {
             active: None,
             changes: 0,
             mode: Mode::Design,
+            notice: None,
         };
         s.fit_to_content();
         s
@@ -203,10 +208,16 @@ impl EditorState {
     }
 
     /// Switch tools, abandoning any gesture in progress.
+    /// A one-off message about the last click, to show until the next one.
+    pub fn notice(&self) -> Option<&'static str> {
+        self.notice
+    }
+
     pub fn set_tool(&mut self, tool: ToolKind) {
         if self.mode == Mode::Garden {
             return;
         }
+        self.notice = None;
         self.tool = tool;
         self.node = None;
         self.cancel_gesture();
@@ -243,6 +254,9 @@ impl EditorState {
     pub fn handle(&mut self, input: Input, now_ms: i64) {
         if self.mode == Mode::Garden {
             return;
+        }
+        if matches!(input, Input::Down(..) | Input::Key(..)) {
+            self.notice = None;
         }
         match self.tool {
             ToolKind::Select => self.handle_select(input, now_ms),
@@ -591,6 +605,7 @@ impl EditorState {
             .objects
             .iter()
             .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
+            .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
             .map(|o| object_bounds(&o.kind))
             .reduce(|a, b| a.union(b))
             .unwrap_or(Rect::new(0.0, 0.0, 20_000.0, 20_000.0));
@@ -610,6 +625,7 @@ impl EditorState {
             .objects
             .iter()
             .filter(|o| !exclude.contains(&o.id) && doc.layer(o.layer).is_some_and(|l| l.visible))
+            .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
             .map(|o| {
                 let b = object_bounds(&o.kind);
                 if matches!(o.kind, loma_core::model::ObjectKind::PlotBoundary { .. }) {
@@ -645,6 +661,7 @@ impl EditorState {
         if self.mode == Mode::Garden && !cmd.is_layout_free() {
             return Err(CommandError::LayoutLocked);
         }
+        let cmd = self.with_house_follow_ups(cmd, now_ms)?;
         self.editor.execute(cmd, now_ms)?;
         self.changes += 1;
         Ok(())
@@ -719,7 +736,7 @@ impl EditorState {
                             .into_iter()
                             .map(|o| Command::Replace {
                                 object: Object {
-                                    kind: translate_kind(&o.kind, delta),
+                                    kind: self.moved_kind(o, delta),
                                     ..o.clone()
                                 },
                             })
@@ -742,7 +759,7 @@ impl EditorState {
                                 !o.locked
                                     && doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked)
                             })
-                            .filter(|o| rect.contains_rect(object_bounds(&o.kind)))
+                            .filter(|o| rect.contains_rect(object_bounds_in(doc, &o.kind)))
                             .map(|o| o.id)
                             .collect();
                         if !additive {
@@ -823,7 +840,7 @@ impl EditorState {
                 let moving = self
                     .unlocked_selection()
                     .iter()
-                    .map(|o| object_bounds(&o.kind))
+                    .map(|o| object_bounds_in(self.doc(), &o.kind))
                     .reduce(|a, b| a.union(b));
                 if let Some(moving) = moving.filter(|_| self.guides_on(m)) {
                     let (others, plot) = self.guide_context(&self.selection);
@@ -854,7 +871,19 @@ impl EditorState {
                     shapes: self
                         .unlocked_selection()
                         .iter()
-                        .map(|o| outline(&translate_kind(&o.kind, delta)))
+                        .map(|o| match &o.kind {
+                            ObjectKind::Opening { .. } => {
+                                let k = self.moved_kind(o, delta);
+                                loma_core::query::opening_span(self.doc(), &k).map_or_else(
+                                    || outline(&k),
+                                    |sp| crate::render::RenderShape::Line {
+                                        from: sp.a,
+                                        to: sp.b,
+                                    },
+                                )
+                            }
+                            _ => outline(&self.moved_kind(o, delta)),
+                        })
                         .collect(),
                     snap: Some(snapped).filter(|s| s.kind != SnapKind::None),
                     ..Preview::default()
@@ -872,6 +901,50 @@ impl EditorState {
                 };
             }
             _ => {}
+        }
+    }
+
+    /// A command that changes house walls or openings, plus what must follow
+    /// in the same undo step (openings kept on their walls, rooms refilled).
+    /// Refused if a door or window it adds or changes can't fit its wall.
+    fn with_house_follow_ups(&self, cmd: Command, now_ms: i64) -> Result<Command, CommandError> {
+        fn touches(doc: &Document, cmd: &Command) -> bool {
+            let house =
+                |k: &ObjectKind| matches!(k, ObjectKind::Wall { .. } | ObjectKind::Opening { .. });
+            match cmd {
+                Command::Insert { object, .. } | Command::Replace { object } => {
+                    house(&object.kind) || doc.object(object.id).is_some_and(|o| house(&o.kind))
+                }
+                Command::Delete { id } => doc.object(*id).is_some_and(|o| house(&o.kind)),
+                Command::Batch { commands } => commands.iter().any(|c| touches(doc, c)),
+                _ => false,
+            }
+        }
+        let before = self.doc();
+        if !touches(before, &cmd) {
+            return Ok(cmd);
+        }
+        let mut after = before.clone();
+        after.apply(cmd.clone(), now_ms)?;
+        let mut extra =
+            crate::house::check_openings(before, &after).ok_or(CommandError::InvalidValue)?;
+        extra.extend(crate::house::follow_ups(before, &after));
+        if extra.is_empty() {
+            return Ok(cmd);
+        }
+        let mut commands = vec![cmd];
+        commands.extend(extra);
+        Ok(Command::Batch { commands })
+    }
+
+    /// `o` moved by `delta`: a door or window whose wall isn't moving with it
+    /// slides along its wall instead.
+    fn moved_kind(&self, o: &Object, delta: Vec2) -> ObjectKind {
+        match &o.kind {
+            ObjectKind::Opening { wall, .. } if !self.selection.contains(wall) => {
+                crate::house::slide_opening(self.doc(), &o.kind, delta)
+            }
+            k => translate_kind(k, delta),
         }
     }
 

@@ -54,12 +54,23 @@ pub(crate) fn handle(s: &mut EditorState, input: Input, now_ms: i64) {
         }
         ToolKind::Dimension => two_points(s, input, now_ms, true),
         ToolKind::Measure => two_points(s, input, now_ms, false),
+        ToolKind::Opening { kind, width } => {
+            crate::house_tools::opening_tool(s, input, now_ms, kind, width)
+        }
+        ToolKind::FillRoom => crate::house_tools::fill_tool(s, input, now_ms),
+        ToolKind::Furniture(def) => crate::house_tools::furniture_tool(s, input, now_ms, &def),
         ToolKind::Select => {}
     }
 }
 
-fn closed_kind(target: &DrawTarget, shape: Shape) -> ObjectKind {
+fn closed_kind(s: &EditorState, target: &DrawTarget, shape: Shape) -> ObjectKind {
     match target {
+        DrawTarget::Room(floor) => ObjectKind::Room {
+            height: crate::house::default_room_height(s.doc(), &shape),
+            shape,
+            floor: *floor,
+            seed: None,
+        },
         DrawTarget::Plot => ObjectKind::PlotBoundary { shape },
         DrawTarget::Area(area_type) => ObjectKind::Area {
             area_type: *area_type,
@@ -75,11 +86,18 @@ fn closed_kind(target: &DrawTarget, shape: Shape) -> ObjectKind {
 
 /// Add a new object on top, select it and go back to the select tool.
 pub(crate) fn insert_new(s: &mut EditorState, kind: ObjectKind, now_ms: i64, back_to_select: bool) {
-    let object = Object::new(default_name(&kind), kind, s.active_layer_id());
-    let id = object.id;
-    let index = s.doc().objects.len();
-    if s.execute(Command::Insert { object, index }, now_ms) {
-        s.selection = vec![id];
+    if kind.is_house() {
+        let name = default_name(&kind);
+        if let Some(id) = crate::house_tools::insert_house(s, kind, name, now_ms) {
+            s.selection = vec![id];
+        }
+    } else {
+        let object = Object::new(default_name(&kind), kind, s.active_layer_id());
+        let id = object.id;
+        let index = s.doc().objects.len();
+        if s.execute(Command::Insert { object, index }, now_ms) {
+            s.selection = vec![id];
+        }
     }
     s.cancel_gesture();
     if back_to_select {
@@ -163,7 +181,7 @@ fn drag_shape(s: &mut EditorState, input: Input, now_ms: i64, target: &DrawTarge
             if let Input::Up(..) = input {
                 if big_enough {
                     let shape = box_shape(b, ellipse, m.shift);
-                    insert_new(s, closed_kind(target, shape), now_ms, true);
+                    insert_new(s, closed_kind(s, target, shape), now_ms, true);
                 } else {
                     s.cancel_gesture();
                 }
@@ -175,6 +193,7 @@ fn drag_shape(s: &mut EditorState, input: Input, now_ms: i64, target: &DrawTarge
             s.preview = Preview {
                 shapes: if big_enough {
                     vec![outline(&closed_kind(
+                        s,
                         target,
                         box_shape(b, ellipse, m.shift),
                     ))]
@@ -359,7 +378,7 @@ fn poly_preview(s: &mut EditorState, points: &[Point], cursor: Point) {
     };
 }
 
-fn finish_poly(s: &mut EditorState, target: &PolyTarget, now_ms: i64) {
+fn finish_poly(s: &mut EditorState, target: &PolyTarget, now_ms: i64, close_wall: bool) {
     let merge = s.viewport.px_to_mm(1.0);
     let mut points: Vec<Point> = Vec::new();
     for p in poly_points(s) {
@@ -367,7 +386,7 @@ fn finish_poly(s: &mut EditorState, target: &PolyTarget, now_ms: i64) {
             points.push(p);
         }
     }
-    let closed = matches!(target, PolyTarget::Closed(_));
+    let closed = matches!(target, PolyTarget::Closed(_)) || close_wall;
     if closed && points.len() > 1 && points[0].distance(points[points.len() - 1]) <= merge {
         points.pop();
     }
@@ -377,7 +396,7 @@ fn finish_poly(s: &mut EditorState, target: &PolyTarget, now_ms: i64) {
         return;
     }
     let kind = match target {
-        PolyTarget::Closed(t) => closed_kind(t, Shape::polyline(&points, true)),
+        PolyTarget::Closed(t) => closed_kind(s, t, Shape::polyline(&points, true)),
         PolyTarget::Open(LineTarget::Path { width }) => ObjectKind::Path {
             shape: Shape::polyline(&points, false),
             width: *width,
@@ -389,6 +408,11 @@ fn finish_poly(s: &mut EditorState, target: &PolyTarget, now_ms: i64) {
         }) => ObjectKind::Linear {
             kind: *kind,
             shape: Shape::polyline(&points, false),
+            thickness: *thickness,
+            height: *height,
+        },
+        PolyTarget::Open(LineTarget::Wall { thickness, height }) => ObjectKind::Wall {
+            shape: Shape::polyline(&points, close_wall),
             thickness: *thickness,
             height: *height,
         },
@@ -434,13 +458,18 @@ fn poly(s: &mut EditorState, input: Input, now_ms: i64, target: PolyTarget) {
                 return;
             }
             let cursor = poly_cursor(s, p, m, points.last().copied());
-            if matches!(target, PolyTarget::Closed(_))
+            let closes = matches!(
+                target,
+                PolyTarget::Closed(_) | PolyTarget::Open(LineTarget::Wall { .. })
+            );
+            if closes
                 && points.len() >= 3
                 // the click itself counts, even if alignment pulled the cursor away
                 && (points[0].distance(p) <= close_radius
                     || points[0].distance(cursor) <= close_radius)
             {
-                finish_poly(s, &target, now_ms);
+                let wall = matches!(target, PolyTarget::Open(LineTarget::Wall { .. }));
+                finish_poly(s, &target, now_ms, wall);
                 return;
             }
             let mut points = points;
@@ -451,7 +480,9 @@ fn poly(s: &mut EditorState, input: Input, now_ms: i64, target: PolyTarget) {
                 pressed: None,
             };
         }
-        Input::DoubleClick(..) | Input::Key(Key::Enter, _) => finish_poly(s, &target, now_ms),
+        Input::DoubleClick(..) | Input::Key(Key::Enter, _) => {
+            finish_poly(s, &target, now_ms, false)
+        }
         Input::Key(Key::Backspace | Key::Delete, _) => {
             if let Gesture::Poly { points, .. } = &mut s.gesture {
                 points.pop();

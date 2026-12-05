@@ -1,0 +1,558 @@
+//! House tools in the editor: placing walls, doors, windows, rooms and
+//! furniture on the House layer, sliding openings, and furniture handles.
+
+use kurbo::Vec2;
+use loma_core::command::Command;
+use loma_core::geometry::Point;
+use loma_core::model::{
+    FloorFinish, HOUSE_LAYER, Layer, LayerId, Object, ObjectId, ObjectKind, OpeningKind,
+};
+use loma_core::query::opening_span;
+
+use crate::catalog::FurnitureDef;
+use crate::draw::snapped;
+use crate::handles::{Corner, Handle, HandleKind};
+use crate::house::{default_room_height, fill_room, place_on_wall};
+use crate::render::{RenderShape, outline};
+use crate::state::EditorState;
+use crate::strings::EN;
+use crate::tools::{Input, Preview};
+
+/// Rotation step for furniture with Shift held (degrees).
+const FURNITURE_STEP_DEG: f64 = 15.0;
+
+/// The House layer to put a new house object on, and the command that makes
+/// it if there is none yet. A hidden or locked House layer isn't used: the
+/// object goes on the active layer instead.
+fn house_layer(s: &EditorState) -> (LayerId, Option<Command>) {
+    match s.doc().layers.iter().find(|l| l.name == HOUSE_LAYER) {
+        Some(l) if l.visible && !l.locked => (l.id, None),
+        Some(_) => (s.active_layer_id(), None),
+        None => {
+            let layer = Layer {
+                id: LayerId::new(),
+                name: HOUSE_LAYER.into(),
+                visible: true,
+                locked: false,
+            };
+            (layer.id, Some(Command::UpsertLayer { layer }))
+        }
+    }
+}
+
+/// Add a house object (on the House layer, made in the same undo step if
+/// needed). Rooms are floors: they go under the walls, doors and furniture.
+pub(crate) fn insert_house(
+    s: &mut EditorState,
+    kind: ObjectKind,
+    name: &str,
+    now_ms: i64,
+) -> Option<ObjectId> {
+    let (layer, make) = house_layer(s);
+    let objects = &s.doc().objects;
+    let index = if matches!(kind, ObjectKind::Room { .. }) {
+        objects
+            .iter()
+            .position(|o| o.kind.is_house() && !matches!(o.kind, ObjectKind::Room { .. }))
+            .unwrap_or(objects.len())
+    } else {
+        objects.len()
+    };
+    let object = Object::new(name, kind, layer);
+    let id = object.id;
+    let insert = Command::Insert { object, index };
+    let cmd = match make {
+        Some(make) => Command::Batch {
+            commands: vec![make, insert],
+        },
+        None => insert,
+    };
+    s.execute(cmd, now_ms).then_some(id)
+}
+
+fn span_line(doc: &loma_core::model::Document, kind: &ObjectKind) -> Option<RenderShape> {
+    opening_span(doc, kind).map(|sp| RenderShape::Line {
+        from: sp.a,
+        to: sp.b,
+    })
+}
+
+/// Door and window tools: hover shows where it would go; a click on a wall
+/// places it (and selects it); elsewhere nothing happens.
+pub(crate) fn opening_tool(
+    s: &mut EditorState,
+    input: Input,
+    now_ms: i64,
+    kind: OpeningKind,
+    width: f64,
+) {
+    let at_point = |s: &EditorState, p: Point| {
+        place_on_wall(s.doc(), p, width).map(|(wall, segment, at)| ObjectKind::Opening {
+            wall,
+            segment,
+            at,
+            width,
+            kind,
+        })
+    };
+    match input {
+        Input::Move(p, _) => {
+            s.preview = Preview {
+                shapes: at_point(s, p)
+                    .and_then(|k| span_line(s.doc(), &k))
+                    .into_iter()
+                    .collect(),
+                ..Preview::default()
+            };
+        }
+        Input::Up(p, _) => {
+            if let Some(k) = at_point(s, p) {
+                let name = crate::objects::default_name(&k);
+                if let Some(id) = insert_house(s, k, name, now_ms) {
+                    s.selection = vec![id];
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Fill-room tool: a click inside walls makes a room that follows them.
+pub(crate) fn fill_tool(s: &mut EditorState, input: Input, now_ms: i64) {
+    if let Input::Up(p, _) = input {
+        match fill_room(s.doc(), p) {
+            Some(shape) => {
+                let kind = ObjectKind::Room {
+                    height: default_room_height(s.doc(), &shape),
+                    shape,
+                    floor: FloorFinish::Wood,
+                    seed: Some(p),
+                };
+                if let Some(id) = insert_house(s, kind, EN.kind_room, now_ms) {
+                    s.selection = vec![id];
+                }
+            }
+            None => s.notice = Some(EN.room_not_enclosed),
+        }
+    }
+}
+
+/// Furniture tool: a click places the piece centred there (and keeps the tool).
+pub(crate) fn furniture_tool(s: &mut EditorState, input: Input, now_ms: i64, def: &FurnitureDef) {
+    match input {
+        Input::Move(p, m) => {
+            let at = snapped(s, p, m);
+            s.preview.shapes = vec![outline(&def.kind_at(at))];
+        }
+        Input::Up(p, m) => {
+            let at = snapped(s, p, m);
+            if let Some(id) = insert_house(s, def.kind_at(at), def.name, now_ms) {
+                s.selection = vec![id];
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Unit vectors along a furniture piece's width and depth.
+fn axes(rotation: f64) -> (Vec2, Vec2) {
+    let (sn, c) = rotation.to_radians().sin_cos();
+    (Vec2::new(c, sn), Vec2::new(-sn, c))
+}
+
+/// Resize handles on a piece's corners and a rotate handle behind it.
+pub(crate) fn furniture_handles(kind: &ObjectKind, rotate_offset: f64) -> Vec<Handle> {
+    let (
+        Some(corners),
+        ObjectKind::Furniture {
+            center,
+            depth,
+            rotation,
+            ..
+        },
+    ) = (kind.furniture_corners(), kind)
+    else {
+        return Vec::new();
+    };
+    let (_, w) = axes(*rotation);
+    let mut h: Vec<Handle> = Corner::ALL
+        .into_iter()
+        .zip(corners)
+        .map(|(c, at)| Handle {
+            kind: HandleKind::Resize(c),
+            at,
+        })
+        .collect();
+    h.push(Handle {
+        kind: HandleKind::Rotate,
+        at: *center - w * (depth / 2.0 + rotate_offset),
+    });
+    h
+}
+
+/// A piece with handle `handle` dragged to `target` (`at` is where the
+/// handle was). Resizing keeps the opposite corner; Shift snaps rotation.
+pub(crate) fn reshape_furniture(
+    kind: &ObjectKind,
+    handle: HandleKind,
+    at: Point,
+    target: Point,
+    shift: bool,
+    min: f64,
+) -> Option<ObjectKind> {
+    let corners = kind.furniture_corners()?;
+    let mut out = kind.clone();
+    let ObjectKind::Furniture {
+        center,
+        width,
+        depth,
+        rotation,
+        ..
+    } = &mut out
+    else {
+        return None;
+    };
+    match handle {
+        HandleKind::Resize(c) => {
+            let i = Corner::ALL.iter().position(|x| *x == c)?;
+            let anchor = corners[(i + 2) % 4];
+            let (u, w) = axes(*rotation);
+            let v = target - anchor;
+            let (a, b) = (v.dot(u), v.dot(w));
+            *width = a.abs().max(min);
+            *depth = b.abs().max(min);
+            *center = anchor + (u * a.signum() * *width + w * b.signum() * *depth) / 2.0;
+        }
+        HandleKind::Rotate => {
+            let turn = ((target - *center).atan2() - (at - *center).atan2()).to_degrees();
+            let mut r = *rotation + turn;
+            if shift {
+                r = (r / FURNITURE_STEP_DEG).round() * FURNITURE_STEP_DEG;
+            }
+            let r = loma_core::model::normalize_degrees(r);
+            *rotation = if (r - 360.0).abs() < 1e-9 { 0.0 } else { r };
+        }
+        _ => return None,
+    }
+    out.is_finite().then_some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::catalog::{HouseTool, furniture, house_tool};
+    use crate::house::room_area;
+    use crate::objects::object_bounds;
+    use crate::state::Mode;
+    use crate::strings::EN;
+    use crate::test_util::{NO, click, state_with};
+    use crate::tools::{Input, Key, Modifiers, ToolKind};
+    use kurbo::Rect;
+    use loma_core::geometry::{Point, Shape};
+    use loma_core::model::{HOUSE_LAYER, ObjectKind};
+
+    const ALT: Modifiers = Modifiers {
+        shift: false,
+        alt: true,
+        ctrl: false,
+    };
+
+    fn wall(points: &[(f64, f64)], closed: bool, thickness: f64) -> ObjectKind {
+        let pts: Vec<Point> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+        ObjectKind::Wall {
+            shape: Shape::polyline(&pts, closed),
+            thickness,
+            height: 2500.,
+        }
+    }
+
+    fn outer() -> ObjectKind {
+        wall(
+            &[(0., 0.), (5000., 0.), (5000., 4000.), (0., 4000.)],
+            true,
+            300.,
+        )
+    }
+
+    fn drag(s: &mut crate::state::EditorState, from: Point, to: Point, m: Modifiers) {
+        s.handle(Input::Down(from, m), 1);
+        s.handle(Input::Move(from.midpoint(to), m), 1);
+        s.handle(Input::Move(to, m), 1);
+        s.handle(Input::Up(to, m), 1);
+    }
+
+    fn kinds(
+        s: &crate::state::EditorState,
+        f: fn(&ObjectKind) -> bool,
+    ) -> Vec<&ObjectKind> {
+        s.doc()
+            .objects
+            .iter()
+            .map(|o| &o.kind)
+            .filter(|k| f(k))
+            .collect()
+    }
+
+    #[test]
+    fn the_first_wall_makes_a_house_layer_in_the_same_step() {
+        let mut s = state_with(vec![]);
+        s.set_tool(house_tool(HouseTool::ExteriorWall));
+        click(&mut s, Point::new(0., 0.), NO);
+        click(&mut s, Point::new(4000., 0.), NO);
+        s.handle(Input::Key(Key::Enter, NO), 1);
+        let d = s.doc();
+        assert_eq!(d.objects.len(), 1);
+        let layer = d.layer(d.objects[0].layer).unwrap();
+        assert_eq!(layer.name, HOUSE_LAYER);
+        assert!(
+            matches!(d.objects[0].kind, ObjectKind::Wall { thickness, height, .. } if thickness == 300. && height == 2500.)
+        );
+        assert!(s.undo(2));
+        assert_eq!(s.doc().objects.len(), 0);
+        assert_eq!(s.doc().layers.len(), 1);
+        // a second wall reuses the layer
+        s.set_tool(house_tool(HouseTool::InteriorWall));
+        for p in [(0., 0.), (1000., 0.)] {
+            click(&mut s, Point::new(p.0, p.1), NO);
+        }
+        s.handle(Input::Key(Key::Enter, NO), 1);
+        s.set_tool(house_tool(HouseTool::InteriorWall));
+        for p in [(0., 1000.), (1000., 1000.)] {
+            click(&mut s, Point::new(p.0, p.1), NO);
+        }
+        s.handle(Input::Key(Key::Enter, NO), 1);
+        assert_eq!(s.doc().layers.len(), 2);
+        assert!(
+            matches!(s.doc().objects[1].kind, ObjectKind::Wall { thickness, .. } if thickness == 100.)
+        );
+    }
+
+    #[test]
+    fn a_wall_closes_on_its_first_point() {
+        let mut s = state_with(vec![]);
+        s.set_tool(house_tool(HouseTool::ExteriorWall));
+        for p in [(0., 0.), (4000., 0.), (4000., 3000.), (0., 3000.), (0., 0.)] {
+            click(&mut s, Point::new(p.0, p.1), NO);
+        }
+        assert!(
+            matches!(&s.doc().objects[0].kind, ObjectKind::Wall { shape, .. } if shape.closed && shape.edge_count() == 4)
+        );
+    }
+
+    #[test]
+    fn doors_go_on_walls_only() {
+        let mut s = state_with(vec![wall(&[(0., 0.), (4000., 0.)], false, 200.)]);
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(2000., 3000.), NO);
+        assert_eq!(s.doc().objects.len(), 1);
+        click(&mut s, Point::new(2000., 50.), NO);
+        let w = s.doc().objects[0].id;
+        assert!(matches!(
+            &s.doc().objects[1].kind,
+            ObjectKind::Opening { wall, segment: 0, at, width, .. } if *wall == w && *at == 2000. && *width == 800.
+        ));
+        assert_eq!(s.selection, vec![s.doc().objects[1].id]);
+        s.set_tool(house_tool(HouseTool::Window));
+        click(&mut s, Point::new(3900., 0.), NO);
+        assert!(
+            matches!(&s.doc().objects[2].kind, ObjectKind::Opening { at, width, .. } if *at == 3400. && *width == 1200.)
+        );
+    }
+
+    #[test]
+    fn fill_room_inside_walls_and_says_so_outside() {
+        let mut s = state_with(vec![outer()]);
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(8000., 2000.), NO);
+        assert_eq!(s.notice(), Some(EN.room_not_enclosed));
+        assert_eq!(s.doc().objects.len(), 1);
+        click(&mut s, Point::new(2500., 2000.), NO);
+        assert_eq!(s.notice(), None);
+        // a floor goes under the walls
+        let ObjectKind::Room {
+            shape,
+            height,
+            seed,
+            ..
+        } = &s.doc().objects[0].kind
+        else {
+            panic!("room not at the bottom: {:?}", s.doc().objects[0].kind)
+        };
+        assert_eq!(*height, 2500.);
+        assert_eq!(*seed, Some(Point::new(2500., 2000.)));
+        assert!((room_area(shape) - 4700. * 3700.).abs() < 4700. * 3700. * 0.005);
+    }
+
+    #[test]
+    fn moving_a_wall_carries_doors_and_rooms_in_one_undo_step() {
+        let mut s = state_with(vec![
+            outer(),
+            wall(&[(2500., 150.), (2500., 3850.)], false, 100.),
+        ]);
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(1000., 2000.), NO);
+        click(&mut s, Point::new(4000., 2000.), NO);
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(2500., 1000.), NO);
+        s.set_tool(ToolKind::Select);
+        let before = s.doc().objects.clone();
+        // grab the interior wall away from its door
+        drag(
+            &mut s,
+            Point::new(2500., 3000.),
+            Point::new(3000., 3000.),
+            ALT,
+        );
+        let areas: Vec<f64> = kinds(&s, |k| matches!(k, ObjectKind::Room { .. }))
+            .into_iter()
+            .map(|k| match k {
+                ObjectKind::Room { shape, .. } => room_area(shape),
+                _ => 0.,
+            })
+            .collect();
+        assert!(
+            (areas[0] - 2800. * 3700.).abs() < 2800. * 3700. * 0.005,
+            "{areas:?}"
+        );
+        assert!(
+            (areas[1] - 1800. * 3700.).abs() < 1800. * 3700. * 0.005,
+            "{areas:?}"
+        );
+        let after = s.doc().objects.clone();
+        assert_ne!(after, before);
+        assert!(s.undo(2));
+        assert_eq!(
+            s.doc().objects.iter().map(|o| &o.kind).collect::<Vec<_>>(),
+            before.iter().map(|o| &o.kind).collect::<Vec<_>>()
+        );
+        assert!(s.redo(3));
+        assert_eq!(
+            s.doc().objects.iter().map(|o| &o.kind).collect::<Vec<_>>(),
+            after.iter().map(|o| &o.kind).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn dragging_a_door_slides_it_along_its_wall() {
+        let mut s = state_with(vec![wall(&[(0., 0.), (4000., 0.)], false, 200.)]);
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(1000., 0.), NO);
+        s.set_tool(ToolKind::Select);
+        drag(&mut s, Point::new(1000., 0.), Point::new(2000., 700.), ALT);
+        let w = s.doc().objects[0].kind.clone();
+        assert_eq!(w, wall(&[(0., 0.), (4000., 0.)], false, 200.));
+        assert!(matches!(&s.doc().objects[1].kind, ObjectKind::Opening { at, .. } if *at == 2000.));
+        // never past the end
+        drag(&mut s, Point::new(2000., 0.), Point::new(9000., 0.), ALT);
+        assert!(matches!(&s.doc().objects[1].kind, ObjectKind::Opening { at, .. } if *at == 3600.));
+    }
+
+    #[test]
+    fn an_opening_too_wide_for_its_wall_is_refused() {
+        let mut s = state_with(vec![wall(&[(0., 0.), (1000., 0.)], false, 200.)]);
+        s.set_tool(house_tool(HouseTool::Window));
+        click(&mut s, Point::new(500., 0.), NO);
+        assert_eq!(
+            s.doc().objects.len(),
+            1,
+            "1200 window can't fit a 1000 wall"
+        );
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(500., 0.), NO);
+        let mut o = s.doc().objects[1].clone();
+        if let ObjectKind::Opening { width, .. } = &mut o.kind {
+            *width = 1500.;
+        }
+        assert!(s.replace_object(o, 2).is_err());
+    }
+
+    #[test]
+    fn furniture_is_placed_centred_and_its_bounds_turn_with_it() {
+        let mut s = state_with(vec![]);
+        let sofa = furniture().into_iter().find(|f| f.id == "sofa-3").unwrap();
+        s.set_tool(ToolKind::Furniture(sofa));
+        click(&mut s, Point::new(1000., 1000.), NO);
+        assert!(matches!(s.tool(), ToolKind::Furniture(_)));
+        let o = &s.doc().objects[0];
+        assert_eq!(o.name, sofa.name);
+        assert!(
+            matches!(&o.kind, ObjectKind::Furniture { center, width, depth, .. } if *center == Point::new(1000., 1000.) && *width == 2100. && *depth == 900.)
+        );
+        let turned = ObjectKind::Furniture {
+            catalog_id: "x".into(),
+            center: Point::ZERO,
+            width: 2000.,
+            depth: 1000.,
+            height: 800.,
+            rotation: 90.,
+        };
+        let b = object_bounds(&turned);
+        assert!(
+            (b.x0 + 500.).abs() < 1e-6 && (b.y1 - 1000.).abs() < 1e-6,
+            "{b:?}"
+        );
+        let _ = Rect::ZERO;
+    }
+
+    #[test]
+    fn furniture_resizes_in_its_own_frame_and_rotates() {
+        let turned = ObjectKind::Furniture {
+            catalog_id: "x".into(),
+            center: Point::ZERO,
+            width: 2000.,
+            depth: 1000.,
+            height: 800.,
+            rotation: 90.,
+        };
+        let mut s = state_with(vec![turned]);
+        s.selection = vec![s.doc().objects[0].id];
+        let handles = s.handles();
+        // corner at local (+w/2, +d/2) is at (-500, 1000) when turned 90°
+        let h = handles
+            .iter()
+            .find(|h| h.at.distance(Point::new(-500., 1000.)) < 1e-6)
+            .expect("a handle at the turned corner");
+        drag(&mut s, h.at, Point::new(-700., 1500.), ALT);
+        let ObjectKind::Furniture {
+            width,
+            depth,
+            rotation,
+            center,
+            ..
+        } = &s.doc().objects[0].kind
+        else {
+            unreachable!()
+        };
+        assert!(
+            (width - 2500.).abs() < 1e-6 && (depth - 1200.).abs() < 1e-6,
+            "{width} {depth}"
+        );
+        assert_eq!(*rotation, 90.);
+        assert!(
+            center.distance(Point::new(-100., 250.)) < 1e-6,
+            "{center:?}"
+        );
+        let rot = s
+            .handles()
+            .into_iter()
+            .find(|h| h.kind == crate::handles::HandleKind::Rotate)
+            .unwrap();
+        let c = Point::new(-100., 250.);
+        let r = rot.at.distance(c);
+        // the handle sits on the piece's back side: at +x of the centre when turned 90°
+        assert!((rot.at.y - c.y).abs() < 1e-6 && rot.at.x > c.x);
+        drag(&mut s, rot.at, Point::new(c.x, c.y + r), ALT);
+        let ObjectKind::Furniture { rotation, .. } = &s.doc().objects[0].kind else {
+            unreachable!()
+        };
+        assert!((rotation - 180.).abs() < 1e-6, "{rotation}");
+    }
+
+    #[test]
+    fn garden_mode_cant_change_the_house() {
+        let mut s = state_with(vec![outer()]);
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        s.set_mode(Mode::Garden);
+        click(&mut s, Point::new(2500., 2000.), NO);
+        assert_eq!(s.doc().objects.len(), 1);
+    }
+}

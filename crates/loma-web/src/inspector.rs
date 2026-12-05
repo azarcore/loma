@@ -25,6 +25,10 @@ fn field_label(f: Field) -> &'static str {
         Field::Height => EN.field_height,
         Field::Spread => EN.field_spread,
         Field::Text => EN.field_text,
+        Field::Depth => EN.field_depth,
+        Field::Sill => EN.field_sill,
+        Field::Head => EN.field_head,
+        Field::Rotation => EN.field_rotation,
     }
 }
 

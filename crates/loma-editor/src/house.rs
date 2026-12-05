@@ -362,6 +362,76 @@ fn snap_to_faces(rough: &[Point], faces: &[(Point, Vec2)], reach: f64) -> Vec<Po
         .collect()
 }
 
+/// An opening slid along its segment by the along-wall part of `delta`
+/// (kept inside the segment). Unchanged if its wall is gone.
+pub fn slide_opening(doc: &Document, kind: &ObjectKind, delta: Vec2) -> ObjectKind {
+    let mut out = kind.clone();
+    if let ObjectKind::Opening {
+        wall,
+        segment,
+        at,
+        width,
+        ..
+    } = &mut out
+        && let Some((a, b)) = segment_ends(doc, *wall, *segment)
+    {
+        let len = a.distance(b);
+        let dir = (b - a) / len.max(1e-9);
+        let current = clamp_at(len, *at, *width).unwrap_or(*at);
+        if let Some(new) = clamp_at(len, current + delta.dot(dir), *width) {
+            *at = new;
+        }
+    }
+    out
+}
+
+/// The ends of segment `segment` of house wall `wall`.
+pub fn segment_ends(doc: &Document, wall: ObjectId, segment: usize) -> Option<(Point, Point)> {
+    doc.objects
+        .iter()
+        .find(|o| o.id == wall)
+        .and_then(|o| match &o.kind {
+            ObjectKind::Wall { shape, .. } => shape.edge_ends(segment),
+            _ => None,
+        })
+}
+
+/// Openings that `after` adds or changes, checked against their walls: each
+/// is pushed back inside its segment (the returned commands), or `None` when
+/// one can't fit at all.
+pub fn check_openings(before: &Document, after: &Document) -> Option<Vec<Command>> {
+    let mut out = Vec::new();
+    for o in &after.objects {
+        let ObjectKind::Opening {
+            wall,
+            segment,
+            at,
+            width,
+            ..
+        } = &o.kind
+        else {
+            continue;
+        };
+        if before
+            .objects
+            .iter()
+            .any(|b| b.id == o.id && b.kind == o.kind)
+        {
+            continue;
+        }
+        let (a, b) = segment_ends(after, *wall, *segment)?;
+        let new_at = clamp_at(a.distance(b), *at, *width)?;
+        if new_at != *at {
+            let mut fixed = o.clone();
+            if let ObjectKind::Opening { at, .. } = &mut fixed.kind {
+                *at = new_at;
+            }
+            out.push(Command::Replace { object: fixed });
+        }
+    }
+    Some(out)
+}
+
 /// The commands that must follow a change from `before` to `after` so the
 /// house stays consistent: openings pushed back inside (or removed from) their
 /// segments, and rooms that follow their walls filled again. Empty when no
@@ -387,14 +457,7 @@ pub fn follow_ups(before: &Document, after: &Document) -> Vec<Command> {
                 width,
                 ..
             } => {
-                let fit = after
-                    .objects
-                    .iter()
-                    .find(|w| w.id == *wall)
-                    .and_then(|w| match &w.kind {
-                        ObjectKind::Wall { shape, .. } => shape.edge_ends(*segment),
-                        _ => None,
-                    })
+                let fit = segment_ends(after, *wall, *segment)
                     .and_then(|(a, b)| clamp_at(a.distance(b), *at, *width));
                 match fit {
                     None => out.push(Command::Delete { id: o.id }),

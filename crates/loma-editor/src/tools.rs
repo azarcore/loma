@@ -1,7 +1,7 @@
 //! Tool kinds and the input events tools react to.
 
 use loma_core::geometry::Point;
-use loma_core::model::{AreaType, LinearKind, PlantDef, StructureKind};
+use loma_core::model::{AreaType, FloorFinish, LinearKind, OpeningKind, PlantDef, StructureKind};
 use loma_core::query::SnapResult;
 
 use crate::render::RenderShape;
@@ -12,6 +12,7 @@ pub enum DrawTarget {
     Plot,
     Area(AreaType),
     Structure(StructureKind),
+    Room(FloorFinish),
 }
 
 /// What a line tool creates.
@@ -22,6 +23,11 @@ pub enum LineTarget {
     },
     Linear {
         kind: LinearKind,
+        thickness: f64,
+        height: f64,
+    },
+    /// A house wall (closes when the first point is clicked again).
+    Wall {
         thickness: f64,
         height: f64,
     },
@@ -43,6 +49,15 @@ pub enum ToolKind {
     Dimension,
     /// Two clicks show a distance; nothing is stored.
     Measure,
+    /// A click on a house wall places a door or window.
+    Opening {
+        kind: OpeningKind,
+        width: f64,
+    },
+    /// A click inside house walls fills a room.
+    FillRoom,
+    /// A click places a piece of furniture.
+    Furniture(crate::catalog::FurnitureDef),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -107,6 +122,9 @@ pub fn hint(
         ToolKind::Dimension if points_placed == 0 => s.hint_dim_first,
         ToolKind::Dimension => s.hint_dim_second,
         ToolKind::Measure => s.hint_measure,
+        ToolKind::Opening { .. } => s.hint_opening,
+        ToolKind::FillRoom => s.hint_fill_room,
+        ToolKind::Furniture(_) => s.hint_furniture,
     }
 }
 

@@ -277,6 +277,135 @@ pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
     items
 }
 
+/// The marks inside a piece of furniture's outline that say what it is
+/// (pillows on a bed, the back and arms of a sofa…), as SVG path data in
+/// world mm, turned and placed like the piece. Empty for other kinds.
+pub fn furniture_marks(kind: &ObjectKind, symbol: crate::catalog::FurnitureSymbol) -> String {
+    use crate::catalog::FurnitureSymbol as Y;
+    use kurbo::{Affine, BezPath, Circle, Ellipse, Line, Rect, RoundedRect, Vec2};
+    let ObjectKind::Furniture {
+        center,
+        width,
+        depth,
+        rotation,
+        ..
+    } = kind
+    else {
+        return String::new();
+    };
+    let (w, d) = (width.max(1.0), depth.max(1.0));
+    let (x0, x1, y0, y1) = (-w / 2.0, w / 2.0, -d / 2.0, d / 2.0);
+    let mut p = BezPath::new();
+    let mut add = |shape: &dyn KurboShape| p.extend(shape.path());
+    let line = |ax: f64, ay: f64, bx: f64, by: f64| Line::new((ax, ay), (bx, by));
+    let inset = |k: f64| Rect::new(x0 + k, y0 + k, x1 - k, y1 - k);
+    let m = w.min(d);
+    match symbol {
+        Y::Bed => {
+            let pillows = if w >= 1200.0 { 2 } else { 1 };
+            let gap = 60.0;
+            let pw = (w - gap * (pillows as f64 + 1.0)) / pillows as f64;
+            for i in 0..pillows {
+                let x = x0 + gap + i as f64 * (pw + gap);
+                add(&RoundedRect::new(
+                    x,
+                    y0 + gap,
+                    x + pw,
+                    y0 + gap + d * 0.15,
+                    60.0,
+                ));
+            }
+            add(&line(x0, y0 + d * 0.3, x1, y0 + d * 0.3));
+        }
+        Y::Sofa | Y::Armchair => {
+            let arm = (w * 0.12).min(220.0);
+            let back = y0 + d * 0.25;
+            add(&line(x0 + arm, y0, x0 + arm, y1));
+            add(&line(x1 - arm, y0, x1 - arm, y1));
+            add(&line(x0 + arm, back, x1 - arm, back));
+            let inner = w - 2.0 * arm;
+            let seats = if symbol == Y::Armchair {
+                1
+            } else {
+                (inner / 650.0).round().max(1.0) as usize
+            };
+            for i in 1..seats {
+                let x = x0 + arm + inner * i as f64 / seats as f64;
+                add(&line(x, back, x, y1));
+            }
+        }
+        Y::Chair => {
+            add(&line(x0, y0 + d * 0.18, x1, y0 + d * 0.18));
+        }
+        Y::Table | Y::Desk => add(&inset(m * 0.06)),
+        Y::RoundTable => {
+            add(&Ellipse::new((0.0, 0.0), Vec2::new(w / 2.0, d / 2.0), 0.0));
+        }
+        Y::Wardrobe => {
+            add(&line(x0, 0.0, x1, 0.0));
+            add(&line(x0, y0, x1, y1));
+            add(&line(x0, y1, x1, y0));
+        }
+        Y::Unit => add(&line(x0, y1 - m * 0.08, x1, y1 - m * 0.08)),
+        Y::Fridge => {
+            add(&line(x0, y0, x1, y1));
+            add(&line(x0, y1, x1, y0));
+        }
+        Y::Cooker => {
+            let r = m * 0.17;
+            for (cx, cy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                add(&Circle::new((cx * w / 4.0, cy * d / 4.0), r));
+            }
+        }
+        Y::Sink => {
+            let bowl = Rect::new(
+                x0 + m * 0.1,
+                y0 + m * 0.1,
+                (x0 + x1) / 2.0 + w * 0.1,
+                y1 - m * 0.1,
+            );
+            add(&RoundedRect::from_rect(bowl, m * 0.08));
+            add(&Circle::new(bowl.center(), m * 0.04));
+        }
+        Y::Bath => {
+            add(&RoundedRect::from_rect(inset(m * 0.09), m * 0.25));
+            add(&Circle::new((x1 - m * 0.3, 0.0), m * 0.05));
+        }
+        Y::Shower => {
+            add(&line(x0, y0, x1, y1));
+            add(&line(x0, y1, x1, y0));
+            add(&Circle::new((0.0, 0.0), m * 0.06));
+        }
+        Y::Wc => {
+            add(&Rect::new(x0, y0, x1, y0 + d * 0.27));
+            let r = Vec2::new(w * 0.42, d * 0.33);
+            add(&Ellipse::new((0.0, y1 - r.y - d * 0.04), r, 0.0));
+        }
+        Y::Basin => {
+            add(&Ellipse::new(
+                (0.0, d * 0.05),
+                Vec2::new(w * 0.38, d * 0.33),
+                0.0,
+            ));
+            add(&Circle::new((0.0, d * 0.05), m * 0.05));
+        }
+        Y::Other => {}
+    }
+    let place = Affine::translate(center.to_vec2()) * Affine::rotate(rotation.to_radians());
+    (place * p).to_svg()
+}
+
+/// Something kurbo can turn into a path (for `furniture_marks`).
+trait KurboShape {
+    fn path(&self) -> kurbo::BezPath;
+}
+
+impl<T: kurbo::Shape> KurboShape for T {
+    fn path(&self) -> kurbo::BezPath {
+        self.to_path(0.5)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -416,5 +545,31 @@ mod tests {
         }
         // tree canopies stay see-through so underplanting shows
         assert!(fills[0].3 < 200);
+    }
+
+    #[test]
+    fn furniture_marks_turn_with_the_piece() {
+        use crate::catalog::{FurnitureSymbol, furniture};
+        for def in furniture() {
+            let mut kind = def.kind_at(Point::new(5000., 3000.));
+            if let ObjectKind::Furniture { rotation, .. } = &mut kind {
+                *rotation = 90.;
+            }
+            let marks = furniture_marks(&kind, def.symbol);
+            if def.symbol == FurnitureSymbol::Other {
+                continue;
+            }
+            assert!(!marks.is_empty(), "{}", def.id);
+            let b = kurbo::Shape::bounding_box(&kurbo::BezPath::from_svg(&marks).unwrap());
+            let half = (def.depth / 2.0, def.width / 2.0); // turned: depth along x
+            assert!(
+                b.x0 >= 5000. - half.0 - 1.
+                    && b.x1 <= 5000. + half.0 + 1.
+                    && b.y0 >= 3000. - half.1 - 1.
+                    && b.y1 <= 3000. + half.1 + 1.,
+                "{}: {b:?}",
+                def.id
+            );
+        }
     }
 }

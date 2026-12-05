@@ -481,6 +481,21 @@ pub fn plant_swatch(symbol: PlantSymbol, category: PlantCategory) -> impl IntoVi
     }
 }
 
+/// A small plan drawing of a piece of furniture for the catalog.
+pub fn furniture_swatch(f: loma_editor::catalog::FurnitureDef) -> impl IntoView {
+    let k = 80.0 / f.width.max(f.depth);
+    let (w, d) = (f.width * k, f.depth * k);
+    let kind = f.kind_at(Point::ZERO);
+    let marks = loma_editor::render::furniture_marks(&kind, f.symbol);
+    let scale = format!("scale({k})");
+    view! {
+        <svg viewBox="-48 -48 96 96" class="swatch furniture-swatch" aria-hidden="true">
+            <rect x=-w / 2.0 y=-d / 2.0 width=w height=d class="swatch-fill" />
+            <path d=marks transform=scale class="swatch-marks" vector-effect="non-scaling-stroke" />
+        </svg>
+    }
+}
+
 pub fn category_key(c: PlantCategory) -> &'static str {
     match c {
         PlantCategory::Tree => "tree",

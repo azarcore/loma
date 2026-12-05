@@ -179,6 +179,10 @@ impl EditorState {
                 },
             ];
         }
+        if matches!(o.kind, ObjectKind::Furniture { .. }) {
+            let offset = self.viewport.px_to_mm(ROTATE_OFFSET_PX);
+            return crate::house_tools::furniture_handles(&o.kind, offset);
+        }
         let Some(shape) = kind_shape(&o.kind) else {
             return Vec::new();
         };
@@ -232,6 +236,19 @@ impl EditorState {
                 _ => return None,
             };
             return Some((ObjectKind::Dimension { from, to, offset }, Some(s)));
+        }
+        if matches!(o.kind, ObjectKind::Furniture { .. }) {
+            let min = self.viewport.px_to_mm(MIN_SIZE_PX);
+            let (point, snap) = match kind {
+                HandleKind::Resize(_) => {
+                    let s = snapped();
+                    (s.point, Some(s))
+                }
+                _ => (target, None),
+            };
+            let new =
+                crate::house_tools::reshape_furniture(&o.kind, kind, at, point, m.shift, min)?;
+            return Some((new, snap));
         }
         let shape: &Shape = kind_shape(&o.kind)?;
         let (new, snap) = match kind {
