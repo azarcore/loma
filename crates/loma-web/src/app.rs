@@ -394,6 +394,7 @@ pub fn App() -> impl IntoView {
     let view3d = expect_context::<crate::view3d::View3d>();
     provide_context(crate::print::PrintOpen(RwSignal::new(false)));
     provide_context(crate::list::ListOpen(RwSignal::new(false)));
+    crate::hub::provide_hub();
     provide_context(crate::layers::LayersOpen(RwSignal::new(false)));
     let crate::library::DesignsOpen(designs_open) = expect_context::<crate::library::DesignsOpen>();
 
@@ -433,6 +434,7 @@ pub fn App() -> impl IntoView {
             <Show when=design><crate::trace::TraceCard /></Show>
             <crate::print::PrintCard />
             <crate::list::ListCard />
+            <crate::devices::DevicesCard />
             <crate::sunmap::SunMapCard />
             <crate::care::PlantCard />
             <crate::care::ProductsCard />

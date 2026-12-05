@@ -59,6 +59,31 @@ pub(crate) fn handle(s: &mut EditorState, input: Input, now_ms: i64) {
         }
         ToolKind::FillRoom => crate::house_tools::fill_tool(s, input, now_ms),
         ToolKind::Furniture(def) => crate::house_tools::furniture_tool(s, input, now_ms, &def),
+        ToolKind::PlaceSensor {
+            device,
+            name,
+            reading,
+        } => {
+            if let Input::Move(p, m) = input {
+                snapped(s, p, m);
+            }
+            if let Input::Up(p, m) = input {
+                let position = snapped(s, p, m);
+                let kind = ObjectKind::Sensor {
+                    device,
+                    reading,
+                    position,
+                };
+                let object = Object::new(name, kind, s.active_layer_id());
+                let id = object.id;
+                let index = s.doc().objects.len();
+                if s.execute(Command::Insert { object, index }, now_ms) {
+                    s.selection = vec![id];
+                }
+                s.cancel_gesture();
+                s.tool = ToolKind::Select;
+            }
+        }
         ToolKind::Select => {}
     }
 }

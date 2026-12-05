@@ -3444,3 +3444,219 @@ button.title-card {
   opacity: 0.35;
   pointer-events: none;
 }
+
+/* the Devices card: the Hub's status and its sensors */
+.devices-card .list-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hub-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 600;
+}
+
+.hub-status .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.hub-status.ok .dot {
+  background: var(--accent);
+}
+
+.hub-status.bad .dot {
+  background: var(--watch);
+}
+
+.devices-card .muted {
+  color: var(--muted);
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.connect-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.connect-hub h3,
+.add-device h3 {
+  margin: 4px 0 0;
+  font-size: 14px;
+}
+
+.connect-hub label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.connect-hub input {
+  font: inherit;
+  font-size: 15px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--tile);
+  color: var(--text);
+}
+
+.connect-hub .error {
+  color: var(--error);
+  margin: 0;
+  font-size: 13px;
+}
+
+.hub-guide {
+  font-size: 13px;
+  color: var(--accent-strong);
+}
+
+ul.devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.device {
+  background: var(--tile);
+  border-radius: 12px;
+  padding: 8px 10px;
+}
+
+.device.hidden {
+  opacity: 0.7;
+}
+
+.device-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.device-name {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-weight: 600;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  padding: 2px 0;
+}
+
+.device-name:focus {
+  outline: none;
+  border-bottom: 1px solid var(--accent);
+}
+
+.device-new {
+  font-size: 11.5px;
+  font-weight: 650;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.device-values {
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.device-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.device-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.device-actions .place {
+  margin-left: auto;
+  background: var(--accent-tint);
+  color: var(--accent-strong);
+}
+
+.hidden-toggle,
+.text-link {
+  align-self: flex-start;
+  font: inherit;
+  font-size: 13px;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent-strong);
+  cursor: pointer;
+}
+
+.add-device summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.brand-tabs {
+  display: inline-flex;
+  background: var(--tile);
+  border-radius: 999px;
+  padding: 3px;
+  margin: 8px 0 4px;
+}
+
+.brand-tabs button {
+  font: inherit;
+  font-size: 13px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
+.brand-tabs button[aria-selected="true"] {
+  background: var(--card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.brand-steps {
+  margin: 4px 0;
+  padding-left: 18px;
+  font-size: 13.5px;
+}
+
+.device-login {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  font-size: 13.5px;
+}
+
+.device-login dt {
+  color: var(--muted);
+}
+
+.device-login dd {
+  margin: 0;
+  font-family: ui-monospace, Menlo, monospace;
+  word-break: break-all;
+}

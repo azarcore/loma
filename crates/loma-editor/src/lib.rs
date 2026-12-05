@@ -127,6 +127,7 @@ pub mod part;
 pub mod print;
 pub mod reminders;
 pub mod search;
+pub mod sensors;
 pub mod state;
 pub mod sunmap;
 pub mod templates;

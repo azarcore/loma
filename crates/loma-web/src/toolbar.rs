@@ -397,6 +397,7 @@ pub fn ControlsCard() -> impl IntoView {
     let sun_map = expect_context::<crate::sunmap::SunMap>();
     let compass_box = expect_context::<crate::app::CompassBox>();
     let crate::list::ListOpen(list_open) = expect_context::<crate::list::ListOpen>();
+    let hub = expect_context::<crate::hub::Hub>();
     let crate::layers::LayersOpen(layers_open) = expect_context::<crate::layers::LayersOpen>();
     let view3d = expect_context::<crate::view3d::View3d>();
     let care = expect_context::<crate::care::CareUi>();
@@ -450,6 +451,9 @@ pub fn ControlsCard() -> impl IntoView {
                     aria-pressed=move || care.products_open.get().to_string()
                     on:click=move |_| care.products_open.update(|o| *o = !*o)>{icon(Icon::Bottle)}</button>
             </Show>
+            <button class="icon-btn" data-tip=EN.devices aria-label=EN.devices
+                aria-pressed=move || hub.open.get().to_string()
+                on:click=move |_| hub.open.update(|o| *o = !*o)>{icon(Icon::Sensor)}</button>
             // not a .toggle: the list stays reachable on phones (at the garden centre)
             <button class="icon-btn" data-tip=EN.list_title aria-label=EN.list_title
                 aria-pressed=move || list_open.get().to_string()

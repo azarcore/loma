@@ -58,6 +58,12 @@ pub enum ToolKind {
     FillRoom,
     /// A click places a piece of furniture.
     Furniture(crate::catalog::FurnitureDef),
+    /// A click places a sensor from the Hub where it really is.
+    PlaceSensor {
+        device: String,
+        name: String,
+        reading: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -125,6 +131,7 @@ pub fn hint(
         ToolKind::Opening { .. } => s.hint_opening,
         ToolKind::FillRoom => s.hint_fill_room,
         ToolKind::Furniture(_) => s.hint_furniture,
+        ToolKind::PlaceSensor { .. } => s.sensor_hint,
     }
 }
 

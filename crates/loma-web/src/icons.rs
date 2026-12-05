@@ -61,6 +61,7 @@ pub enum Icon {
     FillRoom,
     InteriorWall,
     Sofa,
+    Sensor,
 }
 
 fn body(icon: Icon) -> AnyView {
@@ -165,6 +166,8 @@ fn body(icon: Icon) -> AnyView {
             <path d="M3 11h3v5h12v-5h3v7H3zM6 16v-3h12v3" />
         }
         .into_any(),
+        // a pin in the ground with signal arcs
+        Icon::Sensor => view! { <path d="M12 21v-8M9 13h6v-3a3 3 0 0 0-6 0zM6.5 7.5a7.5 7.5 0 0 1 11 0M8.8 9.6a4.4 4.4 0 0 1 6.4 0" /> }.into_any(),
         Icon::Calendar => view! { <path d="M5 6h14v14H5zM5 10h14M9 3.5v4M15 3.5v4M9 14h2M13 14h2M9 17h2" /> }.into_any(),
         Icon::Bottle => view! { <path d="M10 3h4M10.5 3v4L8 10v9.5A1.5 1.5 0 0 0 9.5 21h5a1.5 1.5 0 0 0 1.5-1.5V10l-2.5-3V3M8 13h8" /> }.into_any(),
         Icon::Pencil => view! { <path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" /> }.into_any(),
