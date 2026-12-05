@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Connect your garden · Loma</title>
+    <meta name="description" content="Set up a Loma Hub to use sensors and devices with Loma, and check on your garden and home from anywhere." />
+    <link rel="icon" type="image/png" href="../icons/icon-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --desk: #eceee7;
+        --card: #ffffff;
+        --tile: #f3f5ef;
+        --line: #e5e8e0;
+        --text: #1c241e;
+        --muted: #69756c;
+        --accent: #2f8a55;
+        --accent-strong: #1f6b45;
+        --accent-tint: #e3f2e8;
+        --bed: #9c7458;
+        --lawn: #a9cb7e;
+        --plot: #f7f8f2;
+        --plot-edge: #b6beae;
+        --warn-tint: #fbf1dc;
+        --warn-ink: #7a5300;
+        --code-bg: #1d2420;
+        --code-ink: #e6ece4;
+        --shadow: 0 1px 2px rgba(20, 32, 22, 0.06), 0 10px 30px rgba(20, 32, 22, 0.08);
+        --font: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
+        color-scheme: light;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          --desk: #121714;
+          --card: #1d2420;
+          --tile: #252e28;
+          --line: #2e3832;
+          --text: #e6ece4;
+          --muted: #9aa89e;
+          --accent: #5cc08a;
+          --accent-strong: #7bd3a2;
+          --accent-tint: #1f3a2b;
+          --plot: #1a201c;
+          --plot-edge: #3b463f;
+          --warn-tint: #3a2f17;
+          --warn-ink: #f0c66b;
+          --code-bg: #0d110f;
+          --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.4);
+          color-scheme: dark;
+        }
+      }
+
+      :root[data-theme="dark"] {
+        --desk: #121714;
+        --card: #1d2420;
+        --tile: #252e28;
+        --line: #2e3832;
+        --text: #e6ece4;
+        --muted: #9aa89e;
+        --accent: #5cc08a;
+        --accent-strong: #7bd3a2;
+        --accent-tint: #1f3a2b;
+        --plot: #1a201c;
+        --plot-edge: #3b463f;
+        --warn-tint: #3a2f17;
+        --warn-ink: #f0c66b;
+        --code-bg: #0d110f;
+        color-scheme: dark;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: var(--desk);
+        color: var(--text);
+        font-family: var(--font);
+        font-size: 16.5px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      a {
+        color: var(--accent-strong);
+        text-underline-offset: 3px;
+      }
+
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+        border-radius: 6px;
+      }
+
+      .page {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 28px 16px 80px;
+      }
+
+      .top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-bottom: 36px;
+        font-weight: 600;
+      }
+
+      .top a {
+        color: inherit;
+        text-decoration: none;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .leaf {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: linear-gradient(160deg, #3f9b66, #23704a);
+        display: grid;
+        place-items: center;
+      }
+
+      .back {
+        margin-left: auto;
+        font-weight: 500;
+        font-size: 15px;
+      }
+
+      h1 {
+        font-size: clamp(32px, 6vw, 46px);
+        line-height: 1.1;
+        letter-spacing: -0.02em;
+        margin: 0 0 14px;
+        font-weight: 700;
+      }
+
+      .lede {
+        font-size: 19px;
+        color: var(--muted);
+        margin: 0 0 22px;
+        max-width: 62ch;
+      }
+
+      .planned {
+        background: var(--warn-tint);
+        color: var(--warn-ink);
+        border-radius: 12px;
+        padding: 10px 14px;
+        font-size: 14.5px;
+        margin: 0 0 28px;
+      }
+
+      /* the one picture: a bed on the plan with its sensor, the Hub at home, and a phone far away */
+      .scene {
+        background: var(--card);
+        border-radius: 20px;
+        box-shadow: var(--shadow);
+        padding: 18px;
+        margin: 0 0 40px;
+      }
+
+      .scene svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+
+      .scene .caption {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        font-size: 14px;
+        color: var(--muted);
+        margin-top: 8px;
+        text-align: center;
+      }
+
+      .scene .caption strong {
+        display: block;
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      h2 {
+        font-size: 24px;
+        letter-spacing: -0.01em;
+        margin: 48px 0 12px;
+      }
+
+      .need {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+        gap: 10px;
+        padding: 0;
+        margin: 0;
+        list-style: none;
+      }
+
+      .need li {
+        background: var(--card);
+        border-radius: 14px;
+        padding: 14px 16px;
+        box-shadow: var(--shadow);
+      }
+
+      .need strong {
+        display: block;
+      }
+
+      .need span {
+        color: var(--muted);
+        font-size: 14.5px;
+      }
+
+      .steps {
+        list-style: none;
+        counter-reset: step;
+        padding: 0;
+        margin: 0;
+      }
+
+      .step {
+        counter-increment: step;
+        position: relative;
+        padding: 0 0 34px 56px;
+      }
+
+      .step::before {
+        content: counter(step);
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        background: var(--accent);
+        color: #fff;
+        font-weight: 700;
+        display: grid;
+        place-items: center;
+      }
+
+      /* the path from one step to the next */
+      .step:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        left: 17px;
+        top: 42px;
+        bottom: 6px;
+        width: 2px;
+        background: var(--line);
+      }
+
+      .step h3 {
+        font-size: 19px;
+        margin: 4px 0 6px;
+      }
+
+      .step p {
+        margin: 0 0 10px;
+      }
+
+      .step ol,
+      .step ul {
+        margin: 0 0 10px;
+        padding-left: 20px;
+      }
+
+      .step li + li {
+        margin-top: 4px;
+      }
+
+      .time {
+        color: var(--muted);
+        font-size: 14px;
+        font-weight: 500;
+        margin-left: 6px;
+      }
+
+      .tabs {
+        display: inline-flex;
+        background: var(--tile);
+        border-radius: 999px;
+        padding: 3px;
+        gap: 2px;
+        margin: 4px 0 12px;
+      }
+
+      .tabs button {
+        font: inherit;
+        font-size: 14.5px;
+        font-weight: 550;
+        border: 0;
+        border-radius: 999px;
+        padding: 6px 12px;
+        background: transparent;
+        color: var(--text);
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .tabs button[aria-selected="true"] {
+        background: var(--card);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+      }
+
+      .panel[hidden] {
+        display: none;
+      }
+
+      pre {
+        background: var(--code-bg);
+        color: var(--code-ink);
+        border-radius: 12px;
+        padding: 14px 16px;
+        overflow-x: auto;
+        font-size: 13.5px;
+        line-height: 1.55;
+        margin: 0 0 10px;
+      }
+
+      code {
+        font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      }
+
+      p code,
+      li code {
+        background: var(--tile);
+        padding: 1px 6px;
+        border-radius: 6px;
+        font-size: 0.92em;
+      }
+
+      .ui {
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      .tip {
+        border-left: 3px solid var(--accent);
+        padding: 2px 0 2px 12px;
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .away {
+        background: var(--card);
+        border-radius: 18px;
+        box-shadow: var(--shadow);
+        padding: 20px 22px;
+      }
+
+      .away p {
+        margin: 0 0 10px;
+      }
+
+      .away p:last-child {
+        margin: 0;
+      }
+
+      details {
+        background: var(--card);
+        border-radius: 14px;
+        box-shadow: var(--shadow);
+        padding: 0 18px;
+        margin-bottom: 10px;
+      }
+
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+        padding: 14px 0;
+      }
+
+      details p {
+        margin: 0 0 14px;
+      }
+
+      .under {
+        margin-top: 48px;
+        color: var(--muted);
+        font-size: 15px;
+        border-top: 1px solid var(--line);
+        padding-top: 20px;
+      }
+
+      @media (max-width: 520px) {
+        .step {
+          padding-left: 48px;
+        }
+
+        /* on a phone the three captions read better as a list */
+        .scene .caption {
+          grid-template-columns: 1fr;
+          text-align: left;
+          gap: 6px;
+          font-size: 14px;
+        }
+
+        .scene .caption strong {
+          display: inline;
+          margin-right: 4px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header class="top">
+        <a href="../">
+          <span class="leaf" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21v-9M12 12C12 7 8 4 4 4c0 5 3 8 8 8zM12 14c0-4 3-7 8-7 0 4-3 7-8 7z" /></svg>
+          </span>
+          Loma
+        </a>
+        <a class="back" href="../">Open Loma</a>
+      </header>
+
+      <main>
+        <h1>Connect your garden</h1>
+        <p class="lede">
+          Loma works on its own. Add a Loma Hub at home and Loma can read your
+          sensors, run your watering and lights, and show you how things are
+          while you're away.
+        </p>
+        <p class="planned">
+          This is the planned setup, shared for feedback. Loma Hub isn't
+          available yet, so the downloads and links below don't work today.
+        </p>
+
+        <figure class="scene" aria-label="A sensor in a bed sends readings to the Loma Hub at home; your phone reaches the Hub from anywhere.">
+          <svg viewBox="0 0 680 200" role="img" aria-hidden="true">
+            <!-- the garden plan -->
+            <rect x="8" y="22" width="220" height="156" rx="10" fill="var(--plot)" stroke="var(--plot-edge)" stroke-width="1.5" />
+            <rect x="26" y="40" width="120" height="64" rx="8" fill="var(--bed)" opacity="0.85" />
+            <rect x="26" y="116" width="184" height="46" rx="8" fill="var(--lawn)" opacity="0.8" />
+            <circle cx="166" cy="72" r="22" fill="#6fae5f" opacity="0.85" />
+            <circle cx="196" cy="56" r="14" fill="#8cc07a" opacity="0.85" />
+            <!-- the sensor, pinned in the bed -->
+            <circle cx="92" cy="72" r="13" fill="var(--accent)" opacity="0.18" />
+            <circle cx="92" cy="72" r="6" fill="var(--accent)" />
+            <!-- link to the Hub -->
+            <path d="M110 72 C 210 72, 230 100, 300 100" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 6" stroke-linecap="round" />
+            <!-- the Hub -->
+            <rect x="300" y="72" width="88" height="56" rx="12" fill="var(--card)" stroke="var(--text)" stroke-width="1.6" />
+            <circle cx="320" cy="100" r="4" fill="var(--accent)" />
+            <path d="M334 94h38M334 106h26" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" />
+            <!-- link to the phone, far away -->
+            <path d="M388 100 C 460 100, 500 60, 560 60" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="5 6" stroke-linecap="round" />
+            <path d="M470 120 q 20 -14 40 0" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" opacity="0.6" />
+            <path d="M478 132 q 12 -8 24 0" fill="none" stroke="var(--muted)" stroke-width="1.5" stroke-linecap="round" opacity="0.6" />
+            <!-- the phone -->
+            <rect x="562" y="22" width="88" height="156" rx="16" fill="var(--card)" stroke="var(--text)" stroke-width="1.6" />
+            <rect x="574" y="40" width="64" height="40" rx="6" fill="var(--bed)" opacity="0.7" />
+            <circle cx="594" cy="60" r="4" fill="var(--accent)" />
+            <path d="M574 96h50M574 110h36" stroke="var(--muted)" stroke-width="2" stroke-linecap="round" />
+            <text x="574" y="146" font-family="var(--font)" font-size="14" font-weight="600" fill="var(--text)">32% moist</text>
+          </svg>
+          <figcaption class="caption">
+            <span><strong>Sensors on your plan</strong>where they are in the garden or home</span>
+            <span><strong>Loma Hub at home</strong>runs your automations, always on</span>
+            <span><strong>You, anywhere</strong>check in and take over from your phone</span>
+          </figcaption>
+        </figure>
+
+        <h2 id="need">What you need</h2>
+        <ul class="need">
+          <li><strong>Something always on</strong><span>A Raspberry Pi 4 or 5 with a 32 GB microSD card, or any Linux computer with Docker. A Mac or Windows computer works for trying Loma with demo sensors.</span></li>
+          <li><strong>Your home internet</strong><span>The Hub joins your Wi-Fi, or plugs into your router with a cable.</span></li>
+          <li><strong>Your phone with Loma</strong><span>Open Loma once and add it to your home screen.</span></li>
+          <li><strong>Sensors or devices</strong><span>Wi-Fi sensors from Shelly, Tasmota or ESPHome. Zigbee and Home Assistant are coming.</span></li>
+        </ul>
+        <p class="tip">About 30 minutes, most of it waiting for the Hub to start.</p>
+
+        <h2 id="steps">Set it up</h2>
+        <ol class="steps">
+          <li class="step">
+            <h3>Install Loma Hub <span class="time">10 min</span></h3>
+            <div class="tabs" role="tablist" aria-label="Where you install the Hub">
+              <button role="tab" aria-selected="true" aria-controls="on-pi" id="tab-pi">Raspberry Pi</button>
+              <button role="tab" aria-selected="false" aria-controls="on-docker" id="tab-docker" tabindex="-1">Docker</button>
+            </div>
+            <div class="panel" id="on-pi" role="tabpanel" aria-labelledby="tab-pi">
+              <ol>
+                <li>On your computer, install <a href="https://www.raspberrypi.com/software/">Raspberry Pi Imager</a>.</li>
+                <li>Choose your Pi, then <span class="ui">Choose OS</span>, <span class="ui">Use custom</span>, and pick the <a href="#">Loma Hub image</a>.</li>
+                <li>In the settings, enter your Wi-Fi name and password, and write the card.</li>
+                <li>Put the card in the Pi and plug in the power. Give it about three minutes.</li>
+              </ol>
+            </div>
+            <div class="panel" id="on-docker" role="tabpanel" aria-labelledby="tab-docker" hidden>
+              <p>On any computer that stays on and has Docker, run:</p>
+              <pre><code>docker run -d --name loma-hub --restart unless-stopped \
+  --network host -v loma-hub:/data \
+  ghcr.io/azarcore/loma-hub:latest</code></pre>
+              <p>It starts again by itself when the computer restarts.</p>
+            </div>
+          </li>
+
+          <li class="step">
+            <h3>Open your Hub <span class="time">1 min</span></h3>
+            <p>
+              On a phone or computer on your home Wi-Fi, go to
+              <a href="http://loma-hub.local:7811">loma-hub.local:7811</a> on a
+              Raspberry Pi, or the computer's address followed by
+              <code>:7811</code> with Docker (on that computer itself,
+              <a href="http://localhost:7811">localhost:7811</a>). You'll see
+              your Hub's page with a pairing code.
+            </p>
+            <p class="tip">Page won't open? Wait another minute, then check your router's list of devices for "loma-hub" (or the computer's name) and use the address it shows.</p>
+          </li>
+
+          <li class="step">
+            <h3>Reach it from anywhere <span class="time">5 min</span></h3>
+            <p>So you can check in when you're away, the Hub uses Tailscale, a free private network.</p>
+            <ol>
+              <li>On the Hub's page, choose <span class="ui">Turn on remote access</span> and sign in to Tailscale (or make a free account).</li>
+              <li>The Hub's page then asks you to <span class="ui">Turn on HTTPS certificates</span> in Tailscale: follow the link, switch it on, and come back. This lets Loma talk to your Hub securely.</li>
+              <li>Install the Tailscale app on your phone and sign in with the same account. Keep it on: Loma reaches your Hub through it, at home and away.</li>
+            </ol>
+            <p class="tip">Only your own devices can reach your Hub. Nothing about your home goes through Loma.</p>
+          </li>
+
+          <li class="step">
+            <h3>Connect Loma <span class="time">2 min</span></h3>
+            <ol>
+              <li>On your phone, scan the QR code on your Hub's page with the camera. Loma opens and connects.</li>
+              <li>On a computer, open Loma, choose <span class="ui">Devices</span>, then type the Hub's address and the six-digit code from its page.</li>
+            </ol>
+            <p>Loma remembers your Hub on that phone or computer. Your Hub's page lists everything paired with it, and <span class="ui">Remove</span> disconnects one, for example a lost phone.</p>
+          </li>
+
+          <li class="step">
+            <h3>Add a sensor <span class="time">5 min</span></h3>
+            <ol>
+              <li>In <span class="ui">Devices</span>, choose <span class="ui">Add a device</span> and pick the brand: Shelly, Tasmota or ESPHome.</li>
+              <li>Loma shows the steps and the device login (server, port, username, password) to enter in the device's own settings.</li>
+              <li>The sensor appears in the list marked <span class="ui">New</span>. Choose <span class="ui">Keep</span>, then <span class="ui">Place on plan</span> and click where it really is: the bed, the lawn or the room.</li>
+            </ol>
+          </li>
+
+          <li class="step">
+            <h3>Make your first automation <span class="time">2 min</span></h3>
+            <p>
+              Select a bed, choose <span class="ui">Automate</span>, then
+              <span class="ui">Water when dry</span>. Pick the valve that waters it.
+              Loma already knows the plants and the weather where you are, so it
+              skips watering when rain is on the way.
+            </p>
+            <p>Your Hub runs it from now on, even when Loma is closed.</p>
+          </li>
+        </ol>
+
+        <h2 id="away">When you're away</h2>
+        <div class="away">
+          <p>Open Loma on your phone with Tailscale on. You'll see your garden and home as they are right now, and you can water, switch lights or pause an automation.</p>
+          <p>If your home internet goes down, your Hub keeps running everything at home and keeps the history, so you can see what happened once it's back.</p>
+        </div>
+
+        <h2 id="help">If something isn't working</h2>
+        <details>
+          <summary>Loma can't find my Hub</summary>
+          <p>Check the Hub is on and its page opens at home. When you're away, make sure the Tailscale app is on and signed in to the same account as the Hub.</p>
+        </details>
+        <details>
+          <summary>My sensor doesn't show up</summary>
+          <p>Check the device login in the device's settings matches what Loma shows under <span class="ui">Add a device</span>, and that the device is on your Wi-Fi. With Docker on a Mac or Windows computer, devices on your Wi-Fi may not reach the Hub: use a Raspberry Pi or a Linux computer for real sensors.</p>
+        </details>
+        <details>
+          <summary>I moved house or changed Wi-Fi</summary>
+          <p>Write the card again with the new Wi-Fi details in Raspberry Pi Imager. Your devices, automations and history stay on the Hub.</p>
+        </details>
+
+        <p class="under">
+          Under the hood, Loma Hub uses Node-RED to talk to hundreds of kinds of
+          devices. You never need to open it: everything is set up in Loma.
+        </p>
+      </main>
+    </div>
+    <script>
+      // the install tabs: Raspberry Pi or a computer with Docker
+      const tabs = [...document.querySelectorAll('[role="tab"]')];
+      const select = (tab) => {
+        for (const t of tabs) {
+          const on = t === tab;
+          t.setAttribute("aria-selected", String(on));
+          t.tabIndex = on ? 0 : -1;
+          document.getElementById(t.getAttribute("aria-controls")).hidden = !on;
+        }
+        tab.focus();
+      };
+      for (const t of tabs) {
+        t.addEventListener("click", () => select(t));
+        t.addEventListener("keydown", (e) => {
+          const i = tabs.indexOf(t);
+          if (e.key === "ArrowRight") select(tabs[(i + 1) % tabs.length]);
+          if (e.key === "ArrowLeft") select(tabs[(i - 1 + tabs.length) % tabs.length]);
+        });
+      }
+    </script>
+  </body>
+</html>
