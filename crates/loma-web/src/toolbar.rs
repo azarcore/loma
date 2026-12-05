@@ -3,6 +3,7 @@
 use leptos::prelude::*;
 use loma_core::model::{AreaType, LinearKind, ObjectKind, PlantDef, StructureKind};
 use loma_core::units::{UnitSystem, format_length};
+use loma_editor::part::Part;
 use loma_editor::state::EditorState;
 use loma_editor::strings::EN;
 use loma_editor::tools::{DrawTarget, Input, Key, LineTarget, Modifiers, ToolKind, hint};
@@ -20,8 +21,65 @@ pub struct ToolEntry {
     pub tool: ToolKind,
 }
 
-/// Every tool, in rail order. Groups: 0 select, 1 ground, 2 lines, 3 things.
-pub fn tool_entries(plant: PlantDef) -> Vec<ToolEntry> {
+/// The house's tools, in rail order. Groups: 0 select, 1 walls and openings,
+/// 2 rooms, 3 notes.
+fn house_entries() -> Vec<ToolEntry> {
+    use loma_editor::catalog::{HouseTool as H, house_tool};
+    let e = |label, key, icon, group, tool| ToolEntry {
+        label,
+        key,
+        icon,
+        group,
+        tool,
+    };
+    vec![
+        e(EN.tool_select, 'V', Icon::Select, 0, ToolKind::Select),
+        e(
+            EN.house_ext_wall,
+            'W',
+            Icon::Wall,
+            1,
+            house_tool(H::ExteriorWall),
+        ),
+        e(
+            EN.house_int_wall,
+            'I',
+            Icon::InteriorWall,
+            1,
+            house_tool(H::InteriorWall),
+        ),
+        e(EN.house_door, 'O', Icon::Door, 1, house_tool(H::Door)),
+        e(EN.house_window, 'N', Icon::Window, 1, house_tool(H::Window)),
+        e(EN.house_room, 'R', Icon::Room, 2, house_tool(H::Room)),
+        e(
+            EN.house_fill_room,
+            'F',
+            Icon::FillRoom,
+            2,
+            house_tool(H::FillRoom),
+        ),
+        e(EN.tool_text, 'T', Icon::Text, 3, ToolKind::Text),
+        e(
+            EN.tool_dimension,
+            'D',
+            Icon::Dimension,
+            3,
+            ToolKind::Dimension,
+        ),
+        e(EN.tool_measure, 'M', Icon::Measure, 3, ToolKind::Measure),
+    ]
+}
+
+/// The tools for the part being worked on.
+pub fn tool_entries(plant: PlantDef, part: Part) -> Vec<ToolEntry> {
+    match part {
+        Part::House => house_entries(),
+        Part::Garden => garden_entries(plant),
+    }
+}
+
+/// Every garden tool, in rail order. Groups: 0 select, 1 ground, 2 lines, 3 things.
+fn garden_entries(plant: PlantDef) -> Vec<ToolEntry> {
     let e = |label, key, icon, group, tool| ToolEntry {
         label,
         key,
@@ -148,9 +206,10 @@ pub fn ToolDock() -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
     let LastPlant(last_plant) = expect_context::<LastPlant>();
     let current = Memo::new(move |_| state.with(|s| s.tool().clone()));
+    let part = Memo::new(move |_| state.with(|s| s.part()));
     let buttons = move || {
         let mut last_group = 0;
-        tool_entries(last_plant.get())
+        tool_entries(last_plant.get(), part.get())
             .into_iter()
             .map(|entry| {
                 let divider = (entry.group != last_group).then(|| view! { <span class="dock-sep"></span> });
@@ -191,6 +250,14 @@ pub fn ToolDock() -> impl IntoView {
             </button>
             <span class="dock-sep"></span>
             {buttons}
+            <Show when=move || part.get() == Part::House>
+                <span class="dock-sep"></span>
+                <button class="dock-tool" aria-label=EN.tool_furniture data-tip=EN.tool_furniture
+                    aria-pressed=move || state.with(|s| matches!(s.tool(), ToolKind::Furniture(_))).to_string()
+                    on:click=move |_| crate::catalog::focus_search(catalog_open)>
+                    {icon(Icon::Sofa)}
+                </button>
+            </Show>
         </nav>
     }
 }
@@ -334,10 +401,14 @@ pub fn ControlsCard() -> impl IntoView {
     let view3d = expect_context::<crate::view3d::View3d>();
     let care = expect_context::<crate::care::CareUi>();
     let design = Memo::new(move |_| state.with(|s| s.mode() == loma_editor::state::Mode::Design));
+    let part_now = Memo::new(move |_| state.with(|s| s.part()));
 
     view! {
             <div class="card controls" role="toolbar" aria-label=EN.actions_label>
-                <crate::garden::ModeSwitch />
+                <crate::garden::PartSwitch />
+                <Show when=move || part_now.get() == Part::Garden>
+                    <crate::garden::ModeSwitch />
+                </Show>
                 <span class="card-sep"></span>
                 <button class="icon-btn" data-tip=EN.undo aria-label=EN.undo disabled=move || !can_undo.get()
                     on:click=move |_| state.update(|s| { s.undo(now()); })>{icon(Icon::Undo)}</button>

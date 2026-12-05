@@ -128,6 +128,7 @@ pub fn EmptyPlanPrompt() -> impl IntoView {
             s.doc().objects.is_empty()
                 && s.doc().background.is_none()
                 && matches!(s.tool(), ToolKind::Select)
+                && s.part() == loma_editor::part::Part::Garden
                 && !s.is_busy()
         })
     });

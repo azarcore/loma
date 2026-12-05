@@ -59,6 +59,8 @@ pub enum Icon {
     Window,
     Room,
     FillRoom,
+    InteriorWall,
+    Sofa,
 }
 
 fn body(icon: Icon) -> AnyView {
@@ -154,6 +156,13 @@ fn body(icon: Icon) -> AnyView {
         Icon::FillRoom => view! {
             <path d="M4 4h16v16H4z" />
             <path d="M8 8h.01M12 8h.01M16 8h.01M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01" stroke-linecap="round" stroke-width="2.4" />
+        }
+        .into_any(),
+        // a room's corner with a thin wall across it
+        Icon::InteriorWall => view! { <path d="M4 4h16v16H4z" /><path d="M12 4v16" stroke-width="1.2" /> }.into_any(),
+        Icon::Sofa => view! {
+            <path d="M5 10V8a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" />
+            <path d="M3 11h3v5h12v-5h3v7H3zM6 16v-3h12v3" />
         }
         .into_any(),
         Icon::Calendar => view! { <path d="M5 6h14v14H5zM5 10h14M9 3.5v4M15 3.5v4M9 14h2M13 14h2M9 17h2" /> }.into_any(),

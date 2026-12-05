@@ -4,7 +4,6 @@ use leptos::ev;
 use leptos::prelude::*;
 use loma_core::geometry::Point;
 use loma_core::units::format_length;
-use loma_editor::render::scene;
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::tools::{Input, Modifiers, ToolKind};
 use loma_editor::viewport::Viewport;
@@ -776,7 +775,7 @@ pub fn Canvas() -> impl IntoView {
     let content = move || {
         state.with(|s| {
             let mm_per_px = s.viewport.px_to_mm(1.0);
-            scene(s.doc(), &s.selection)
+            loma_editor::render::scene_in(s.doc(), &s.selection, Some(s.part()))
                 .into_iter()
                 .map(|it| item_view(it, mm_per_px))
                 .collect_view()

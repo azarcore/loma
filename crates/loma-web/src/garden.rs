@@ -6,6 +6,7 @@ use loma_core::date::Date;
 use loma_core::geometry::Point;
 use loma_core::model::{Document, Health, ObjectKind};
 use loma_editor::care::{GardenMark, garden_marks};
+use loma_editor::part::Part;
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::strings::EN;
 
@@ -84,6 +85,69 @@ pub fn ModeSwitch() -> impl IntoView {
                 on:click=move |_| set_mode(state, Mode::Design)>{EN.mode_design}</button>
             <button aria-pressed=move || (mode.get() == Mode::Garden).to_string()
                 on:click=move |_| set_mode(state, Mode::Garden)>{EN.mode_garden}</button>
+        </div>
+    }
+}
+
+fn part_key(state: RwSignal<EditorState>) -> String {
+    format!("loma.part.{}", state.with_untracked(|s| s.doc().id))
+}
+
+/// Work on the garden or the house; remembered for this design in this browser.
+pub fn set_part(state: RwSignal<EditorState>, part: Part) {
+    if part == Part::House {
+        set_mode(state, Mode::Design);
+        if let Some(c) = use_context::<crate::catalog::CatalogOpen>() {
+            c.0.set(false);
+        }
+    }
+    // saved first: `restore_part` re-applies the saved part whenever they differ
+    if let Some(s) = storage() {
+        let _ = s.set_item(
+            &part_key(state),
+            if part == Part::House {
+                "house"
+            } else {
+                "garden"
+            },
+        );
+    }
+    state.update(|s| s.set_part(part));
+}
+
+/// Whenever a design opens, go back to the part last used on it.
+pub fn restore_part(state: RwSignal<EditorState>) {
+    // the design, and the editor's own part: a fresh editor for the same
+    // design (e.g. after loading) starts in Garden and must be put back
+    let id = Memo::new(move |_| state.with(|s| (s.doc().id, s.part())));
+    Effect::new(move |_| {
+        id.track();
+        let saved = storage().and_then(|s| s.get_item(&part_key(state)).ok().flatten());
+        let part = if saved.as_deref() == Some("house") {
+            Part::House
+        } else {
+            Part::Garden
+        };
+        if state.with_untracked(|s| s.part()) != part {
+            if part == Part::House {
+                set_mode(state, Mode::Design);
+            }
+            state.update(|s| s.set_part(part));
+        }
+    });
+}
+
+/// Garden / House, first in the controls.
+#[component]
+pub fn PartSwitch() -> impl IntoView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    let part = Memo::new(move |_| state.with(|s| s.part()));
+    view! {
+        <div class="segmented part-switch" role="group" aria-label=EN.part_label>
+            <button aria-pressed=move || (part.get() == Part::Garden).to_string()
+                on:click=move |_| set_part(state, Part::Garden)>{EN.part_garden}</button>
+            <button aria-pressed=move || (part.get() == Part::House).to_string()
+                on:click=move |_| set_part(state, Part::House)>{EN.part_house}</button>
         </div>
     }
 }

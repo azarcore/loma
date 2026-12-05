@@ -47,6 +47,20 @@ impl Group {
         Group::Office,
     ];
 
+    /// The part of the design this group is used in.
+    pub fn part(self) -> crate::part::Part {
+        match self {
+            Group::House
+            | Group::Living
+            | Group::Dining
+            | Group::Bedroom
+            | Group::Kitchen
+            | Group::Bathroom
+            | Group::Office => crate::part::Part::House,
+            _ => crate::part::Part::Garden,
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Group::Trees => EN.grp_trees,

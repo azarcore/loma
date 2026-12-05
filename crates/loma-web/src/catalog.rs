@@ -193,14 +193,18 @@ pub fn CatalogPanel() -> impl IntoView {
     let sections = Memo::new(move |_| {
         let q = query.get();
         let f = filter.get();
+        let part = state.with(|s| s.part());
         let g = match f {
             Filter::Group(g) => Some(g),
             Filter::All | Filter::Mine => None,
         };
         entries.with(|all| {
-            let keep = |i: &usize| match f {
-                Filter::Mine => matches!(&all[*i].kind, EntryKind::Plant(p) if p.custom),
-                _ => true,
+            let keep = |i: &usize| {
+                all[*i].group.part() == part
+                    && match f {
+                        Filter::Mine => matches!(&all[*i].kind, EntryKind::Plant(p) if p.custom),
+                        _ => true,
+                    }
             };
             let hits: Vec<usize> = search(all, &q, g).into_iter().filter(keep).collect();
             if !loma_editor::search::normalize(&q).is_empty() || f == Filter::Mine {
@@ -209,7 +213,7 @@ pub fn CatalogPanel() -> impl IntoView {
             let mut out = Vec::new();
             let recents: Vec<usize> = recent_entries(all, &recent.get())
                 .into_iter()
-                .filter(|i| g.is_none_or(|g| all[*i].group == g))
+                .filter(|i| g.is_none_or(|g| all[*i].group == g) && all[*i].group.part() == part)
                 .collect();
             if !recents.is_empty() {
                 out.push((Some(EN.recently_used), recents));
@@ -494,13 +498,17 @@ pub fn CatalogPanel() -> impl IntoView {
                     on:click=move |_| { filter.set(f); highlight.set(0); }>{label}</button>
             }
         };
+        let part = state.with(|s| s.part());
         let mut v = vec![chip(Filter::All, EN.all).into_any()];
         v.extend(
             Group::ALL
                 .into_iter()
+                .filter(|g| g.part() == part)
                 .map(|g| chip(Filter::Group(g), g.label()).into_any()),
         );
-        v.push(chip(Filter::Mine, EN.my_plants).into_any());
+        if part == loma_editor::part::Part::Garden {
+            v.push(chip(Filter::Mine, EN.my_plants).into_any());
+        }
         v
     };
 

@@ -304,7 +304,8 @@ fn on_key_down(
     let mut chars = lower.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
         let c = c.to_ascii_uppercase();
-        if let Some(entry) = tool_entries(plant.get_untracked())
+        let part = state.with_untracked(|s| s.part());
+        if let Some(entry) = tool_entries(plant.get_untracked(), part)
             .into_iter()
             .find(|t| t.key == c)
         {
@@ -385,6 +386,7 @@ pub fn App() -> impl IntoView {
     crate::view3d::provide_view3d();
     crate::sunmap::provide_sun_map();
     crate::sunmap::run_sun_map();
+    crate::garden::restore_part(state);
     let catalog_open = RwSignal::new(false);
     provide_context(crate::catalog::CatalogOpen(catalog_open));
     let chooser = RwSignal::new(false);

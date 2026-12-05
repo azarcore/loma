@@ -235,7 +235,11 @@ fn bloom(category: PlantCategory) -> Option<(&'static str, &'static str)> {
 
 /// One drawn object. `mm_per_px` converts screen sizes to world sizes.
 pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
-    let class = format!("obj {}", it.class);
+    let class = if it.faded {
+        format!("obj {} faded", it.class)
+    } else {
+        format!("obj {}", it.class)
+    };
     let main = match it.shape.clone() {
         RenderShape::Path { d, closed } => match it.stroke_width {
             // paths, fences, walls, hedges: a darker edge under a lighter body
