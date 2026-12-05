@@ -20,7 +20,7 @@ RUN apt-get update \
  && npm cache clean --force
 COPY --from=build /src/target/release/loma-hub /usr/local/bin/loma-hub
 COPY hub/ /opt/loma-hub/
-ENV LOMA_DATA=/data LOMA_PORT=7811 LOMA_MQTT=127.0.0.1:1884
+ENV LOMA_DATA=/data LOMA_PORT=7811 LOMA_MQTT=127.0.0.1:1883
 EXPOSE 7811 1883
 VOLUME /data
 ENTRYPOINT ["tini", "--"]

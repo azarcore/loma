@@ -10,7 +10,7 @@ import json, os
 BROKER = "loma-broker"
 nodes = [{
     "id": BROKER, "type": "mqtt-broker", "name": "Hub broker",
-    "broker": "127.0.0.1", "port": "1884", "clientid": "loma-node-red",
+    "broker": "127.0.0.1", "port": "1883", "clientid": "loma-node-red",
     "autoConnect": True, "usetls": False, "protocolVersion": "4",
     "keepalive": "30", "cleansession": True,
 }]

@@ -2,9 +2,11 @@
 //! serves Loma's API and the Hub page.
 //!
 //! Settings (environment): `LOMA_DATA` (default `/data`), `LOMA_PORT` (7811),
-//! `LOMA_MQTT` (`127.0.0.1:1883`), `LOMA_MQTT_PASSWORD_FILE`
-//! (`$LOMA_DATA/mqtt-password`), `LOMA_HOST` (this computer's address on the
-//! home network; found automatically when unset).
+//! `LOMA_MQTT` (`127.0.0.1:1883`), `LOMA_MQTT_USER` (`loma-internal`) and
+//! `LOMA_MQTT_PASSWORD_FILE` (`$LOMA_DATA/mqtt-internal-password`) for the
+//! Hub's own MQTT login, `LOMA_DEVICE_PASSWORD_FILE` (`$LOMA_DATA/mqtt-password`)
+//! for the device login shown to people, `LOMA_HOST` (this computer's address
+//! on the home network; found automatically when unset).
 
 use std::net::{SocketAddr, UdpSocket};
 use std::path::PathBuf;
@@ -37,18 +39,23 @@ async fn main() {
     let data = PathBuf::from(env("LOMA_DATA", "/data"));
     let port: u16 = env("LOMA_PORT", "7811").parse().unwrap_or(7811);
     let mqtt = env("LOMA_MQTT", "127.0.0.1:1883");
-    let password_file = std::env::var("LOMA_MQTT_PASSWORD_FILE")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| data.join("mqtt-password"));
+    let read = |var: &str, default: &str| {
+        let path = std::env::var(var)
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| data.join(default));
+        std::fs::read_to_string(path)
+            .map(|p| p.trim().to_string())
+            .unwrap_or_default()
+    };
+    let mqtt_user = env("LOMA_MQTT_USER", "loma-internal");
+    let password = read("LOMA_MQTT_PASSWORD_FILE", "mqtt-internal-password");
+    let device_password = read("LOMA_DEVICE_PASSWORD_FILE", "mqtt-password");
     let host = std::env::var("LOMA_HOST").unwrap_or_else(|_| lan_address());
 
     std::fs::create_dir_all(&data).expect("the data folder can be made");
     let store = Arc::new(Store::open(&data.join("hub.sqlite")).expect("the store opens"));
-    let password = std::fs::read_to_string(&password_file)
-        .map(|p| p.trim().to_string())
-        .unwrap_or_default();
-    if !password.is_empty() {
-        let _ = store.set_setting("mqtt-password", &password);
+    if !device_password.is_empty() {
+        let _ = store.set_setting("mqtt-password", &device_password);
     }
 
     // MQTT: everything from Node-RED, and the demo switch back to it
@@ -59,7 +66,7 @@ async fn main() {
     let mut opts = MqttOptions::new("loma-hub", mqtt_host, mqtt_port);
     opts.set_keep_alive(Duration::from_secs(30));
     if !password.is_empty() {
-        opts.set_credentials("loma", password);
+        opts.set_credentials(mqtt_user, password);
     }
     let (client, mut events) = AsyncClient::new(opts, 64);
     let live = Live::default();

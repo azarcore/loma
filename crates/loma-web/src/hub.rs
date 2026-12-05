@@ -68,6 +68,11 @@ pub struct Hub {
     pub open: RwSignal<bool>,
     /// Bumped on each connection attempt, so stale retries stop.
     generation: RwSignal<u64>,
+    /// The one device-list refresh loop that may run (older loops stop).
+    refresh: StoredValue<u64>,
+    /// Seconds before the next retry; doubles to a minute, back to 2 once the
+    /// live stream opens.
+    backoff: StoredValue<u64>,
     source: StoredValue<Option<web_sys::EventSource>, LocalStorage>,
 }
 
@@ -173,6 +178,8 @@ impl Hub {
             devices: RwSignal::new(Vec::new()),
             open: RwSignal::new(false),
             generation: RwSignal::new(0),
+            refresh: StoredValue::new(0),
+            backoff: StoredValue::new(2),
             source: StoredValue::new_local(None),
         }
     }
@@ -241,7 +248,7 @@ impl Hub {
                     // the key was removed on the Hub page: pair again
                     self.disconnect();
                 }
-                Err(_) => self.retry_later(generation, 2),
+                Err(_) => self.retry_later(generation),
             }
         });
     }
@@ -263,23 +270,24 @@ impl Hub {
         Ok(())
     }
 
-    fn retry_later(self, generation: u64, seconds: u64) {
+    fn retry_later(self, generation: u64) {
         if self.generation.get_untracked() != generation {
             return;
         }
         self.status.set(HubStatus::Unreachable);
-        let next = (seconds * 2).min(60);
+        let seconds = self.backoff.get_value();
+        self.backoff.set_value((seconds * 2).min(60));
         set_timeout(
             move || {
                 if self.generation.get_untracked() == generation {
-                    self.connect_after_wait(next);
+                    self.connect_after_wait();
                 }
             },
             Duration::from_secs(seconds),
         );
     }
 
-    fn connect_after_wait(self, next: u64) {
+    fn connect_after_wait(self) {
         let Some(conn) = self.conn.get_untracked() else {
             return;
         };
@@ -293,18 +301,24 @@ impl Hub {
                 }
                 Ok(()) => {}
                 Err(401) => self.disconnect(),
-                Err(_) => self.retry_later(generation, next),
+                Err(_) => self.retry_later(generation),
             }
         });
     }
 
+    /// Fetch the device list every few minutes; starting a new loop stops
+    /// any older one.
     fn schedule_refresh(self, generation: u64) {
+        let token = self.refresh.get_value() + 1;
+        self.refresh.set_value(token);
         set_timeout(
             move || {
                 let Some(conn) = self.conn.get_untracked() else {
                     return;
                 };
-                if self.generation.get_untracked() != generation {
+                if self.generation.get_untracked() != generation
+                    || self.refresh.get_value() != token
+                {
                     return;
                 }
                 leptos::task::spawn_local(async move {
@@ -319,7 +333,7 @@ impl Hub {
     fn open_stream(self, conn: &HubConn, generation: u64) {
         let url = format!("{}/api/live?key={}", conn.address, conn.key);
         let Ok(source) = web_sys::EventSource::new(&url) else {
-            return self.retry_later(generation, 2);
+            return self.retry_later(generation);
         };
         let on_reading =
             Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
@@ -363,11 +377,15 @@ impl Hub {
                 if let Some(Some(s)) = self.source.try_get_value() {
                     s.close();
                 }
-                self.retry_later(generation, 2);
+                self.retry_later(generation);
             }
         });
         source.set_onerror(Some(on_error.as_ref().unchecked_ref()));
         on_error.forget();
+        // the stream is really up: the next failure starts from a short wait again
+        let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| self.backoff.set_value(2));
+        source.set_onopen(Some(on_open.as_ref().unchecked_ref()));
+        on_open.forget();
         self.source.set_value(Some(source));
     }
 
@@ -454,6 +472,22 @@ pub fn provide_hub() {
     }
     if let Some((address, code)) = pairing_link() {
         clear_hash();
+        let current = hub.conn.get_untracked().map(|c| c.address);
+        if let Some(current) = current
+            && current != clean_address(&address)
+        {
+            let ask = format!(
+                "Connect Loma to the Hub at {}? It replaces your Hub at {current}.",
+                clean_address(&address)
+            );
+            let yes = web_sys::window()
+                .and_then(|w| w.confirm_with_message(&ask).ok())
+                .unwrap_or(false);
+            if !yes {
+                hub.open.set(true);
+                return;
+            }
+        }
         hub.open.set(true);
         leptos::task::spawn_local(async move {
             let _ = hub.pair(&address, &code).await;

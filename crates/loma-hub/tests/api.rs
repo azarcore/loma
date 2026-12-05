@@ -257,3 +257,72 @@ async fn the_hub_page_shows_a_code_qr_and_device_login() {
     assert!(body.contains("pw123") && body.contains("1883"), "{body}");
     let _ = Live::default();
 }
+
+#[tokio::test]
+async fn only_the_hubs_own_addresses_are_answered() {
+    let s = state();
+    let with_host = |host: &str| {
+        Request::get("/")
+            .header(header::HOST, host)
+            .body(Body::empty())
+            .unwrap()
+    };
+    // DNS rebinding: another site's name pointed at the Hub
+    assert_eq!(
+        send(&s, with_host("evil.example")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&s, with_host("evil.example:7811")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    for ok in [
+        "192.168.1.20:7811",
+        "localhost:7811",
+        "127.0.0.1:17811",
+        "loma-hub.local:7811",
+        "mypc.local:7811",
+        "10.0.0.5:7811",
+    ] {
+        assert_eq!(send(&s, with_host(ok)).await.0, StatusCode::OK, "{ok}");
+    }
+    // the Tailscale address once remote access is on
+    *s.remote.write().unwrap() = Some("https://loma-hub.tail1.ts.net".into());
+    let api = Request::get("/api/info")
+        .header(header::HOST, "loma-hub.tail1.ts.net")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&s, api).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn the_hub_page_is_for_the_home_network_only() {
+    let s = state();
+    // through `tailscale serve`, requests carry forwarding headers
+    let through_serve = |method: &str, path: &str| {
+        Request::builder()
+            .method(method)
+            .uri(path)
+            .header("x-forwarded-for", "100.101.102.103")
+            .header("tailscale-user-login", "someone@example.com")
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(
+        send(&s, through_serve("GET", "/")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&s, through_serve("POST", "/demo")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&s, through_serve("POST", "/keys/1/remove")).await.0,
+        StatusCode::FORBIDDEN
+    );
+    // Loma's API still works through it
+    assert_eq!(
+        send(&s, through_serve("GET", "/api/info")).await.0,
+        StatusCode::OK
+    );
+}

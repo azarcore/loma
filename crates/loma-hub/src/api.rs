@@ -121,8 +121,65 @@ pub fn router(state: AppState) -> Router {
         .route("/demo", post(crate::page::demo))
         .route("/keys/{id}/remove", post(crate::page::remove_key))
         .route("/remote/on", post(crate::page::remote_on))
+        .layer(axum::middleware::from_fn_with_state(state.clone(), guard))
         .layer(cors)
         .with_state(state)
+}
+
+/// The names this Hub answers to: its home-network address, this computer,
+/// the Raspberry Pi name, and its Tailscale address once remote access is on.
+/// Anything else is another site pointing its name at the Hub (DNS rebinding).
+fn known_host(s: &AppState, host: &str) -> bool {
+    let name = host
+        .rsplit_once(':')
+        .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
+        .map_or(host, |(name, _)| name)
+        .to_ascii_lowercase();
+    let remote = s
+        .remote
+        .read()
+        .ok()
+        .and_then(|r| r.clone())
+        .unwrap_or_default();
+    let remote = remote.trim_start_matches("https://").trim_end_matches('/');
+    // a home-network address typed by hand, or a `.local` name (only resolved
+    // on the home network) can't be another site's
+    let private_ip = name
+        .parse::<std::net::Ipv4Addr>()
+        .is_ok_and(|ip| ip.is_private() || ip.is_loopback() || ip.is_link_local());
+    name == s.info.lan_host.to_ascii_lowercase()
+        || ["localhost", "loma-hub"].contains(&name.as_str())
+        || name.ends_with(".local")
+        || private_ip
+        || (!remote.is_empty() && name == remote)
+}
+
+/// True when the request came through `tailscale serve` (or another proxy).
+fn proxied(headers: &HeaderMap) -> bool {
+    headers.contains_key("x-forwarded-for") || headers.contains_key("tailscale-user-login")
+}
+
+/// Refuse unknown host names everywhere, and the Hub page (pairing code,
+/// device login, its buttons) unless the request comes straight from the
+/// home network.
+async fn guard(
+    State(s): State<AppState>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let headers = req.headers();
+    if let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok())
+        && !known_host(&s, host)
+    {
+        return error(StatusCode::FORBIDDEN, "unknown address");
+    }
+    if !req.uri().path().starts_with("/api/") && proxied(headers) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "the Hub page only opens on your home network",
+        );
+    }
+    next.run(req).await
 }
 
 fn error(status: StatusCode, msg: &str) -> Response {

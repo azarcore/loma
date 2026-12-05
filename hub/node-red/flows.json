@@ -4,7 +4,7 @@
   "type": "mqtt-broker",
   "name": "Hub broker",
   "broker": "127.0.0.1",
-  "port": "1884",
+  "port": "1883",
   "clientid": "loma-node-red",
   "autoConnect": true,
   "usetls": false,

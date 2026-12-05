@@ -40,6 +40,18 @@ start
 wait_for "$URL/api/info" 90
 echo "hub smoke: Hub is up"
 
+# nothing open inside the container without a login: no Node-RED editor, no
+# password-free MQTT port (with --network host these would be the computer's)
+EDITOR=$(docker exec "$NAME" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:1880/ || true)
+[ "$EDITOR" != "200" ] || fail "the Node-RED editor is open"
+if docker exec "$NAME" mosquitto_pub -h 127.0.0.1 -p 1884 -t loma/hub/demo -m x 2>/dev/null; then
+  fail "a password-free MQTT port is open"
+fi
+if docker exec "$NAME" mosquitto_pub -h 127.0.0.1 -p 1883 -t loma/hub/demo -m x 2>/dev/null; then
+  fail "MQTT took a message without a login"
+fi
+echo "hub smoke: no open editor or password-free MQTT"
+
 curl -fsS -X POST -d on=1 "$URL/demo" >/dev/null || fail "demo switch"
 CODE=$(curl -fsS "$URL/" | sed -n 's/.*class="code">\([0-9]\{6\}\)<.*/\1/p' | head -1)
 [ -n "$CODE" ] || fail "no pairing code on the Hub page"
