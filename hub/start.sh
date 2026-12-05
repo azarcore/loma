@@ -21,11 +21,9 @@ chown -R mosquitto "$D/mosquitto"
 chmod 700 "$D/mosquitto"
 chmod 600 "$D/mosquitto/passwd"
 
-# Loma's device flows: put in place on first start and when the Hub updates
-if [ "$(cat "$D/node-red/.loma-version" 2>/dev/null || true)" != "$(cat "$H/VERSION")" ]; then
-  cp "$H/node-red/flows.json" "$D/node-red/flows.json"
-  cp "$H/VERSION" "$D/node-red/.loma-version"
-fi
+# Loma's device flows, put in place on every start: they're Loma's (nobody
+# can edit them), so a Hub update always brings its own
+cp "$H/node-red/flows.json" "$D/node-red/flows.json"
 cp "$H/node-red/settings.js" "$D/node-red/settings.js"
 # Node-RED's broker login (its credentials file; not encrypted: nobody can open Node-RED)
 printf '{"loma-broker":{"user":"loma-internal","password":"%s"}}\n' "$(cat "$D/mqtt-internal-password")" \

@@ -157,12 +157,13 @@ tab("tab-esphome", "ESPHome")
 mqtt_in("esphome-in", "tab-esphome", "+/sensor/+/state", ["esphome-fn"])
 func("esphome-fn", "tab-esphome", "ESPHome to Loma", HELPERS + r"""
 // topic: <node>/sensor/<sensor>/state; sensors named after Loma's readings
-const [node, , sensor] = msg.topic.split("/");
+// ("node" is Node-RED's own name inside a function, so the device is "device")
+const [device, , sensor] = msg.topic.split("/");
 const kind = KINDS.find(k => sensor.toLowerCase().includes(k));
 const value = Number(msg.payload);
 if (!kind || !isFinite(value)) return null;
-const id = `esphome-${node.toLowerCase().replace(/[^a-z0-9_-]/g, "")}`;
-return [[announce(id, node, "ESPHome", "esphome", [kind]), reading(id, kind, value)].filter(Boolean)];
+const id = `esphome-${device.toLowerCase().replace(/[^a-z0-9_-]/g, "")}`;
+return [[announce(id, device, "ESPHome", "esphome", [kind]), reading(id, kind, value)].filter(Boolean)];
 """, ["esphome-out"])
 mqtt_out("esphome-out", "tab-esphome")
 

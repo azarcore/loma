@@ -20,6 +20,17 @@ cleanup() {
 trap cleanup EXIT
 fail() { echo "hub smoke: FAILED: $*" >&2; docker logs --tail 40 "$NAME" >&2 2>/dev/null || true; exit 1; }
 
+# every Node-RED function in Loma's flows must at least parse, as Node-RED
+# runs it (with its own `msg`, `node`, `flow`… names in scope)
+if command -v node >/dev/null 2>&1; then
+  node -e '
+    const flows = require(process.argv[1]);
+    for (const n of flows) if (n.type === "function") {
+      try { new Function("msg", "node", "flow", "context", "global", "env", "RED", n.func); }
+      catch (e) { console.error(n.name + ": " + e.message); process.exit(1); }
+    }' "$PWD/hub/node-red/flows.json" || fail "a Node-RED function doesn't parse"
+fi
+
 if [ "${1:-}" != "--no-build" ]; then
   docker build -q -t "$IMAGE" -f hub/Dockerfile . >/dev/null || fail "image didn't build"
 fi
@@ -79,9 +90,22 @@ i=0
 until has tasmota-a8032ab12345; do i=$((i + 1)); [ "$i" -gt 20 ] && fail "the Tasmota sensor never appeared"; sleep 1; done
 echo "hub smoke: Tasmota sensor picked up; wrong logins refused"
 
+docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -t garden-esp/sensor/soil_moisture/state -m 41.5
+i=0
+until has esphome-garden-esp; do i=$((i + 1)); [ "$i" -gt 20 ] && fail "the ESPHome sensor never appeared"; sleep 1; done
+echo "hub smoke: ESPHome sensor picked up"
+
+# an older Hub's flows left in the data folder are replaced on the next start
+docker exec "$NAME" sed -i 's/"port": "1883"/"port": "1999"/' /data/node-red/flows.json
+
+RESTARTED=$(python3 -c 'import time; print(int(time.time()*1000))')
 docker restart "$NAME" >/dev/null
 wait_for "$URL/api/info" 90
 has demo-bed || fail "devices lost after a restart"
+fresh() { devices | json "any(x['id']=='demo-bed' and any(l[2] > $RESTARTED for l in x['last']) for x in d)" | grep -q True; }
+i=0
+until fresh; do i=$((i + 1)); [ "$i" -gt 60 ] && fail "demo sensors stopped after a restart (old flows kept?)"; sleep 1; done
+echo "hub smoke: device flows put back in place and reporting after a restart"
 NOW=$(python3 -c 'import time; print(int(time.time()*1000))')
 N=$(curl -fsS -H "authorization: Bearer $KEY" "$URL/api/devices/demo-bed/history?kind=moisture&from=0&to=$NOW" | json 'len(d)')
 [ "$N" -gt 0 ] || fail "history lost after a restart"
