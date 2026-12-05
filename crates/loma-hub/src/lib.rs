@@ -6,3 +6,4 @@ pub mod mqtt;
 pub mod page;
 pub mod pairing;
 pub mod store;
+pub mod tailscale;

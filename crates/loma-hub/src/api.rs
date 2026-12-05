@@ -46,6 +46,10 @@ pub struct AppState {
     pub clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     /// The remote-access part of the Hub page (filled in by `tailscale`).
     pub remote_block: Arc<dyn Fn(&AppState) -> String + Send + Sync>,
+    /// Remote access, when this Hub can offer it.
+    pub tailscale: Option<Arc<dyn crate::tailscale::Tailscale>>,
+    /// True once the https address is being served.
+    pub served: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl AppState {
@@ -77,6 +81,8 @@ impl AppState {
             demo: Arc::new(|_| {}),
             clock: Arc::new(|| 1_000_000),
             remote_block: Arc::new(|_| String::new()),
+            tailscale: None,
+            served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 }
@@ -114,6 +120,7 @@ pub fn router(state: AppState) -> Router {
         .route("/code", post(crate::page::new_code))
         .route("/demo", post(crate::page::demo))
         .route("/keys/{id}/remove", post(crate::page::remove_key))
+        .route("/remote/on", post(crate::page::remote_on))
         .layer(cors)
         .with_state(state)
 }

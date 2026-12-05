@@ -144,6 +144,17 @@ pub async fn demo(
     Redirect::to("/#demo").into_response()
 }
 
+pub async fn remote_on(State(s): State<AppState>, headers: HeaderMap) -> Response {
+    if !same_site(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(ts) = s.tailscale.clone() {
+        // `tailscale up` waits a few seconds: keep it off the async threads
+        let _ = tokio::task::spawn_blocking(move || ts.up()).await;
+    }
+    Redirect::to("/#remote").into_response()
+}
+
 pub async fn remove_key(
     State(s): State<AppState>,
     headers: HeaderMap,

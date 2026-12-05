@@ -137,6 +137,33 @@ async fn main() {
         }),
         clock: Arc::new(now_ms),
         remote_block: Arc::new(|_| String::new()),
+        tailscale: None,
+        served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    };
+    // remote access, when the tailscale program is here (it is in the container)
+    let has_tailscale = std::process::Command::new("tailscale")
+        .arg("version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    let state = if has_tailscale {
+        let ts: Arc<dyn loma_hub::tailscale::Tailscale> = Arc::new(loma_hub::tailscale::Cli {
+            socket: data.join("tailscale/sock").to_string_lossy().into_owned(),
+            port,
+        });
+        let state = loma_hub::tailscale::with_tailscale(state, ts.clone());
+        let bg = state.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(15));
+            loop {
+                every.tick().await;
+                let (ts, s) = (ts.clone(), bg.clone());
+                let _ = tokio::task::spawn_blocking(move || loma_hub::tailscale::refresh(&*ts, &s))
+                    .await;
+            }
+        });
+        state
+    } else {
+        state
     };
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr)
