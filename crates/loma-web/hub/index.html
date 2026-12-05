@@ -473,10 +473,10 @@
 
         <h2 id="need">What you need</h2>
         <ul class="need">
-          <li><strong>Something always on</strong><span>A Raspberry Pi 4 or 5 with a 32 GB microSD card, or any home computer that runs Docker.</span></li>
+          <li><strong>Something always on</strong><span>A Raspberry Pi 4 or 5 with a 32 GB microSD card, or any Linux computer with Docker. A Mac or Windows computer works for trying Loma with demo sensors.</span></li>
           <li><strong>Your home internet</strong><span>The Hub joins your Wi-Fi, or plugs into your router with a cable.</span></li>
           <li><strong>Your phone with Loma</strong><span>Open Loma once and add it to your home screen.</span></li>
-          <li><strong>Sensors or devices</strong><span>Wi-Fi, Zigbee (with a USB stick in the Hub) or anything in Home Assistant.</span></li>
+          <li><strong>Sensors or devices</strong><span>Wi-Fi sensors from Shelly, Tasmota or ESPHome. Zigbee and Home Assistant are coming.</span></li>
         </ul>
         <p class="tip">About 30 minutes, most of it waiting for the Hub to start.</p>
 
@@ -509,10 +509,13 @@
             <h3>Open your Hub <span class="time">1 min</span></h3>
             <p>
               On a phone or computer on your home Wi-Fi, go to
-              <a href="http://loma-hub.local">loma-hub.local</a>. You'll see your
-              Hub's page with a pairing code.
+              <a href="http://loma-hub.local:7811">loma-hub.local:7811</a> on a
+              Raspberry Pi, or the computer's address followed by
+              <code>:7811</code> with Docker (on that computer itself,
+              <a href="http://localhost:7811">localhost:7811</a>). You'll see
+              your Hub's page with a pairing code.
             </p>
-            <p class="tip">Page won't open? Wait another minute, then check your router's list of devices for "loma-hub" and use the address it shows.</p>
+            <p class="tip">Page won't open? Wait another minute, then check your router's list of devices for "loma-hub" (or the computer's name) and use the address it shows.</p>
           </li>
 
           <li class="step">
@@ -520,7 +523,8 @@
             <p>So you can check in when you're away, the Hub uses Tailscale, a free private network.</p>
             <ol>
               <li>On the Hub's page, choose <span class="ui">Turn on remote access</span> and sign in to Tailscale (or make a free account).</li>
-              <li>Install the Tailscale app on your phone and sign in with the same account.</li>
+              <li>The Hub's page then asks you to <span class="ui">Turn on HTTPS certificates</span> in Tailscale: follow the link, switch it on, and come back. This lets Loma talk to your Hub securely.</li>
+              <li>Install the Tailscale app on your phone and sign in with the same account. Keep it on: Loma reaches your Hub through it, at home and away.</li>
             </ol>
             <p class="tip">Only your own devices can reach your Hub. Nothing about your home goes through Loma.</p>
           </li>
@@ -528,18 +532,18 @@
           <li class="step">
             <h3>Connect Loma <span class="time">2 min</span></h3>
             <ol>
-              <li>In Loma, open the menu and choose <span class="ui">Devices</span>, then <span class="ui">Connect a Hub</span>.</li>
-              <li>Scan the pairing code on your Hub's page.</li>
+              <li>On your phone, scan the QR code on your Hub's page with the camera. Loma opens and connects.</li>
+              <li>On a computer, open Loma, choose <span class="ui">Devices</span>, then type the Hub's address and the six-digit code from its page.</li>
             </ol>
-            <p>Loma remembers your Hub on this phone. Do the same on any other phone or computer you use.</p>
+            <p>Loma remembers your Hub on that phone or computer. Your Hub's page lists everything paired with it, and <span class="ui">Remove</span> disconnects one, for example a lost phone.</p>
           </li>
 
           <li class="step">
             <h3>Add a sensor <span class="time">5 min</span></h3>
             <ol>
-              <li>In <span class="ui">Devices</span>, choose <span class="ui">Add a device</span> and pick how it connects: Wi-Fi, Zigbee or Home Assistant.</li>
-              <li>Follow what Loma shows. For Zigbee, that's usually holding the sensor's button until its light blinks.</li>
-              <li>When it appears in the list, drag it onto your plan where it really is: the bed, the lawn or the room.</li>
+              <li>In <span class="ui">Devices</span>, choose <span class="ui">Add a device</span> and pick the brand: Shelly, Tasmota or ESPHome.</li>
+              <li>Loma shows the steps and the device login (server, port, username, password) to enter in the device's own settings.</li>
+              <li>The sensor appears in the list marked <span class="ui">New</span>. Choose <span class="ui">Keep</span>, then <span class="ui">Place on plan</span> and click where it really is: the bed, the lawn or the room.</li>
             </ol>
           </li>
 
@@ -568,7 +572,7 @@
         </details>
         <details>
           <summary>My sensor doesn't show up</summary>
-          <p>Bring it close to the Hub while you add it, then move it to its place. Zigbee sensors need the USB stick plugged into the Hub.</p>
+          <p>Check the device login in the device's settings matches what Loma shows under <span class="ui">Add a device</span>, and that the device is on your Wi-Fi. With Docker on a Mac or Windows computer, devices on your Wi-Fi may not reach the Hub: use a Raspberry Pi or a Linux computer for real sensors.</p>
         </details>
         <details>
           <summary>I moved house or changed Wi-Fi</summary>
