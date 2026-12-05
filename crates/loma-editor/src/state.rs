@@ -7,7 +7,7 @@ use loma_core::geometry::Point;
 use loma_core::model::{
     BackgroundImage, CalibrationError, Document, LayerId, Object, ObjectId, ObjectKind,
 };
-use loma_core::query::{SnapKind, SnapResult, SnapSettings, hit_test_selectable, snap};
+use loma_core::query::{SnapKind, SnapResult, SnapSettings, hit_test_selectable_where, snap};
 use loma_core::units::{UnitSystem, parse_length};
 
 use crate::objects::{object_bounds, object_bounds_in, object_vertices, translate_kind};
@@ -126,6 +126,8 @@ pub struct EditorState {
     pub(crate) mode: Mode,
     /// A one-off message about the last click (e.g. a room that isn't enclosed).
     pub(crate) notice: Option<&'static str>,
+    /// Garden or House: what is being worked on.
+    pub(crate) part: crate::part::Part,
 }
 
 impl EditorState {
@@ -148,6 +150,7 @@ impl EditorState {
             changes: 0,
             mode: Mode::Design,
             notice: None,
+            part: crate::part::Part::Garden,
         };
         s.fit_to_content();
         s
@@ -164,6 +167,12 @@ impl EditorState {
     /// Switch between Design and Garden. Abandons any gesture or point editing.
     /// Entering Garden keeps only plants and hedges selected.
     pub fn set_mode(&mut self, mode: Mode) {
+        // plant care is for the garden
+        let mode = if self.part == crate::part::Part::House {
+            Mode::Design
+        } else {
+            mode
+        };
         self.tool = ToolKind::Select;
         self.node = None;
         self.cancel_gesture();
@@ -173,6 +182,28 @@ impl EditorState {
             self.selection
                 .retain(|id| doc.object(*id).is_some_and(crate::care::is_gardenable));
         }
+    }
+
+    /// What is being worked on.
+    pub fn part(&self) -> crate::part::Part {
+        self.part
+    }
+
+    /// Work on the garden or the house: clears the selection, goes back to
+    /// the select tool, and leaves plant care for the house.
+    pub fn set_part(&mut self, part: crate::part::Part) {
+        if part == self.part {
+            return;
+        }
+        self.part = part;
+        self.selection.clear();
+        self.notice = None;
+        self.set_mode(Mode::Design);
+    }
+
+    /// True when `o` can be picked in the current part.
+    pub(crate) fn pickable(&self, o: &Object) -> bool {
+        crate::part::in_part(&o.kind, self.part)
     }
 
     /// Garden mode: a tap at `p` selects the plant or hedge there (topmost on a
@@ -714,7 +745,7 @@ impl EditorState {
                     return;
                 }
                 let tol = self.viewport.px_to_mm(self.hit_radius_px);
-                match hit_test_selectable(self.doc(), p, tol) {
+                match hit_test_selectable_where(self.doc(), p, tol, |o| self.pickable(o)) {
                     Some(id) if m.shift => {
                         if let Some(i) = self.selection.iter().position(|s| *s == id) {
                             self.selection.remove(i);
@@ -776,6 +807,7 @@ impl EditorState {
                             .iter()
                             .filter(|o| {
                                 !o.locked
+                                    && crate::part::in_part(&o.kind, self.part)
                                     && doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked)
                             })
                             .filter(|o| rect.contains_rect(object_bounds_in(doc, &o.kind)))

@@ -250,6 +250,13 @@ mod tests {
     use loma_core::geometry::{Point, Shape};
     use loma_core::model::{HOUSE_LAYER, ObjectKind};
 
+    /// An editor working on the house.
+    fn house_state(kinds: Vec<ObjectKind>) -> crate::state::EditorState {
+        let mut s = state_with(kinds);
+        s.set_part(crate::part::Part::House);
+        s
+    }
+
     const ALT: Modifiers = Modifiers {
         shift: false,
         alt: true,
@@ -291,7 +298,7 @@ mod tests {
 
     #[test]
     fn the_first_wall_makes_a_house_layer_in_the_same_step() {
-        let mut s = state_with(vec![]);
+        let mut s = house_state(vec![]);
         s.set_tool(house_tool(HouseTool::ExteriorWall));
         click(&mut s, Point::new(0., 0.), NO);
         click(&mut s, Point::new(4000., 0.), NO);
@@ -325,7 +332,7 @@ mod tests {
 
     #[test]
     fn a_wall_closes_on_its_first_point() {
-        let mut s = state_with(vec![]);
+        let mut s = house_state(vec![]);
         s.set_tool(house_tool(HouseTool::ExteriorWall));
         for p in [(0., 0.), (4000., 0.), (4000., 3000.), (0., 3000.), (0., 0.)] {
             click(&mut s, Point::new(p.0, p.1), NO);
@@ -337,7 +344,7 @@ mod tests {
 
     #[test]
     fn doors_go_on_walls_only() {
-        let mut s = state_with(vec![wall(&[(0., 0.), (4000., 0.)], false, 200.)]);
+        let mut s = house_state(vec![wall(&[(0., 0.), (4000., 0.)], false, 200.)]);
         s.set_tool(house_tool(HouseTool::Door));
         click(&mut s, Point::new(2000., 3000.), NO);
         assert_eq!(s.doc().objects.len(), 1);
@@ -357,7 +364,7 @@ mod tests {
 
     #[test]
     fn fill_room_inside_walls_and_says_so_outside() {
-        let mut s = state_with(vec![outer()]);
+        let mut s = house_state(vec![outer()]);
         s.set_tool(house_tool(HouseTool::FillRoom));
         click(&mut s, Point::new(8000., 2000.), NO);
         assert_eq!(s.notice(), Some(EN.room_not_enclosed));
@@ -381,7 +388,7 @@ mod tests {
 
     #[test]
     fn moving_a_wall_carries_doors_and_rooms_in_one_undo_step() {
-        let mut s = state_with(vec![
+        let mut s = house_state(vec![
             outer(),
             wall(&[(2500., 150.), (2500., 3850.)], false, 100.),
         ]);
@@ -430,7 +437,7 @@ mod tests {
 
     #[test]
     fn dragging_a_door_slides_it_along_its_wall() {
-        let mut s = state_with(vec![wall(&[(0., 0.), (4000., 0.)], false, 200.)]);
+        let mut s = house_state(vec![wall(&[(0., 0.), (4000., 0.)], false, 200.)]);
         s.set_tool(house_tool(HouseTool::Door));
         click(&mut s, Point::new(1000., 0.), NO);
         s.set_tool(ToolKind::Select);
@@ -445,7 +452,7 @@ mod tests {
 
     #[test]
     fn an_opening_too_wide_for_its_wall_is_refused() {
-        let mut s = state_with(vec![wall(&[(0., 0.), (1000., 0.)], false, 200.)]);
+        let mut s = house_state(vec![wall(&[(0., 0.), (1000., 0.)], false, 200.)]);
         s.set_tool(house_tool(HouseTool::Window));
         click(&mut s, Point::new(500., 0.), NO);
         assert_eq!(
@@ -464,7 +471,7 @@ mod tests {
 
     #[test]
     fn furniture_is_placed_centred_and_its_bounds_turn_with_it() {
-        let mut s = state_with(vec![]);
+        let mut s = house_state(vec![]);
         let sofa = furniture().into_iter().find(|f| f.id == "sofa-3").unwrap();
         s.set_tool(ToolKind::Furniture(sofa));
         click(&mut s, Point::new(1000., 1000.), NO);
@@ -500,7 +507,7 @@ mod tests {
             height: 800.,
             rotation: 90.,
         };
-        let mut s = state_with(vec![turned]);
+        let mut s = house_state(vec![turned]);
         s.selection = vec![s.doc().objects[0].id];
         let handles = s.handles();
         // corner at local (+w/2, +d/2) is at (-500, 1000) when turned 90°
@@ -546,7 +553,7 @@ mod tests {
 
     #[test]
     fn garden_mode_cant_change_the_house() {
-        let mut s = state_with(vec![outer()]);
+        let mut s = house_state(vec![outer()]);
         s.set_tool(house_tool(HouseTool::FillRoom));
         s.set_mode(Mode::Garden);
         click(&mut s, Point::new(2500., 2000.), NO);
@@ -569,7 +576,7 @@ mod tests {
 
     #[test]
     fn duplicating_a_door_or_a_wall_with_its_door() {
-        let mut s = state_with(vec![wall(&[(0., 0.), (6000., 0.)], false, 200.)]);
+        let mut s = house_state(vec![wall(&[(0., 0.), (6000., 0.)], false, 200.)]);
         s.set_tool(house_tool(HouseTool::Door));
         click(&mut s, Point::new(2000., 0.), NO);
         s.set_tool(ToolKind::Select);
@@ -612,7 +619,7 @@ mod tests {
 
     #[test]
     fn aligning_a_wall_with_its_door_ignores_the_door() {
-        let mut s = state_with(vec![wall(&[(5000., 1000.), (9000., 1000.)], false, 200.)]);
+        let mut s = house_state(vec![wall(&[(5000., 1000.), (9000., 1000.)], false, 200.)]);
         s.set_tool(house_tool(HouseTool::Door));
         click(&mut s, Point::new(7000., 1000.), NO);
         s.selection = s.doc().objects.iter().map(|o| o.id).collect();

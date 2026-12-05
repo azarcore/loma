@@ -123,6 +123,7 @@ pub mod layers;
 pub mod library;
 pub mod list;
 pub mod objects;
+pub mod part;
 pub mod print;
 pub mod reminders;
 pub mod search;

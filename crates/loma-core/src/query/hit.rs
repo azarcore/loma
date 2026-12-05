@@ -71,19 +71,37 @@ fn hits(doc: &Document, object: &Object, p: Point, tol: f64) -> bool {
 /// Locked objects and objects on hidden or locked layers are never hit;
 /// the plot boundary is hit only near its outline.
 pub fn hit_test(doc: &Document, p: Point, tolerance: f64) -> Option<ObjectId> {
-    hit(doc, p, tolerance, false)
+    hit(doc, p, tolerance, false, |_| true)
 }
 
 /// Like [`hit_test`], but locked objects can be hit too, so they can be
 /// selected (e.g. to unlock them). Hidden and locked layers are still skipped.
 pub fn hit_test_selectable(doc: &Document, p: Point, tolerance: f64) -> Option<ObjectId> {
-    hit(doc, p, tolerance, true)
+    hit(doc, p, tolerance, true, |_| true)
 }
 
-fn hit(doc: &Document, p: Point, tolerance: f64, include_locked: bool) -> Option<ObjectId> {
+/// Like [`hit_test_selectable`], but only objects passing `filter` count
+/// (others are seen through, as if not there).
+pub fn hit_test_selectable_where(
+    doc: &Document,
+    p: Point,
+    tolerance: f64,
+    filter: impl Fn(&Object) -> bool,
+) -> Option<ObjectId> {
+    hit(doc, p, tolerance, true, filter)
+}
+
+fn hit(
+    doc: &Document,
+    p: Point,
+    tolerance: f64,
+    include_locked: bool,
+    filter: impl Fn(&Object) -> bool,
+) -> Option<ObjectId> {
     doc.objects
         .iter()
         .rev()
+        .filter(|o| filter(o))
         .filter(|o| include_locked || !o.locked)
         .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked))
         .find(|o| hits(doc, o, p, tolerance))

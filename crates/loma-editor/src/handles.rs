@@ -108,6 +108,9 @@ impl EditorState {
         }
         let doc = self.doc();
         let o = doc.object(self.selection[0])?;
+        if !self.pickable(o) {
+            return None;
+        }
         let layer_ok = doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked);
         (!o.locked && layer_ok).then_some(o)
     }
@@ -391,7 +394,9 @@ impl EditorState {
             }
             return;
         }
-        let Some(id) = loma_core::query::hit_test_selectable(self.doc(), p, tol) else {
+        let Some(id) =
+            loma_core::query::hit_test_selectable_where(self.doc(), p, tol, |o| self.pickable(o))
+        else {
             return;
         };
         self.selection = vec![id];

@@ -45,6 +45,7 @@ fn item(
         stroke_width: None,
         selected,
         class,
+        faded: false,
     }
 }
 

@@ -44,6 +44,8 @@ pub struct RenderItem {
     pub selected: bool,
     /// Style key for the renderer (e.g. "lawn", "bed", "fence", "plant").
     pub class: &'static str,
+    /// Part of the design not being worked on: drawn faded, not pickable.
+    pub faded: bool,
 }
 
 /// Style key for an object kind; see [`RenderItem::class`].
@@ -198,6 +200,27 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
 
 /// Everything visible, bottom to top.
 pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
+    scene_in(doc, selection, None)
+}
+
+/// Like [`scene`], with objects outside `part` (when given) marked faded.
+pub fn scene_in(
+    doc: &Document,
+    selection: &[ObjectId],
+    part: Option<crate::part::Part>,
+) -> Vec<RenderItem> {
+    let mut items = scene_all(doc, selection);
+    if let Some(part) = part {
+        for it in &mut items {
+            it.faded = doc
+                .object(it.id)
+                .is_some_and(|o| !crate::part::in_part(&o.kind, part));
+        }
+    }
+    items
+}
+
+fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
     let mut items = Vec::with_capacity(doc.objects.len());
     let mut openings = Vec::new();
     for o in &doc.objects {
@@ -216,6 +239,7 @@ pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
             stroke_width,
             selected,
             class: style_class(&o.kind),
+            faded: false,
         };
         let path = |s: &loma_core::geometry::Shape| RenderShape::Path {
             d: s.to_bez_path().to_svg(),
