@@ -137,6 +137,23 @@ sleep 1
 wait
 [ "$(docker exec "$NAME" cat /tmp/cmnd)" = "OFF" ] || fail "no Tasmota POWER command"
 echo "hub smoke: Tasmota relay switched"
+# an automation: water the demo valve for a minute at the next whole minute (UTC)
+api() { # method path body
+  curl -fsS -o /dev/null -w '%{http_code}' -X "$1" -H "authorization: Bearer $KEY" \
+    -H 'content-type: application/json' -d "$3" "$URL$2"
+}
+[ "$(api PUT /api/place '{"time_zone":"UTC","location":null}')" = "204" ] || fail "setting the Hub's place"
+AT=$(python3 -c 'import time; t=time.gmtime(time.time()+75); print(f"[{t.tm_hour},{t.tm_min}]")')
+RULE="{\"name\":\"Smoke watering\",\"switch\":\"demo-valve\",\"when\":{\"type\":\"time\",\"times\":[$AT],\"days\":[]},\"action\":{\"type\":\"on\",\"until\":{\"type\":\"minutes\",\"minutes\":1}}}"
+[ "$(api POST /api/automations "$RULE")" = "201" ] || fail "making an automation"
+i=0
+until [ "$(sw demo-valve)" = "on" ]; do i=$((i + 1)); [ "$i" -gt 150 ] && fail "the automation never opened the valve"; sleep 1; done
+i=0
+until [ "$(sw demo-valve)" = "off" ]; do i=$((i + 1)); [ "$i" -gt 80 ] && fail "the automation's run never ended"; sleep 1; done
+NOW=$(python3 -c 'import time; print(int(time.time()*1000))')
+WHO=$(curl -fsS -H "authorization: Bearer $KEY" "$URL/api/devices/demo-valve/switch-history?from=0&to=$NOW" | json '",".join(e["who"] for e in d[-2:])')
+[ "$WHO" = "Smoke watering,timer" ] || fail "automation history was '$WHO'"
+echo "hub smoke: an automation watered on time and the Hub closed the valve"
 # a run carries on across a restart
 switch_req demo-valve true 5 >/dev/null
 i=0

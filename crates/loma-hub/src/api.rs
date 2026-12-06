@@ -51,6 +51,7 @@ pub struct AppState {
     /// True once the https address is being served.
     pub served: Arc<std::sync::atomic::AtomicBool>,
     pub switcher: Arc<Mutex<crate::switcher::Switcher>>,
+    pub automator: Arc<Mutex<crate::automator::Automator>>,
     /// Send a command to a device (publishes it over MQTT).
     pub command: Arc<dyn Fn(crate::switcher::Command) + Send + Sync>,
     /// Commands sent by the test command sink (tests only).
@@ -77,6 +78,7 @@ impl AppState {
         let sink = sent.clone();
         AppState {
             switcher: Arc::new(Mutex::new(crate::switcher::Switcher::new(store.clone()))),
+            automator: Arc::new(Mutex::new(crate::automator::Automator::new(store.clone()))),
             command: Arc::new(move |c| sink.lock().unwrap_or_else(|e| e.into_inner()).push(c)),
             sent,
             store,
@@ -116,7 +118,13 @@ fn loma_origin(origin: &HeaderValue) -> bool {
 pub fn router(state: AppState) -> Router {
     let cors = CorsLayer::new()
         .allow_origin(AllowOrigin::predicate(|o, _| loma_origin(o)))
-        .allow_methods([Method::GET, Method::POST, Method::PATCH])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PATCH,
+            Method::PUT,
+            Method::DELETE,
+        ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
     Router::new()
         .route("/api/info", get(info))
@@ -127,6 +135,31 @@ pub fn router(state: AppState) -> Router {
         .route("/api/devices/{id}/switch", post(switch))
         .route("/api/devices/{id}/switch-history", get(switch_history))
         .route("/api/device-login", get(device_login))
+        .route(
+            "/api/automations",
+            get(crate::automations_api::list).post(crate::automations_api::create),
+        )
+        .route(
+            "/api/automations/pause-all",
+            post(crate::automations_api::pause_all),
+        )
+        .route(
+            "/api/automations/{id}",
+            axum::routing::put(crate::automations_api::update)
+                .delete(crate::automations_api::remove),
+        )
+        .route(
+            "/api/automations/{id}/pause",
+            post(crate::automations_api::pause),
+        )
+        .route(
+            "/api/automations/{id}/events",
+            get(crate::automations_api::events),
+        )
+        .route(
+            "/api/place",
+            axum::routing::put(crate::automations_api::set_place),
+        )
         .route("/api/live", get(live))
         .route("/", get(crate::page::page))
         .route("/code", post(crate::page::new_code))
@@ -194,11 +227,11 @@ async fn guard(
     next.run(req).await
 }
 
-fn error(status: StatusCode, msg: &str) -> Response {
+pub(crate) fn error(status: StatusCode, msg: &str) -> Response {
     (status, Json(json!({ "error": msg }))).into_response()
 }
 
-fn db_error(e: StoreError) -> Response {
+pub(crate) fn db_error(e: StoreError) -> Response {
     match e {
         StoreError::NoDevice => error(StatusCode::NOT_FOUND, "no such device"),
         e => {
@@ -213,7 +246,7 @@ fn db_error(e: StoreError) -> Response {
 
 /// The paired key in `Authorization: Bearer …`, or (for the live stream
 /// only) `?key=`.
-fn key_id(s: &AppState, headers: &HeaderMap, query_key: Option<&str>) -> Option<i64> {
+pub(crate) fn key_id(s: &AppState, headers: &HeaderMap, query_key: Option<&str>) -> Option<i64> {
     let bearer = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -222,7 +255,7 @@ fn key_id(s: &AppState, headers: &HeaderMap, query_key: Option<&str>) -> Option<
     s.store.check_key(key).ok().flatten()
 }
 
-fn unauthorized() -> Response {
+pub(crate) fn unauthorized() -> Response {
     error(StatusCode::UNAUTHORIZED, "pair with this Hub first")
 }
 
@@ -233,7 +266,7 @@ async fn info(State(s): State<AppState>) -> Response {
         "name": "Loma Hub",
         "version": s.info.version,
         "paired": paired,
-        "features": ["switches"],
+        "features": ["switches", "automations"],
         "remote": remote,
     }))
     .into_response()
@@ -485,6 +518,19 @@ async fn live(
                 }) => {
                     let data = json!({ "device": device, "state": state, "run_ends": run_ends });
                     let e = Event::default().event("switch").data(data.to_string());
+                    return Some((Ok::<_, Infallible>(e), (rx, store)));
+                }
+                Ok(LiveEvent::Rule {
+                    rule,
+                    outcome,
+                    reason,
+                }) => {
+                    let data = json!({ "rule": rule, "outcome": outcome, "reason": reason });
+                    let e = Event::default().event("rule").data(data.to_string());
+                    return Some((Ok::<_, Infallible>(e), (rx, store)));
+                }
+                Ok(LiveEvent::RulesChanged) => {
+                    let e = Event::default().event("rules_changed").data("{}");
                     return Some((Ok::<_, Infallible>(e), (rx, store)));
                 }
                 Ok(LiveEvent::NoAnswer { device }) => {

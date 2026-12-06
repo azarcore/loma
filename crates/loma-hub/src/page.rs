@@ -140,8 +140,59 @@ pub async fn demo(
     }
     let on = f.get("on").map(String::as_str) == Some("1");
     let _ = s.store.set_setting("demo", if on { "on" } else { "off" });
+    if on {
+        demo_rules(&s);
+    }
     (s.demo)(on);
     Redirect::to("/#demo").into_response()
+}
+
+/// The first time the demo is turned on: two example automations, paused,
+/// so people can see what rules look like and try them.
+fn demo_rules(s: &AppState) {
+    use crate::rules::{Action, Rule, SunEvent, Until, When};
+    if s.store.setting("demo_rules").ok().flatten().is_some() {
+        return;
+    }
+    let rules = [
+        Rule {
+            id: 0,
+            name: "Demo morning watering".into(),
+            switch: "demo-valve".into(),
+            when: When::Time {
+                times: vec![(6, 0)],
+                days: vec![],
+            },
+            action: Action::On {
+                until: Some(Until::Minutes { minutes: 10 }),
+            },
+            paused: true,
+            paused_reason: None,
+        },
+        Rule {
+            id: 0,
+            name: "Demo porch light".into(),
+            switch: "demo-light".into(),
+            when: When::Sun {
+                event: SunEvent::Sunset,
+                offset_min: 0,
+            },
+            action: Action::On {
+                until: Some(Until::Time { at: (23, 0) }),
+            },
+            paused: true,
+            paused_reason: None,
+        },
+    ];
+    for r in &rules {
+        if let Ok(id) = s.store.add_rule(r) {
+            s.automator
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .changed(id, s.now());
+        }
+    }
+    let _ = s.store.set_setting("demo_rules", "added");
 }
 
 pub async fn remote_on(State(s): State<AppState>, headers: HeaderMap) -> Response {

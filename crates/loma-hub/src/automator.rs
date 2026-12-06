@@ -25,6 +25,8 @@ pub const STALE_MS: i64 = 2 * 3_600_000;
 /// Firings in a row without the reading recovering before a rule pauses.
 pub const STRIKES: u8 = 3;
 const HOUR: i64 = 3_600_000;
+/// A "no answer" this soon after a rule switched is the rule's (ms).
+const NO_ANSWER_WINDOW_MS: i64 = 15_000;
 /// How often the Hub notes the time it saw (ms).
 const SEEN_EVERY_MS: i64 = 60_000;
 
@@ -274,6 +276,28 @@ impl Automator {
                 false
             }
         }
+    }
+
+    /// A switch didn't answer: a rule that switched it in the last few
+    /// seconds says so.
+    pub fn no_answer(&self, device: &str, now: i64) -> Vec<RuleOut> {
+        let mut out = Vec::new();
+        for rule in self.store.rules().unwrap_or_default() {
+            if rule.switch != device {
+                continue;
+            }
+            let recent = self
+                .store
+                .rule_events(rule.id, now - NO_ANSWER_WINDOW_MS, now)
+                .unwrap_or_default();
+            if recent
+                .last()
+                .is_some_and(|e| e.outcome == Outcome::Switched)
+            {
+                self.skip(&rule, "no answer", now, &mut out);
+            }
+        }
+        out
     }
 
     fn skip(&self, rule: &Rule, reason: &str, now: i64, out: &mut Vec<RuleOut>) {

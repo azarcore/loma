@@ -352,3 +352,21 @@ fn sunset_light_until_eleven() {
         Some(utc(2026, 6, 21, 21, 0))
     );
 }
+
+#[test]
+fn a_rule_with_no_answer_says_so() {
+    let (s, mut sw, mut auto) = setup();
+    let id = s.add_rule(&morning()).unwrap();
+    assert!(valve_on(&auto.tick(&mut sw, six()).0));
+    let (_, events) = sw.tick(six() + 10 * S);
+    assert!(!events.is_empty(), "the Switcher reports no answer");
+    assert_eq!(
+        auto.no_answer("valve", six() + 10 * S),
+        vec![RuleOut::Skipped {
+            rule: id,
+            reason: "no answer".into()
+        }]
+    );
+    // a no-answer long after a rule switched isn't the rule's
+    assert!(auto.no_answer("valve", six() + HOUR).is_empty());
+}

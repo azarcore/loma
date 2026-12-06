@@ -2,6 +2,7 @@
 //! Devices reach it through MQTT (see `mqtt`); Loma through the HTTP API.
 
 pub mod api;
+pub mod automations_api;
 pub mod automator;
 pub mod mqtt;
 pub mod page;

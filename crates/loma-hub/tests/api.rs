@@ -430,5 +430,204 @@ async fn switching_a_device_through_the_api() {
 
     // the Hub says it can switch
     let (_, body, _) = send(&s, get("/api/info", None)).await;
-    assert!(body.contains(r#""features":["switches"]"#), "{body}");
+    assert!(body.contains(r#""features":["switches""#), "{body}");
+}
+
+// --- automations -----------------------------------------------------------
+
+fn json_req(method: &str, path: &str, key: &str, body: &str) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header(header::AUTHORIZATION, format!("Bearer {key}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+fn with_valve(s: &AppState) {
+    loma_hub::mqtt::on_message(
+        s,
+        "loma/announce/demo-valve",
+        br#"{"name":"Bed valve","brand":"demo","switch":true}"#,
+        0,
+    );
+}
+
+const MORNING: &str = r#"{"name":"Morning watering","switch":"demo-valve",
+  "when":{"type":"time","times":[[6,0]],"days":[]},
+  "action":{"type":"on","until":{"type":"minutes","minutes":10}}}"#;
+
+#[tokio::test]
+async fn automations_need_a_key() {
+    let s = state();
+    for (m, p) in [
+        ("GET", "/api/automations"),
+        ("POST", "/api/automations"),
+        ("PUT", "/api/automations/1"),
+        ("DELETE", "/api/automations/1"),
+        ("POST", "/api/automations/1/pause"),
+        ("POST", "/api/automations/pause-all"),
+        ("GET", "/api/automations/1/events"),
+        ("PUT", "/api/place"),
+    ] {
+        assert_eq!(
+            send(&s, json_req(m, p, "wrong", "{}")).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{m} {p}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn create_list_update_delete() {
+    let s = state();
+    with_valve(&s);
+    let key = paired(&s).await;
+    let (status, body, _) = send(&s, post_json("/api/automations", &key, MORNING)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let (_, body, _) = send(&s, get("/api/automations", Some(&key))).await;
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["rules"][0]["name"], "Morning watering");
+    assert!(v["rules"][0]["next"].is_i64(), "{body}");
+    assert_eq!(v["paused_all"], false);
+    assert_eq!(v["clock_ok"], true);
+
+    let renamed = MORNING.replace("Morning watering", "Early watering");
+    let (status, _, _) = send(
+        &s,
+        json_req("PUT", &format!("/api/automations/{id}"), &key, &renamed),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(s.store.rules().unwrap()[0].name, "Early watering");
+    assert_eq!(
+        send(&s, json_req("PUT", "/api/automations/999", &key, &renamed))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, _, _) = send(
+        &s,
+        json_req("DELETE", &format!("/api/automations/{id}"), &key, ""),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(s.store.rules().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn bad_rule_is_400_with_reason() {
+    let s = state();
+    with_valve(&s);
+    let key = paired(&s).await;
+    let off = MORNING.replace(
+        r#"{"type":"on","until":{"type":"minutes","minutes":10}}"#,
+        r#"{"type":"off"}"#,
+    );
+    let (status, body, _) = send(&s, post_json("/api/automations", &key, &off)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("valves close by themselves"), "{body}");
+}
+
+#[tokio::test]
+async fn pause_and_resume_clears_strikes() {
+    let s = state();
+    with_valve(&s);
+    let key = paired(&s).await;
+    let (_, body, _) = send(&s, post_json("/api/automations", &key, MORNING)).await;
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let mut st = s.store.rule_state(id).unwrap();
+    st.strikes = 3;
+    s.store.set_rule_state(id, &st).unwrap();
+    s.store
+        .set_paused(id, true, Some("Watered 3 times".into()))
+        .unwrap();
+    let path = format!("/api/automations/{id}/pause");
+    let (status, _, _) = send(&s, post_json(&path, &key, r#"{"paused":false}"#)).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let r = s.store.rules().unwrap().remove(0);
+    assert!(!r.paused);
+    assert_eq!(r.paused_reason, None);
+    assert_eq!(s.store.rule_state(id).unwrap().strikes, 0);
+    let (status, _, _) = send(
+        &s,
+        post_json("/api/automations/pause-all", &key, r#"{"paused":true}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(s.store.paused_all().unwrap());
+}
+
+#[tokio::test]
+async fn place_is_set_and_checked() {
+    let s = state();
+    let key = paired(&s).await;
+    let good = r#"{"time_zone":"Europe/Amsterdam","location":{"lat":52.37,"lon":4.9}}"#;
+    assert_eq!(
+        send(&s, json_req("PUT", "/api/place", &key, good)).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        s.store.place().unwrap().time_zone.as_deref(),
+        Some("Europe/Amsterdam")
+    );
+    let bad = r#"{"time_zone":"Mars/Olympus","location":null}"#;
+    let (status, body, _) = send(&s, json_req("PUT", "/api/place", &key, bad)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("unknown time zone"), "{body}");
+}
+
+#[tokio::test]
+async fn info_lists_automations() {
+    let s = state();
+    let (_, body, _) = send(&s, get("/api/info", None)).await;
+    assert!(
+        body.contains(r#""features":["switches","automations"]"#),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_rule_fires_through_the_hubs_tick() {
+    let s = state();
+    with_valve(&s);
+    let key = paired(&s).await;
+    send(&s, post_json("/api/automations", &key, MORNING)).await;
+    let mut live = s.live.subscribe();
+    // 6:00 UTC (no place set) on the second day after the epoch
+    let six = 86_400_000 + 6 * 3_600_000;
+    loma_hub::mqtt::tick(&s, six);
+    let sent = s.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].on && sent[0].device == "demo-valve");
+    let mut fired = false;
+    while let Ok(e) = live.try_recv() {
+        if matches!(e, loma_hub::mqtt::LiveEvent::Rule { ref outcome, .. } if outcome == "fired") {
+            fired = true;
+        }
+    }
+    assert!(fired, "Loma hears it fired");
+}
+
+#[tokio::test]
+async fn turning_the_demo_on_adds_paused_example_rules_once() {
+    let s = state();
+    let demo_on = || {
+        Request::post("/demo")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from("on=1"))
+            .unwrap()
+    };
+    send(&s, demo_on()).await;
+    send(&s, demo_on()).await;
+    let rules = s.store.rules().unwrap();
+    let names: Vec<&str> = rules.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, vec!["Demo morning watering", "Demo porch light"]);
+    assert!(rules.iter().all(|r| r.paused));
 }

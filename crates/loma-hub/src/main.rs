@@ -116,6 +116,9 @@ async fn main() {
         tailscale: None,
         served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         switcher: Arc::new(Mutex::new(loma_hub::switcher::Switcher::new(store.clone()))),
+        automator: Arc::new(Mutex::new(loma_hub::automator::Automator::new(
+            store.clone(),
+        ))),
         command: {
             // one publisher, so commands leave in the order they were made
             let (sink, mut queue) = loma_hub::mqtt::command_queue();
@@ -204,16 +207,14 @@ async fn main() {
         });
     }
 
-    // timed runs, unanswered commands and retries, once a second
+    // timed runs, unanswered commands, retries and automations, once a second
     {
         let state = state.clone();
         tokio::spawn(async move {
             let mut every = tokio::time::interval(Duration::from_secs(1));
             loop {
                 every.tick().await;
-                let mut sw = state.switcher.lock().unwrap_or_else(|e| e.into_inner());
-                let out = sw.tick(now_ms());
-                loma_hub::mqtt::apply(&state, out);
+                loma_hub::mqtt::tick(&state, now_ms());
             }
         });
     }
