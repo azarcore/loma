@@ -177,6 +177,9 @@ impl Switcher {
         } else {
             SwitchState::Off
         };
+        // an "on" asked for and not yet confirmed keeps its run through any
+        // older or stray "off" the device reports meanwhile
+        let on_asked = self.pending.get(device).is_some_and(|p| p.on);
         let who = match self.pending.get(device).copied() {
             // the answer we were waiting for
             Some(p) if p.on == on => {
@@ -201,7 +204,7 @@ impl Switcher {
                 Some(Who::Device)
             }
         };
-        if !on {
+        if !on && !on_asked {
             self.retries.remove(device);
             let _ = self.store.set_run(device, None);
         }
@@ -226,6 +229,26 @@ impl Switcher {
             if ends <= now {
                 commands.push(self.turn_off(&device, Who::Timer, now));
                 events.extend(self.state_event(&device));
+            }
+        }
+        // a valve never stays open without a run, whatever got it there
+        // (a kind changed while on, a race between requests)
+        for d in self.store.devices().unwrap_or_default() {
+            let Some(sw) = d.switch else { continue };
+            if sw.kind == SwitchKind::Valve
+                && sw.state == SwitchState::On
+                && sw.run_ends.is_none()
+                && !self.pending.contains_key(&d.id)
+                && !self.retries.contains_key(&d.id)
+            {
+                let m = sw.minutes.clamp(1, MAX_MINUTES);
+                let _ = self.store.set_run(&d.id, Some(now + i64::from(m) * 60_000));
+                commands.push(Command {
+                    device: d.id.clone(),
+                    on: true,
+                    auto_off_s: Some(m * 60 + DEVICE_TIMER_SLACK_S),
+                });
+                events.extend(self.state_event(&d.id));
             }
         }
         for (device, p) in self.pending.iter_mut() {

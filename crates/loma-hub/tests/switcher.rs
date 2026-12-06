@@ -246,3 +246,44 @@ fn changing_a_valve_to_a_plug_keeps_its_run() {
         .unwrap();
     assert_eq!(sw.tick(10 * MIN).0, vec![cmd("valve", false, None)]);
 }
+
+#[test]
+fn an_off_answered_before_a_newer_on_keeps_the_run() {
+    let (store, mut sw) = setup();
+    sw.request("valve", false, None, Who::Key(1), 0).unwrap();
+    sw.request("valve", true, Some(10), Who::Key(2), S).unwrap();
+    // the device answers the off, then the on
+    sw.device_state("valve", false, 2 * S);
+    assert_eq!(state(&store, "valve").1, Some(S + 10 * MIN), "run kept");
+    sw.device_state("valve", true, 3 * S);
+    assert_eq!(
+        state(&store, "valve"),
+        (SwitchState::On, Some(S + 10 * MIN))
+    );
+    assert_eq!(sw.tick(S + 10 * MIN).0, vec![cmd("valve", false, None)]);
+}
+
+#[test]
+fn a_stale_off_report_keeps_a_requested_run() {
+    let (store, mut sw) = setup();
+    sw.request("valve", true, Some(10), Who::Key(1), 0).unwrap();
+    sw.device_state("valve", false, S);
+    assert_eq!(state(&store, "valve").1, Some(10 * MIN), "run kept");
+    sw.device_state("valve", true, 2 * S);
+    assert_eq!(sw.tick(10 * MIN).0, vec![cmd("valve", false, None)]);
+}
+
+#[test]
+fn a_plug_made_a_valve_while_on_gets_a_run() {
+    let (store, mut sw) = setup();
+    sw.request("plug", true, None, Who::Key(1), 0).unwrap();
+    sw.device_state("plug", true, S);
+    store
+        .set_switch("plug", Some(SwitchKind::Valve), None)
+        .unwrap();
+    let (c, _) = sw.tick(2 * S);
+    assert_eq!(c, vec![cmd("plug", true, Some(10 * 60 + 30))]);
+    assert_eq!(state(&store, "plug").1, Some(2 * S + 10 * MIN));
+    assert!(sw.tick(3 * S).0.is_empty(), "started once");
+    assert_eq!(sw.tick(2 * S + 10 * MIN).0, vec![cmd("plug", false, None)]);
+}

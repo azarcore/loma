@@ -49,7 +49,25 @@ impl Live {
     }
 }
 
-/// Send the Switcher's commands and tell Loma about its events.
+/// One queue for every command, drained by a single publisher, so commands
+/// reach the devices in the order the Switcher made them.
+pub type CommandSink = std::sync::Arc<dyn Fn(crate::switcher::Command) + Send + Sync>;
+
+pub fn command_queue() -> (
+    CommandSink,
+    tokio::sync::mpsc::UnboundedReceiver<crate::switcher::Command>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    (
+        std::sync::Arc::new(move |c| {
+            let _ = tx.send(c);
+        }),
+        rx,
+    )
+}
+
+/// Send the Switcher's commands and tell Loma about its events. Call it
+/// while still holding the Switcher's lock, so two requests can't swap order.
 pub fn apply(
     s: &crate::api::AppState,
     (commands, events): (
@@ -90,11 +108,8 @@ pub fn on_message(s: &crate::api::AppState, topic: &str, payload: &[u8], now: i6
         }
         match serde_json::from_slice::<StateMsg>(payload) {
             Ok(m) => {
-                let out = s
-                    .switcher
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .device_state(device, m.on, now);
+                let mut sw = s.switcher.lock().unwrap_or_else(|e| e.into_inner());
+                let out = sw.device_state(device, m.on, now);
                 apply(s, out);
             }
             Err(e) => eprintln!("mqtt {topic}: bad state: {e}"),

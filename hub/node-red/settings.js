@@ -9,5 +9,11 @@ module.exports = {
   flowFile: "flows.json",
   credentialSecret: false,
   editorTheme: { projects: { enabled: false } },
+  // where each switch's commands go, and ESPHome's channel order, survive a
+  // restart (the "keep" store, on disk); everything else stays in memory
+  contextStorage: {
+    default: { module: "memory" },
+    keep: { module: "localfilesystem", config: { flushInterval: 2 } },
+  },
   logging: { console: { level: "warn", metrics: false, audit: false } },
 };

@@ -61,9 +61,9 @@ function announce(id, name, model, brand, kinds, isSwitch) {
 }
 // where to send a switch's commands (device id → brand details)
 function remember(id, target) {
-  const t = flow.get("targets") || {};
+  const t = flow.get("targets", "keep") || {};
   t[id] = target;
-  flow.set("targets", t);
+  flow.set("targets", t, "keep");
 }
 """
 
@@ -164,7 +164,7 @@ mqtt_in("shelly-cmd", "tab-shelly", "loma/command/+", ["shelly-cmd-fn"], y=160)
 func("shelly-cmd-fn", "tab-shelly", "Loma to Shelly", r"""
 // Shelly's own MQTT RPC; toggle_after is the device's safety off-timer
 const id = msg.topic.split("/")[2];
-const t = (flow.get("targets") || {})[id];
+const t = (flow.get("targets", "keep") || {})[id];
 if (!t) return null;
 const p = typeof msg.payload === "object" ? msg.payload : {};
 const params = { id: t.n, on: !!p.on };
@@ -224,7 +224,7 @@ mqtt_in("tasmota-cmd", "tab-tasmota", "loma/command/+", ["tasmota-cmd-fn"], y=32
 func("tasmota-cmd-fn", "tab-tasmota", "Loma to Tasmota", r"""
 // PulseTime is Tasmota's own off-timer: set for timed runs, cleared otherwise
 const id = msg.topic.split("/")[2];
-const t = (flow.get("targets") || {})[id];
+const t = (flow.get("targets", "keep") || {})[id];
 if (!t) return null;
 const p = typeof msg.payload === "object" ? msg.payload : {};
 const out = [];
@@ -257,10 +257,10 @@ func("esphome-sw-fn", "tab-esphome", "ESPHome switches to Loma", HELPERS + r"""
 // is the device itself, others "-ch<n>" in the order they're seen
 const [device, , name] = msg.topic.split("/");
 const base = `esphome-${device.toLowerCase().replace(/[^a-z0-9_-]/g, "")}`;
-const order = flow.get("order") || {};
+const order = flow.get("order", "keep") || {};
 order[device] = order[device] || [];
 if (!order[device].includes(name)) order[device].push(name);
-flow.set("order", order);
+flow.set("order", order, "keep");
 const i = order[device].indexOf(name);
 const ch = i === 0 ? base : `${base}-ch${i}`;
 remember(ch, { device, name });
@@ -271,7 +271,7 @@ mqtt_in("esphome-cmd", "tab-esphome", "loma/command/+", ["esphome-cmd-fn"], y=24
 func("esphome-cmd-fn", "tab-esphome", "Loma to ESPHome", r"""
 // ESPHome has no off-timer of its own: the Hub's timer is the only one
 const id = msg.topic.split("/")[2];
-const t = (flow.get("targets") || {})[id];
+const t = (flow.get("targets", "keep") || {})[id];
 if (!t) return null;
 const on = typeof msg.payload === "object" && msg.payload.on;
 return { topic: `${t.device}/switch/${t.name}/command`, payload: on ? "ON" : "OFF", retain: false };

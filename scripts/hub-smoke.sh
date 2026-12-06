@@ -94,6 +94,10 @@ docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -t garden-esp/sensor/
 i=0
 until has esphome-garden-esp; do i=$((i + 1)); [ "$i" -gt 20 ] && fail "the ESPHome sensor never appeared"; sleep 1; done
 echo "hub smoke: ESPHome sensor picked up"
+# two ESPHome switches: the first seen keeps the device's id, the second is -ch1
+docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -t garden-esp/switch/pump/state -m OFF
+sleep 1
+docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -t garden-esp/switch/lamp/state -m OFF
 
 # --- switches -------------------------------------------------------------
 sw() { # device: its switch state, or "none"
@@ -139,6 +143,8 @@ i=0
 until [ "$(sw demo-valve)" = "on" ]; do i=$((i + 1)); [ "$i" -gt 10 ] && fail "the demo valve never opened again"; sleep 1; done
 ENDS=$(devices | json "next(x['switch']['run_ends'] for x in d if x['id']=='demo-valve')")
 
+# Node-RED keeps where to send commands (written every couple of seconds)
+sleep 3
 # an older Hub's flows left in the data folder are replaced on the next start
 docker exec "$NAME" sed -i 's/"port": "1883"/"port": "1999"/' /data/node-red/flows.json
 
@@ -157,4 +163,14 @@ NOW=$(python3 -c 'import time; print(int(time.time()*1000))')
 N=$(curl -fsS -H "authorization: Bearer $KEY" "$URL/api/devices/demo-bed/history?kind=moisture&from=0&to=$NOW" | json 'len(d)')
 [ "$N" -gt 0 ] || fail "history lost after a restart"
 echo "hub smoke: key and history kept after a restart"
+# Node-RED still knows the devices after a restart, before they report again
+docker exec "$NAME" sh -c "mosquitto_sub -p 1883 -u loma -P '$PW' -t cmnd/garden1/POWER -C 1 -W 15 > /tmp/cmnd" &
+sleep 1
+[ "$(switch_req tasmota-a8032ab12345 true)" = "202" ] || fail "switching the Tasmota relay after a restart"
+wait
+[ "$(docker exec "$NAME" cat /tmp/cmnd)" = "ON" ] || fail "Node-RED forgot the Tasmota relay after a restart"
+docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -t garden-esp/switch/lamp/state -m ON
+i=0
+until [ "$(sw esphome-garden-esp-ch1)" = "on" ]; do i=$((i + 1)); [ "$i" -gt 15 ] && fail "the ESPHome lamp changed id after a restart"; sleep 1; done
+echo "hub smoke: device commands and channel ids kept after a restart"
 echo "hub smoke: ok"

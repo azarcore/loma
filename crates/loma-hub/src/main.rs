@@ -117,20 +117,22 @@ async fn main() {
         served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         switcher: Arc::new(Mutex::new(loma_hub::switcher::Switcher::new(store.clone()))),
         command: {
+            // one publisher, so commands leave in the order they were made
+            let (sink, mut queue) = loma_hub::mqtt::command_queue();
             let c = client.clone();
-            Arc::new(move |cmd: loma_hub::switcher::Command| {
-                let c = c.clone();
-                let mut body = serde_json::json!({ "on": cmd.on });
-                if let Some(s) = cmd.auto_off_s {
-                    body["auto_off_s"] = s.into();
-                }
-                let topic = format!("loma/command/{}", cmd.device);
-                tokio::spawn(async move {
+            tokio::spawn(async move {
+                while let Some(cmd) = queue.recv().await {
+                    let mut body = serde_json::json!({ "on": cmd.on });
+                    if let Some(s) = cmd.auto_off_s {
+                        body["auto_off_s"] = s.into();
+                    }
+                    let topic = format!("loma/command/{}", cmd.device);
                     let _ = c
                         .publish(topic, QoS::AtLeastOnce, false, body.to_string())
                         .await;
-                });
-            })
+                }
+            });
+            sink
         },
         sent: Arc::new(Mutex::new(Vec::new())),
     };
@@ -184,11 +186,8 @@ async fn main() {
                         // once per start: carry on running valves, close forgotten ones
                         if !restarted {
                             restarted = true;
-                            let out = state
-                                .switcher
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .restart(now_ms());
+                            let mut sw = state.switcher.lock().unwrap_or_else(|e| e.into_inner());
+                            let out = sw.restart(now_ms());
                             loma_hub::mqtt::apply(&state, out);
                         }
                     }
@@ -212,11 +211,8 @@ async fn main() {
             let mut every = tokio::time::interval(Duration::from_secs(1));
             loop {
                 every.tick().await;
-                let out = state
-                    .switcher
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .tick(now_ms());
+                let mut sw = state.switcher.lock().unwrap_or_else(|e| e.into_inner());
+                let out = sw.tick(now_ms());
                 loma_hub::mqtt::apply(&state, out);
             }
         });

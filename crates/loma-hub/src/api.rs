@@ -341,11 +341,9 @@ async fn switch(
         return unauthorized();
     };
     let now = s.now();
-    let result = s
-        .switcher
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .request(&id, b.on, b.minutes, crate::store::Who::Key(key), now);
+    // the lock is held until the commands are queued: two phones can't swap order
+    let mut sw = s.switcher.lock().unwrap_or_else(|e| e.into_inner());
+    let result = sw.request(&id, b.on, b.minutes, crate::store::Who::Key(key), now);
     match result {
         Ok(commands) => {
             // everyone sees the run start (or end) at once; the state follows
