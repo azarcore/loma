@@ -272,6 +272,7 @@ pub fn DevicesCard() -> impl IntoView {
                             <p class="muted">{EN.hub_unreachable_hint}</p>
                         </Show>
                         {list}
+                        <crate::automations::AutomationsSection />
                         <AddDevice />
                         <button class="text-link" on:click=move |_| hub.disconnect()>{EN.hub_disconnect}</button>
                     </Show>
@@ -482,6 +483,7 @@ pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
                 let d = device.clone();
                 view! {
                     <SwitchControls device=d.clone() settings=true />
+                    <crate::automations::SwitchAutomations device=d.clone() />
                     <SwitchHistory device=d />
                 }
             })
