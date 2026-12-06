@@ -19,6 +19,14 @@ pub enum LiveEvent {
     },
     /// A paired key was removed: streams check whether theirs still works.
     KeysChanged,
+    /// A switch's state or timed run changed.
+    Switch {
+        device: String,
+        state: crate::store::SwitchState,
+        run_ends: Option<i64>,
+    },
+    /// A command got no answer from its device.
+    NoAnswer { device: String },
 }
 
 /// Fans live events out to every open stream.
@@ -39,6 +47,61 @@ impl Live {
     pub fn subscribe(&self) -> broadcast::Receiver<LiveEvent> {
         self.0.subscribe()
     }
+}
+
+/// Send the Switcher's commands and tell Loma about its events.
+pub fn apply(
+    s: &crate::api::AppState,
+    (commands, events): (
+        Vec<crate::switcher::Command>,
+        Vec<crate::switcher::SwitchEventOut>,
+    ),
+) {
+    for c in commands {
+        (s.command)(c);
+    }
+    for e in events {
+        s.live.send(match e {
+            crate::switcher::SwitchEventOut::State {
+                device,
+                state,
+                run_ends,
+            } => LiveEvent::Switch {
+                device,
+                state,
+                run_ends,
+            },
+            crate::switcher::SwitchEventOut::NoAnswer { device } => LiveEvent::NoAnswer { device },
+        });
+    }
+}
+
+#[derive(Deserialize)]
+struct StateMsg {
+    on: bool,
+}
+
+/// Any MQTT message: switch states go to the Switcher, the rest to
+/// `handle_message`.
+pub fn on_message(s: &crate::api::AppState, topic: &str, payload: &[u8], now: i64) {
+    if let Some(device) = topic.strip_prefix("loma/state/") {
+        if !valid_device(device) {
+            return;
+        }
+        match serde_json::from_slice::<StateMsg>(payload) {
+            Ok(m) => {
+                let out = s
+                    .switcher
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .device_state(device, m.on, now);
+                apply(s, out);
+            }
+            Err(e) => eprintln!("mqtt {topic}: bad state: {e}"),
+        }
+        return;
+    }
+    handle_message(&s.store, &s.live, topic, payload, now);
 }
 
 /// A device id we accept: short, lower-case letters, digits and `-_.:`.

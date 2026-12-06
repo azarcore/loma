@@ -326,3 +326,109 @@ async fn the_hub_page_is_for_the_home_network_only() {
         StatusCode::OK
     );
 }
+
+fn post_json(path: &str, key: &str, body: &str) -> Request<Body> {
+    Request::post(path)
+        .header(header::AUTHORIZATION, format!("Bearer {key}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn switching_a_device_through_the_api() {
+    let s = state();
+    loma_hub::mqtt::on_message(
+        &s,
+        "loma/announce/demo-valve",
+        br#"{"name":"Bed valve","brand":"demo","switch":true}"#,
+        0,
+    );
+    let req = Request::post("/api/devices/demo-valve/switch")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"on":true}"#))
+        .unwrap();
+    assert_eq!(send(&s, req).await.0, StatusCode::UNAUTHORIZED);
+    let key = paired(&s).await;
+    let (status, _, _) = send(
+        &s,
+        post_json(
+            "/api/devices/demo-valve/switch",
+            &key,
+            r#"{"on":true,"minutes":5}"#,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let sent = s.sent.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        (sent[0].device.as_str(), sent[0].on, sent[0].auto_off_s),
+        ("demo-valve", true, Some(330))
+    );
+    assert_eq!(
+        send(
+            &s,
+            post_json(
+                "/api/devices/demo-valve/switch",
+                &key,
+                r#"{"on":true,"minutes":500}"#
+            )
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        send(
+            &s,
+            post_json("/api/devices/nothing/switch", &key, r#"{"on":true}"#)
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    // the device answers: Loma hears it live, history says who
+    let mut rx = s.live.subscribe();
+    loma_hub::mqtt::on_message(&s, "loma/state/demo-valve", br#"{"on":true}"#, 1000);
+    let ev = rx.try_recv().unwrap();
+    assert!(
+        matches!(ev, loma_hub::mqtt::LiveEvent::Switch { ref device, .. } if device == "demo-valve"),
+        "{ev:?}"
+    );
+    let (_, body, _) = send(
+        &s,
+        get(
+            "/api/devices/demo-valve/switch-history?from=0&to=999999999",
+            Some(&key),
+        ),
+    )
+    .await;
+    assert!(
+        body.contains(r#""who":"Test""#) && body.contains(r#""on":true"#),
+        "{body}"
+    );
+    let (_, body, _) = send(&s, get("/api/devices", Some(&key))).await;
+    assert!(
+        body.contains(r#""switch":{"kind":"valve","state":"on""#),
+        "{body}"
+    );
+
+    // kind and default minutes
+    let req = Request::patch("/api/devices/demo-valve")
+        .header(header::AUTHORIZATION, format!("Bearer {key}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"kind":"light","minutes":15}"#))
+        .unwrap();
+    assert_eq!(send(&s, req).await.0, StatusCode::NO_CONTENT);
+    let info = s.store.switch_info("demo-valve").unwrap().unwrap();
+    assert_eq!(
+        (info.kind, info.minutes),
+        (loma_hub::store::SwitchKind::Light, 15)
+    );
+
+    // the Hub says it can switch
+    let (_, body, _) = send(&s, get("/api/info", None)).await;
+    assert!(body.contains(r#""features":["switches"]"#), "{body}");
+}

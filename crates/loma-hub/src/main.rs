@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use loma_hub::api::{AppState, HubInfo, now_ms, router};
-use loma_hub::mqtt::{Live, handle_message};
+use loma_hub::mqtt::Live;
 use loma_hub::pairing::Throttle;
 use loma_hub::store::Store;
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
@@ -70,37 +70,6 @@ async fn main() {
     }
     let (client, mut events) = AsyncClient::new(opts, 64);
     let live = Live::default();
-    {
-        let (store, live, client) = (store.clone(), live.clone(), client.clone());
-        tokio::spawn(async move {
-            loop {
-                match events.poll().await {
-                    Ok(Event::Incoming(Packet::ConnAck(_))) => {
-                        let _ = client.subscribe("loma/announce/+", QoS::AtLeastOnce).await;
-                        let _ = client.subscribe("loma/reading/+/+", QoS::AtLeastOnce).await;
-                        // keep Node-RED's demo switch as the person left it
-                        let on = store.setting("demo").ok().flatten().as_deref() == Some("on");
-                        let _ = client
-                            .publish(
-                                "loma/hub/demo",
-                                QoS::AtLeastOnce,
-                                true,
-                                if on { "on" } else { "off" },
-                            )
-                            .await;
-                    }
-                    Ok(Event::Incoming(Packet::Publish(p))) => {
-                        handle_message(&store, &live, &p.topic, &p.payload, now_ms());
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        eprintln!("mqtt: {e}; trying again in 5 s");
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                    }
-                }
-            }
-        });
-    }
 
     // a year of history is kept: tidy once a day
     {
@@ -120,7 +89,7 @@ async fn main() {
 
     let demo_client = client.clone();
     let state = AppState {
-        store,
+        store: store.clone(),
         live,
         throttle: Arc::new(Mutex::new(Throttle::default())),
         info: Arc::new(HubInfo {
@@ -146,6 +115,24 @@ async fn main() {
         remote_block: Arc::new(|_| String::new()),
         tailscale: None,
         served: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        switcher: Arc::new(Mutex::new(loma_hub::switcher::Switcher::new(store.clone()))),
+        command: {
+            let c = client.clone();
+            Arc::new(move |cmd: loma_hub::switcher::Command| {
+                let c = c.clone();
+                let mut body = serde_json::json!({ "on": cmd.on });
+                if let Some(s) = cmd.auto_off_s {
+                    body["auto_off_s"] = s.into();
+                }
+                let topic = format!("loma/command/{}", cmd.device);
+                tokio::spawn(async move {
+                    let _ = c
+                        .publish(topic, QoS::AtLeastOnce, false, body.to_string())
+                        .await;
+                });
+            })
+        },
+        sent: Arc::new(Mutex::new(Vec::new())),
     };
     // remote access, when the tailscale program is here (it is in the container)
     let has_tailscale = std::process::Command::new("tailscale")
@@ -172,6 +159,69 @@ async fn main() {
     } else {
         state
     };
+    // MQTT: everything from Node-RED, the demo switch and commands back to it
+    {
+        let (state, client) = (state.clone(), client.clone());
+        tokio::spawn(async move {
+            let mut restarted = false;
+            loop {
+                match events.poll().await {
+                    Ok(Event::Incoming(Packet::ConnAck(_))) => {
+                        for t in ["loma/announce/+", "loma/reading/+/+", "loma/state/+"] {
+                            let _ = client.subscribe(t, QoS::AtLeastOnce).await;
+                        }
+                        // keep Node-RED's demo switch as the person left it
+                        let on =
+                            state.store.setting("demo").ok().flatten().as_deref() == Some("on");
+                        let _ = client
+                            .publish(
+                                "loma/hub/demo",
+                                QoS::AtLeastOnce,
+                                true,
+                                if on { "on" } else { "off" },
+                            )
+                            .await;
+                        // once per start: carry on running valves, close forgotten ones
+                        if !restarted {
+                            restarted = true;
+                            let out = state
+                                .switcher
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .restart(now_ms());
+                            loma_hub::mqtt::apply(&state, out);
+                        }
+                    }
+                    Ok(Event::Incoming(Packet::Publish(p))) => {
+                        loma_hub::mqtt::on_message(&state, &p.topic, &p.payload, now_ms());
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("mqtt: {e}; trying again in 5 s");
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                    }
+                }
+            }
+        });
+    }
+
+    // timed runs, unanswered commands and retries, once a second
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                every.tick().await;
+                let out = state
+                    .switcher
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .tick(now_ms());
+                loma_hub::mqtt::apply(&state, out);
+            }
+        });
+    }
+
     let addr = SocketAddr::from(([0, 0, 0, 0], port));
     let listener = tokio::net::TcpListener::bind(addr)
         .await

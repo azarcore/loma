@@ -50,6 +50,11 @@ pub struct AppState {
     pub tailscale: Option<Arc<dyn crate::tailscale::Tailscale>>,
     /// True once the https address is being served.
     pub served: Arc<std::sync::atomic::AtomicBool>,
+    pub switcher: Arc<Mutex<crate::switcher::Switcher>>,
+    /// Send a command to a device (publishes it over MQTT).
+    pub command: Arc<dyn Fn(crate::switcher::Command) + Send + Sync>,
+    /// Commands sent by the test command sink (tests only).
+    pub sent: Arc<Mutex<Vec<crate::switcher::Command>>>,
 }
 
 impl AppState {
@@ -68,7 +73,12 @@ impl AppState {
 
     /// A state for tests: memory store, fixed-ish clock, no MQTT.
     pub fn for_tests(store: Arc<Store>) -> AppState {
+        let sent: Arc<Mutex<Vec<crate::switcher::Command>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = sent.clone();
         AppState {
+            switcher: Arc::new(Mutex::new(crate::switcher::Switcher::new(store.clone()))),
+            command: Arc::new(move |c| sink.lock().unwrap_or_else(|e| e.into_inner()).push(c)),
+            sent,
             store,
             live: Live::default(),
             throttle: Arc::new(Mutex::new(Throttle::default())),
@@ -114,6 +124,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/devices", get(devices))
         .route("/api/devices/{id}", patch(set_device))
         .route("/api/devices/{id}/history", get(history))
+        .route("/api/devices/{id}/switch", post(switch))
+        .route("/api/devices/{id}/switch-history", get(switch_history))
         .route("/api/device-login", get(device_login))
         .route("/api/live", get(live))
         .route("/", get(crate::page::page))
@@ -221,6 +233,7 @@ async fn info(State(s): State<AppState>) -> Response {
         "name": "Loma Hub",
         "version": s.info.version,
         "paired": paired,
+        "features": ["switches"],
         "remote": remote,
     }))
     .into_response()
@@ -274,6 +287,8 @@ async fn devices(State(s): State<AppState>, headers: HeaderMap) -> Response {
 struct DevicePatch {
     name: Option<String>,
     state: Option<DeviceState>,
+    kind: Option<crate::store::SwitchKind>,
+    minutes: Option<u32>,
 }
 
 async fn set_device(
@@ -285,8 +300,118 @@ async fn set_device(
     if key_id(&s, &headers, None).is_none() {
         return unauthorized();
     }
-    match s.store.set_device(&id, p.name, p.state) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+    if let Some(m) = p.minutes
+        && !(1..=120).contains(&m)
+    {
+        return error(StatusCode::BAD_REQUEST, "minutes must be 1 to 120");
+    }
+    if (p.name.is_some() || p.state.is_some())
+        && let Err(e) = s.store.set_device(&id, p.name, p.state)
+    {
+        return db_error(e);
+    }
+    if (p.kind.is_some() || p.minutes.is_some())
+        && let Err(e) = s.store.set_switch(&id, p.kind, p.minutes)
+    {
+        return db_error(e);
+    }
+    if let Some(i) = s.store.switch_info(&id).ok().flatten() {
+        s.live.send(LiveEvent::Switch {
+            device: id.clone(),
+            state: i.state,
+            run_ends: i.run_ends,
+        });
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct SwitchBody {
+    on: bool,
+    minutes: Option<u32>,
+}
+
+async fn switch(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(b): Json<SwitchBody>,
+) -> Response {
+    let Some(key) = key_id(&s, &headers, None) else {
+        return unauthorized();
+    };
+    let now = s.now();
+    let result = s
+        .switcher
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .request(&id, b.on, b.minutes, crate::store::Who::Key(key), now);
+    match result {
+        Ok(commands) => {
+            // everyone sees the run start (or end) at once; the state follows
+            // when the device answers
+            let events = s
+                .store
+                .switch_info(&id)
+                .ok()
+                .flatten()
+                .map(|i| crate::switcher::SwitchEventOut::State {
+                    device: id.clone(),
+                    state: i.state,
+                    run_ends: i.run_ends,
+                })
+                .into_iter()
+                .collect();
+            crate::mqtt::apply(&s, (commands, events));
+            StatusCode::ACCEPTED.into_response()
+        }
+        Err(crate::switcher::SwitchError::NotASwitch) => {
+            error(StatusCode::NOT_FOUND, "not a switch")
+        }
+        Err(crate::switcher::SwitchError::BadMinutes) => {
+            error(StatusCode::BAD_REQUEST, "minutes must be 1 to 120")
+        }
+    }
+}
+
+async fn switch_history(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    if key_id(&s, &headers, None).is_none() {
+        return unauthorized();
+    }
+    let from = q
+        .get("from")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(0);
+    let to = q
+        .get("to")
+        .and_then(|v| v.parse::<i64>().ok())
+        .unwrap_or(i64::MAX);
+    match s.store.switch_history(&id, from, to) {
+        Ok(h) => {
+            let rows: Vec<_> = h
+                .into_iter()
+                .map(|e| {
+                    let who = match e.who {
+                        crate::store::Who::Key(k) => s
+                            .store
+                            .key_label(k)
+                            .ok()
+                            .flatten()
+                            .unwrap_or_else(|| "removed".into()),
+                        crate::store::Who::Timer => "timer".into(),
+                        crate::store::Who::Device => "device".into(),
+                        crate::store::Who::Restart => "restart".into(),
+                    };
+                    json!({ "at": e.at, "on": e.on, "who": who })
+                })
+                .collect();
+            Json(rows).into_response()
+        }
         Err(e) => db_error(e),
     }
 }
@@ -352,6 +477,20 @@ async fn live(
                 }) => {
                     let data = json!({ "device": device, "kind": kind, "value": value, "at": at });
                     let e = Event::default().event("reading").data(data.to_string());
+                    return Some((Ok::<_, Infallible>(e), (rx, store)));
+                }
+                Ok(LiveEvent::Switch {
+                    device,
+                    state,
+                    run_ends,
+                }) => {
+                    let data = json!({ "device": device, "state": state, "run_ends": run_ends });
+                    let e = Event::default().event("switch").data(data.to_string());
+                    return Some((Ok::<_, Infallible>(e), (rx, store)));
+                }
+                Ok(LiveEvent::NoAnswer { device }) => {
+                    let data = json!({ "device": device });
+                    let e = Event::default().event("no_answer").data(data.to_string());
                     return Some((Ok::<_, Infallible>(e), (rx, store)));
                 }
                 Ok(LiveEvent::KeysChanged) => {
