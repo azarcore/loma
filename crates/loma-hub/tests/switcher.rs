@@ -287,3 +287,78 @@ fn a_plug_made_a_valve_while_on_gets_a_run() {
     assert!(sw.tick(3 * S).0.is_empty(), "started once");
     assert_eq!(sw.tick(2 * S + 10 * MIN).0, vec![cmd("plug", false, None)]);
 }
+
+const HOUR: i64 = 60 * MIN;
+
+#[test]
+fn a_rule_runs_a_light_to_an_end_time() {
+    let (store, mut sw) = setup();
+    let rule = Who::Rule("Porch light".into());
+    let c = sw
+        .request_until("plug", true, Some(5 * HOUR), rule.clone(), 0)
+        .unwrap();
+    assert_eq!(
+        c,
+        vec![cmd("plug", true, None)],
+        "no device timer for a plug"
+    );
+    sw.device_state("plug", true, S);
+    assert!(sw.tick(5 * HOUR - S).0.is_empty());
+    assert_eq!(sw.tick(5 * HOUR).0, vec![cmd("plug", false, None)]);
+    sw.device_state("plug", false, 5 * HOUR + S);
+    assert_eq!(
+        whos(&store, "plug"),
+        vec![(true, rule), (false, Who::Timer)]
+    );
+}
+
+#[test]
+fn a_persons_off_and_on_clears_the_rules_end() {
+    let (_, mut sw) = setup();
+    sw.request_until(
+        "plug",
+        true,
+        Some(5 * HOUR),
+        Who::Rule("Porch light".into()),
+        0,
+    )
+    .unwrap();
+    sw.device_state("plug", true, S);
+    sw.request("plug", false, None, Who::Key(1), HOUR).unwrap();
+    sw.device_state("plug", false, HOUR + S);
+    sw.request("plug", true, None, Who::Key(1), 2 * HOUR)
+        .unwrap();
+    sw.device_state("plug", true, 2 * HOUR + S);
+    assert!(sw.tick(5 * HOUR).0.is_empty(), "the person's now");
+}
+
+#[test]
+fn rule_runs_are_capped() {
+    let (_, mut sw) = setup();
+    let r = || Who::Rule("r".into());
+    assert_eq!(
+        sw.request_until("valve", true, Some(121 * MIN), r(), 0),
+        Err(SwitchError::BadMinutes)
+    );
+    assert_eq!(
+        sw.request_until("plug", true, Some(25 * HOUR), r(), 0),
+        Err(SwitchError::BadMinutes)
+    );
+    assert_eq!(
+        sw.request_until("valve", true, Some(30 * MIN), r(), 0),
+        Ok(vec![cmd("valve", true, Some(30 * 60 + 30))])
+    );
+}
+
+#[test]
+fn is_on_counts_pending() {
+    let (_, mut sw) = setup();
+    assert!(!sw.is_on("valve"));
+    sw.request("valve", true, Some(10), Who::Key(1), 0).unwrap();
+    assert!(sw.is_on("valve"), "asked for");
+    sw.device_state("valve", true, S);
+    assert!(sw.is_on("valve"));
+    sw.request("valve", false, None, Who::Key(1), 2 * S)
+        .unwrap();
+    assert!(!sw.is_on("valve"), "an off asked for");
+}

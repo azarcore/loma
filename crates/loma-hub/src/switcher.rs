@@ -19,6 +19,8 @@ const RETRY_SLOW_MS: i64 = 5 * 60_000;
 /// The device's own off-timer runs this much past the Hub's (seconds).
 const DEVICE_TIMER_SLACK_S: u32 = 30;
 const MAX_MINUTES: u32 = 120;
+/// A rule may keep a plug or light on this long (ms).
+const MAX_OTHER_MS: i64 = 24 * 3_600_000;
 
 /// Something to send to a device (through Node-RED).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,7 +50,7 @@ pub enum SwitchError {
     BadMinutes,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Pending {
     on: bool,
     sent: i64,
@@ -113,13 +115,38 @@ impl Switcher {
         }
     }
 
-    /// A person (or, later, an automation) asks for on or off. Valves always
-    /// run for `minutes` (their default when None); others only when given.
+    /// A person asks for on or off. Valves always run for `minutes` (their
+    /// default when None); others only when given.
     pub fn request(
         &mut self,
         device: &str,
         on: bool,
         minutes: Option<u32>,
+        who: Who,
+        now: i64,
+    ) -> Result<Vec<Command>, SwitchError> {
+        if let Some(m) = minutes
+            && !(1..=MAX_MINUTES).contains(&m)
+        {
+            return Err(SwitchError::BadMinutes);
+        }
+        self.request_until(
+            device,
+            on,
+            minutes.map(|m| now + i64::from(m) * 60_000),
+            who,
+            now,
+        )
+    }
+
+    /// On (until `ends`, if given) or off, from a person or a rule. A valve
+    /// always gets an end: its default run when None, at most 120 minutes;
+    /// others at most a day.
+    pub fn request_until(
+        &mut self,
+        device: &str,
+        on: bool,
+        ends: Option<i64>,
         who: Who,
         now: i64,
     ) -> Result<Vec<Command>, SwitchError> {
@@ -132,18 +159,22 @@ impl Switcher {
         if !on {
             return Ok(vec![self.turn_off(device, who, now)]);
         }
-        let minutes = match (info.kind, minutes) {
-            (SwitchKind::Valve, m) => Some(m.unwrap_or(info.minutes)),
-            (_, m) => m,
+        let valve = info.kind == SwitchKind::Valve;
+        let ends = match ends {
+            None if valve => Some(now + i64::from(info.minutes.clamp(1, MAX_MINUTES)) * 60_000),
+            e => e,
         };
-        if let Some(m) = minutes
-            && !(1..=MAX_MINUTES).contains(&m)
+        let max = if valve {
+            i64::from(MAX_MINUTES) * 60_000
+        } else {
+            MAX_OTHER_MS
+        };
+        if let Some(e) = ends
+            && !(1..=max).contains(&(e - now))
         {
             return Err(SwitchError::BadMinutes);
         }
-        let _ = self
-            .store
-            .set_run(device, minutes.map(|m| now + i64::from(m) * 60_000));
+        let _ = self.store.set_run(device, ends);
         self.retries.remove(device);
         self.pending.insert(
             device.to_string(),
@@ -154,11 +185,30 @@ impl Switcher {
                 told: false,
             },
         );
+        // the device's own timer, a little after the Hub's, for runs up to two
+        // hours (a rule's all-evening light relies on the Hub: device timers
+        // don't all reach that far)
+        let auto_off_s = ends
+            .filter(|e| e - now <= i64::from(MAX_MINUTES) * 60_000)
+            .map(|e| ((e - now + 999) / 1000) as u32 + DEVICE_TIMER_SLACK_S);
         Ok(vec![Command {
             device: device.to_string(),
             on: true,
-            auto_off_s: minutes.map(|m| m * 60 + DEVICE_TIMER_SLACK_S),
+            auto_off_s,
         }])
+    }
+
+    /// On, or an "on" asked for and not yet answered.
+    pub fn is_on(&self, device: &str) -> bool {
+        match self.pending.get(device) {
+            Some(p) => p.on,
+            None => self
+                .store
+                .switch_info(device)
+                .ok()
+                .flatten()
+                .is_some_and(|i| i.state == SwitchState::On),
+        }
     }
 
     /// The device reports it is on or off.
@@ -180,7 +230,7 @@ impl Switcher {
         // an "on" asked for and not yet confirmed keeps its run through any
         // older or stray "off" the device reports meanwhile
         let on_asked = self.pending.get(device).is_some_and(|p| p.on);
-        let who = match self.pending.get(device).copied() {
+        let who = match self.pending.get(device).cloned() {
             // the answer we were waiting for
             Some(p) if p.on == on => {
                 self.pending.remove(device);

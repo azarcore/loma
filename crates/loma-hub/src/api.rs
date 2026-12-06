@@ -404,6 +404,7 @@ async fn switch_history(
                         crate::store::Who::Timer => "timer".into(),
                         crate::store::Who::Device => "device".into(),
                         crate::store::Who::Restart => "restart".into(),
+                        crate::store::Who::Rule(name) => name,
                     };
                     json!({ "at": e.at, "on": e.on, "who": who })
                 })

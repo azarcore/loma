@@ -200,7 +200,7 @@ pub struct SwitchInfo {
 }
 
 /// Who switched it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Who {
     /// A paired phone or browser (key id).
     Key(i64),
@@ -210,15 +210,18 @@ pub enum Who {
     Device,
     /// The Hub closed it after starting up.
     Restart,
+    /// An automation (its name when it fired).
+    Rule(String),
 }
 
 impl Who {
-    fn store(self) -> String {
+    fn store(&self) -> String {
         match self {
             Who::Key(id) => format!("key:{id}"),
             Who::Timer => "timer".into(),
             Who::Device => "device".into(),
             Who::Restart => "restart".into(),
+            Who::Rule(name) => format!("rule:{name}"),
         }
     }
 
@@ -226,6 +229,7 @@ impl Who {
         match s {
             "timer" => Who::Timer,
             "restart" => Who::Restart,
+            s if s.starts_with("rule:") => Who::Rule(s["rule:".len()..].to_string()),
             s => s
                 .strip_prefix("key:")
                 .and_then(|n| n.parse().ok())
