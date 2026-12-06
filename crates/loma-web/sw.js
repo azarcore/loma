@@ -63,11 +63,26 @@ async function staleWhileRevalidate(request) {
   return hit || fresh;
 }
 
+// The app is one page; any other address under it (hub/) is its own page.
+function isAppPage(url) {
+  const root = new URL(self.registration.scope).pathname;
+  return url.pathname === root || url.pathname === root + "index.html";
+}
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   const url = new URL(request.url);
-  if (request.mode === "navigate") {
+  if (request.mode === "navigate" && !isAppPage(url)) {
+    // another page of the site (the Hub guide): that page itself, kept for offline
+    const page = url.origin + url.pathname + (url.pathname.endsWith("/") ? "index.html" : "");
+    event.respondWith(
+      caches
+        .open(APP)
+        .then((c) => c.match(page))
+        .then((hit) => hit || fetch(request))
+    );
+  } else if (request.mode === "navigate") {
     event.respondWith(
       caches
         .open(APP)

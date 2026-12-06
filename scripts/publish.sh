@@ -31,6 +31,10 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   exit 1
 fi
 COMMIT=$(git rev-parse --short HEAD)
+# the offline cache must hand each address its own page (the app, the Hub guide)
+if command -v node >/dev/null 2>&1; then
+  node scripts/sw-check.js >/dev/null || { echo "publish: sw.js check failed (node scripts/sw-check.js)" >&2; exit 1; }
+fi
 
 echo "publish: building the release app from $COMMIT…"
 (cd crates/loma-web && trunk build --release)
