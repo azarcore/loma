@@ -631,3 +631,44 @@ async fn turning_the_demo_on_adds_paused_example_rules_once() {
     assert_eq!(names, vec!["Demo morning watering", "Demo porch light"]);
     assert!(rules.iter().all(|r| r.paused));
 }
+
+#[tokio::test]
+async fn changing_the_place_restarts_rule_times() {
+    let s = state();
+    with_valve(&s);
+    let key = paired(&s).await;
+    let (_, body, _) = send(&s, post_json("/api/automations", &key, MORNING)).await;
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let mut st = s.store.rule_state(id).unwrap();
+    st.last_due = Some(5);
+    s.store.set_rule_state(id, &st).unwrap();
+    let good = r#"{"time_zone":"Europe/Amsterdam","location":null}"#;
+    send(&s, json_req("PUT", "/api/place", &key, good)).await;
+    assert_eq!(s.store.rule_state(id).unwrap().last_due, Some(s.now()));
+}
+
+#[tokio::test]
+async fn editing_a_rule_keeps_its_pause() {
+    let s = state();
+    with_valve(&s);
+    let key = paired(&s).await;
+    let (_, body, _) = send(&s, post_json("/api/automations", &key, MORNING)).await;
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    s.store
+        .set_paused(id, true, Some("Watered 3 times".into()))
+        .unwrap();
+    let renamed = MORNING.replace("Morning watering", "Early watering");
+    send(
+        &s,
+        json_req("PUT", &format!("/api/automations/{id}"), &key, &renamed),
+    )
+    .await;
+    let r = s.store.rules().unwrap().remove(0);
+    assert_eq!(r.name, "Early watering");
+    assert!(r.paused, "only Resume resumes");
+    assert_eq!(r.paused_reason.as_deref(), Some("Watered 3 times"));
+}

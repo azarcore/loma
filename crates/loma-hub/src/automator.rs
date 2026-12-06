@@ -169,6 +169,17 @@ impl Automator {
         if now - at > STALE_MS {
             return;
         }
+        // a reading from before the switch last changed (a hand run, say)
+        // doesn't show what that did yet
+        if self
+            .store
+            .last_switched(&rule.switch)
+            .ok()
+            .flatten()
+            .is_some_and(|c| at <= c)
+        {
+            return;
+        }
         let mut st = self.store.rule_state(rule.id).unwrap_or_default();
         let past = if *below {
             value < *level
@@ -207,6 +218,9 @@ impl Automator {
             }
         }
         if !self.act(rule, place, sw, now, commands, out) {
+            // skipped: rest anyway, so the reason is said once, not every second
+            st.last_fired = Some(now);
+            let _ = self.store.set_rule_state(rule.id, &st);
             return;
         }
         st.last_fired = Some(now);
@@ -256,6 +270,16 @@ impl Automator {
             }
             Action::On { until } => {
                 let ends = until.as_ref().and_then(|u| end_of(u, place, now));
+                if until.is_some() && ends.is_none() {
+                    // never on without its end
+                    self.skip(
+                        rule,
+                        "no end time: sunrise and sunset need the garden's place",
+                        now,
+                        out,
+                    );
+                    return false;
+                }
                 sw.request_until(&rule.switch, true, ends, who, now)
             }
             Action::Off => sw.request_until(&rule.switch, false, None, who, now),

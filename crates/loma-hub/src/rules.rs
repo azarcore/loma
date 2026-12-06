@@ -107,6 +107,17 @@ pub struct Place {
     pub location: Option<GeoPoint>,
 }
 
+/// Whether a rule needs the garden's place (sunrise or sunset).
+pub fn uses_sun(rule: &Rule) -> bool {
+    matches!(rule.when, When::Sun { .. })
+        || matches!(
+            rule.action,
+            Action::On {
+                until: Some(Until::Sun { .. })
+            }
+        )
+}
+
 fn hm_ok((h, m): Hm) -> bool {
     h < 24 && m < 60
 }
@@ -122,6 +133,12 @@ pub fn validate(rule: &Rule, store: &Store) -> Result<(), String> {
         return Err("pick a switch".into());
     };
     let rules = store.rules().map_err(|e| e.to_string())?;
+    if uses_sun(rule) && store.place().map_err(|e| e.to_string())?.location.is_none() {
+        return Err("sunrise and sunset need the garden's place: set it first".into());
+    }
+    if matches!(rule.when, When::Sensor { .. }) && rule.action == Action::Off {
+        return Err("a sensor automation switches on; switch off with a time".into());
+    }
     if rule.id == 0 && rules.len() >= MAX_RULES {
         return Err(format!("at most {MAX_RULES} automations"));
     }

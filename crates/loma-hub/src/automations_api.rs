@@ -112,16 +112,19 @@ pub async fn update(
     let Some(mut rule) = body::<Rule>(&raw) else {
         return unreadable();
     };
-    if !s
+    let Some(stored) = s
         .store
         .rules()
         .unwrap_or_default()
-        .iter()
-        .any(|r| r.id == id)
-    {
+        .into_iter()
+        .find(|r| r.id == id)
+    else {
         return error(StatusCode::NOT_FOUND, "no such automation");
-    }
+    };
     rule.id = id;
+    // only Resume resumes: a rule the Hub paused stays paused when edited
+    rule.paused = stored.paused;
+    rule.paused_reason = stored.paused_reason;
     rule.name = rule.name.trim().to_string();
     if let Err(msg) = validate(&rule, &s.store) {
         return error(StatusCode::BAD_REQUEST, &msg);
@@ -218,6 +221,14 @@ pub async fn set_place(
     };
     match s.store.set_place(&p) {
         Ok(()) => {
+            // times move with the zone: count every rule's moments from now,
+            // so none runs twice today or is called missed
+            let now = s.now();
+            let auto = s.automator.lock().unwrap_or_else(|e| e.into_inner());
+            for r in s.store.rules().unwrap_or_default() {
+                auto.changed(r.id, now);
+            }
+            drop(auto);
             s.live.send(LiveEvent::RulesChanged);
             StatusCode::NO_CONTENT.into_response()
         }

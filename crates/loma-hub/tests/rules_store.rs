@@ -222,3 +222,62 @@ fn pause_all_and_last_seen_are_kept() {
     s.set_last_seen(1234).unwrap();
     assert_eq!(s.last_seen().unwrap(), Some(1234));
 }
+
+#[test]
+fn sensor_off_rules_and_sun_without_a_place_are_refused() {
+    let s = store();
+    let sensor_off = Rule {
+        switch: "light".into(),
+        when: When::Sensor {
+            device: "soil".into(),
+            kind: ReadingKind::Moisture,
+            below: true,
+            level: 30.0,
+            rest_h: 6,
+            hours: None,
+        },
+        action: Action::Off,
+        ..morning()
+    };
+    assert!(validate(&sensor_off, &s).is_err());
+    let sunset = Rule {
+        switch: "light".into(),
+        when: When::Sun {
+            event: SunEvent::Sunset,
+            offset_min: 0,
+        },
+        action: Action::On {
+            until: Some(Until::Time { at: (23, 0) }),
+        },
+        ..morning()
+    };
+    let until_sunrise = Rule {
+        switch: "light".into(),
+        action: Action::On {
+            until: Some(Until::Sun {
+                event: SunEvent::Sunrise,
+                offset_min: 0,
+            }),
+        },
+        ..morning()
+    };
+    assert!(validate(&sunset, &s).is_err(), "no place yet");
+    assert!(validate(&until_sunrise, &s).is_err(), "no place yet");
+    let here = Place {
+        time_zone: Some("Europe/Amsterdam".into()),
+        location: Some(GeoPoint {
+            lat: 52.37,
+            lon: 4.9,
+        }),
+    };
+    s.set_place(&here).unwrap();
+    assert_eq!(validate(&sunset, &s), Ok(()));
+    s.add_rule(&sunset).unwrap();
+    // the place can't be taken away while a rule needs the sun
+    let no_loc = Place {
+        location: None,
+        ..here.clone()
+    };
+    assert!(s.set_place(&no_loc).is_err());
+    assert_eq!(s.place().unwrap(), here);
+}

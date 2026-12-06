@@ -370,3 +370,103 @@ fn a_rule_with_no_answer_says_so() {
     // a no-answer long after a rule switched isn't the rule's
     assert!(auto.no_answer("valve", six() + HOUR).is_empty());
 }
+
+#[test]
+fn a_rule_that_cant_switch_says_so_once_per_rest() {
+    let (s, mut sw, mut auto) = setup();
+    // a light rule kept on "until 23:00"; the switch later becomes a valve
+    let id = s
+        .add_rule(&Rule {
+            name: "Dry lamp".into(),
+            switch: "light".into(),
+            action: Action::On {
+                until: Some(Until::Time { at: (23, 0) }),
+            },
+            ..dry_bed()
+        })
+        .unwrap();
+    s.set_switch("light", Some(loma_hub::store::SwitchKind::Valve), None)
+        .unwrap();
+    s.record("soil", ReadingKind::Moisture, 20.0, six())
+        .unwrap();
+    for t in 0..5 {
+        auto.tick(&mut sw, six() + t * S);
+    }
+    assert_eq!(
+        s.rule_events(id, 0, i64::MAX).unwrap().len(),
+        1,
+        "not every second"
+    );
+}
+
+#[test]
+fn a_sun_end_without_a_place_never_leaves_a_light_on() {
+    let (s, mut sw, mut auto) = setup();
+    s.set_place(&Place::default()).unwrap();
+    // made before the place was cleared (or stored by an older Loma)
+    let id = s
+        .add_rule(&Rule {
+            name: "Evening light".into(),
+            switch: "light".into(),
+            action: Action::On {
+                until: Some(Until::Sun {
+                    event: SunEvent::Sunrise,
+                    offset_min: 0,
+                }),
+            },
+            ..morning()
+        })
+        .unwrap();
+    // 6:00 UTC now that the place is gone
+    let (c, out) = auto.tick(&mut sw, utc(2026, 1, 10, 6, 0));
+    assert!(c.is_empty(), "never on without an end");
+    assert!(matches!(&out[..], [RuleOut::Skipped { rule, .. }] if *rule == id));
+}
+
+#[test]
+fn a_hand_run_needs_a_fresh_reading_before_a_sensor_rule_waters() {
+    let (s, mut sw, mut auto) = setup();
+    s.add_rule(&dry_bed()).unwrap();
+    let t = six();
+    // the bed was dry, then someone watered it by hand
+    s.record("soil", ReadingKind::Moisture, 20.0, t - 5 * MIN)
+        .unwrap();
+    sw.request("valve", true, Some(10), Who::Key(1), t - 4 * MIN)
+        .unwrap();
+    sw.device_state("valve", true, t - 4 * MIN + S);
+    assert!(auto.tick(&mut sw, t).0.is_empty(), "running");
+    sw.tick(t + 6 * MIN);
+    sw.device_state("valve", false, t + 6 * MIN + S);
+    assert!(
+        auto.tick(&mut sw, t + 7 * MIN).0.is_empty(),
+        "the dry reading is from before the hand run"
+    );
+    s.record("soil", ReadingKind::Moisture, 20.0, t + 20 * MIN)
+        .unwrap();
+    assert!(
+        valve_on(&auto.tick(&mut sw, t + 20 * MIN).0),
+        "still dry after"
+    );
+}
+
+#[test]
+fn a_valve_that_couldnt_switch_off_isnt_switched_on() {
+    let (s, mut sw, mut auto) = setup();
+    let id = s.add_rule(&morning()).unwrap();
+    sw.request("valve", true, Some(10), Who::Key(1), six() - 30 * MIN)
+        .unwrap();
+    sw.device_state("valve", true, six() - 30 * MIN + S);
+    sw.request("valve", false, None, Who::Key(1), six() - 20 * MIN)
+        .unwrap();
+    // no answer for ten minutes: "Couldn't switch off"
+    for m in (0..=10).map(|m| six() - 20 * MIN + m * MIN) {
+        sw.tick(m);
+    }
+    assert_eq!(
+        s.switch_info("valve").unwrap().unwrap().state,
+        loma_hub::store::SwitchState::Failed
+    );
+    let (c, out) = auto.tick(&mut sw, six());
+    assert!(!valve_on(&c));
+    assert!(matches!(&out[..], [RuleOut::Skipped { rule, .. }] if *rule == id));
+}

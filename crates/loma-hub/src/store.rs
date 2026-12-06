@@ -606,6 +606,15 @@ impl Store {
             .optional()?)
     }
 
+    /// When a switch last really changed (its history's latest on or off).
+    pub fn last_switched(&self, id: &str) -> Result<Option<i64>> {
+        Ok(self.db().query_row(
+            "SELECT MAX(at) FROM switch_events WHERE device = ?1",
+            [id],
+            |r| r.get(0),
+        )?)
+    }
+
     /// A device's latest value of one reading: (value, unix ms).
     pub fn latest_reading(&self, id: &str, kind: ReadingKind) -> Result<Option<(f64, i64)>> {
         Ok(self
@@ -760,6 +769,15 @@ impl Store {
             && jiff::tz::TimeZone::get(z).is_err()
         {
             return Err(StoreError::Invalid(format!("unknown time zone {z}")));
+        }
+        // taking the place away from rules that need the sun isn't allowed
+        if place.location.is_none()
+            && self.place()?.location.is_some()
+            && self.rules()?.iter().any(crate::rules::uses_sun)
+        {
+            return Err(StoreError::Invalid(
+                "some automations use sunrise or sunset: keep the garden's place".into(),
+            ));
         }
         if let Some(l) = place.location
             && !(l.lat.abs() <= 90.0 && l.lon.abs() <= 180.0)

@@ -198,16 +198,21 @@ impl Switcher {
         }])
     }
 
-    /// On, or an "on" asked for and not yet answered.
+    /// On, an "on" asked for and not yet answered, or an off that keeps
+    /// failing (it may well be on).
     pub fn is_on(&self, device: &str) -> bool {
+        let state = self
+            .store
+            .switch_info(device)
+            .ok()
+            .flatten()
+            .map(|i| i.state);
+        if state == Some(SwitchState::Failed) {
+            return true;
+        }
         match self.pending.get(device) {
             Some(p) => p.on,
-            None => self
-                .store
-                .switch_info(device)
-                .ok()
-                .flatten()
-                .is_some_and(|i| i.state == SwitchState::On),
+            None => state == Some(SwitchState::On),
         }
     }
 
