@@ -95,6 +95,50 @@ i=0
 until has esphome-garden-esp; do i=$((i + 1)); [ "$i" -gt 20 ] && fail "the ESPHome sensor never appeared"; sleep 1; done
 echo "hub smoke: ESPHome sensor picked up"
 
+# --- switches -------------------------------------------------------------
+sw() { # device: its switch state, or "none"
+  devices | json "next((x['switch']['state'] if x.get('switch') else 'none') for x in d if x['id']=='$1')" 2>/dev/null || echo none
+}
+switch_req() { # device on minutes
+  curl -fsS -o /dev/null -w '%{http_code}' -X POST -H "authorization: Bearer $KEY" -H 'content-type: application/json' \
+    -d "{\"on\":$2${3:+,\"minutes\":$3}}" "$URL/api/devices/$1/switch"
+}
+i=0
+until [ "$(sw demo-valve)" != "none" ]; do i=$((i + 1)); [ "$i" -gt 40 ] && fail "the demo valve never appeared"; sleep 1; done
+# the device login can't send Loma's commands, nor read Loma's messages
+docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -t loma/command/demo-valve -m '{"on":true}' || true
+sleep 3
+[ "$(sw demo-valve)" != "on" ] || fail "the device login opened a valve"
+if docker exec "$NAME" mosquitto_sub -p 1883 -u loma -P "$PW" -t 'loma/#' -C 1 -W 4 >/dev/null 2>&1; then
+  fail "the device login can read Loma's messages"
+fi
+echo "hub smoke: device login kept out of Loma's messages"
+# a one-minute watering run, ended by the Hub
+[ "$(switch_req demo-valve true 1)" = "202" ] || fail "switching the demo valve"
+i=0
+until [ "$(sw demo-valve)" = "on" ]; do i=$((i + 1)); [ "$i" -gt 10 ] && fail "the demo valve never opened"; sleep 1; done
+i=0
+until [ "$(sw demo-valve)" = "off" ]; do i=$((i + 1)); [ "$i" -gt 80 ] && fail "the Hub didn't close the valve"; sleep 1; done
+NOW=$(python3 -c 'import time; print(int(time.time()*1000))')
+WHO=$(curl -fsS -H "authorization: Bearer $KEY" "$URL/api/devices/demo-valve/switch-history?from=0&to=$NOW" | json '",".join(e["who"] for e in d)')
+[ "$WHO" = "smoke,timer" ] || fail "switch history was '$WHO'"
+echo "hub smoke: a watering run opened and the Hub closed it"
+# a Tasmota relay: its state shows, and switching it sends Tasmota's command
+docker exec "$NAME" mosquitto_pub -p 1883 -u loma -P "$PW" -t stat/garden1/POWER -m ON
+i=0
+until [ "$(sw tasmota-a8032ab12345)" = "on" ]; do i=$((i + 1)); [ "$i" -gt 15 ] && fail "the Tasmota relay never showed as on"; sleep 1; done
+docker exec "$NAME" sh -c "mosquitto_sub -p 1883 -u loma -P '$PW' -t cmnd/garden1/POWER -C 1 -W 15 > /tmp/cmnd" &
+sleep 1
+[ "$(switch_req tasmota-a8032ab12345 false)" = "202" ] || fail "switching the Tasmota relay"
+wait
+[ "$(docker exec "$NAME" cat /tmp/cmnd)" = "OFF" ] || fail "no Tasmota POWER command"
+echo "hub smoke: Tasmota relay switched"
+# a run carries on across a restart
+switch_req demo-valve true 5 >/dev/null
+i=0
+until [ "$(sw demo-valve)" = "on" ]; do i=$((i + 1)); [ "$i" -gt 10 ] && fail "the demo valve never opened again"; sleep 1; done
+ENDS=$(devices | json "next(x['switch']['run_ends'] for x in d if x['id']=='demo-valve')")
+
 # an older Hub's flows left in the data folder are replaced on the next start
 docker exec "$NAME" sed -i 's/"port": "1883"/"port": "1999"/' /data/node-red/flows.json
 
@@ -106,6 +150,9 @@ fresh() { devices | json "any(x['id']=='demo-bed' and any(l[2] > $RESTARTED for 
 i=0
 until fresh; do i=$((i + 1)); [ "$i" -gt 60 ] && fail "demo sensors stopped after a restart (old flows kept?)"; sleep 1; done
 echo "hub smoke: device flows put back in place and reporting after a restart"
+AFTER=$(devices | json "next(x['switch']['run_ends'] for x in d if x['id']=='demo-valve')")
+[ "$AFTER" = "$ENDS" ] && [ "$(sw demo-valve)" = "on" ] || fail "the watering run didn't survive the restart ($ENDS → $AFTER)"
+echo "hub smoke: a watering run carried on across the restart"
 NOW=$(python3 -c 'import time; print(int(time.time()*1000))')
 N=$(curl -fsS -H "authorization: Bearer $KEY" "$URL/api/devices/demo-bed/history?kind=moisture&from=0&to=$NOW" | json 'len(d)')
 [ "$N" -gt 0 ] || fail "history lost after a restart"

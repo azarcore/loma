@@ -1,0 +1,9 @@
+# Who may use which MQTT topics. Devices log in as "loma": everything but
+# Loma's own topics (only the Hub and Node-RED may send commands or report
+# states). The Hub and Node-RED log in as "loma-internal".
+user loma
+topic deny loma/#
+topic readwrite #
+
+user loma-internal
+topic readwrite #
