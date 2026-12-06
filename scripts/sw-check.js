@@ -12,7 +12,7 @@ const pages = {
   [SCOPE + "hub/index.html"]: "hub guide",
 };
 
-function setup({ online }) {
+function setup({ online, windows = [] }) {
   const stored = new Map(Object.entries(pages)); // everything cached at install
   const listeners = {};
   const body = (text) => ({ ok: true, text: async () => text, clone() { return this; } });
@@ -32,7 +32,8 @@ function setup({ online }) {
     registration: { scope: SCOPE },
     location: new URL(SCOPE + "sw.js"),
     addEventListener: (type, fn) => (listeners[type] = fn),
-    clients: {},
+    clients: { matchAll: async () => windows.map((url) => ({ url })), claim: async () => {} },
+    skipWaiting: () => (self.skipped = true),
     navigator: {},
   };
   const context = vm.createContext({
@@ -56,7 +57,13 @@ function setup({ online }) {
     Map,
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "../crates/loma-web/sw.js"), "utf8"), context);
-  return async (url) => {
+  const install = async () => {
+    let done;
+    listeners.install({ waitUntil: (p) => (done = p) });
+    await done;
+    return !!self.skipped;
+  };
+  const open = async (url) => {
     let reply;
     listeners.fetch({
       request: { method: "GET", mode: "navigate", url },
@@ -65,6 +72,8 @@ function setup({ online }) {
     if (!reply) return context.fetch({ url }).then((r) => r.text());
     return (await reply).text();
   };
+  open.install = install;
+  return open;
 }
 
 const checks = [
@@ -76,8 +85,23 @@ const checks = [
   [false, SCOPE + "hub/", "hub guide"],
 ];
 
+// a new version takes over at once when no app window would be disturbed;
+// with the app open, the app picks the moment
+const takeovers = [
+  [[], true],
+  [[SCOPE + "hub/"], true],
+  [[SCOPE + "hub/", SCOPE + "?week=1"], false],
+  [[SCOPE], false],
+];
+
 (async () => {
   let failed = 0;
+  for (const [windows, want] of takeovers) {
+    const got = await setup({ online: true, windows }).install();
+    const ok = got === want;
+    if (!ok) failed++;
+    console.log(`${ok ? "ok  " : "FAIL"} install with [${windows.join(", ")}] → ${got ? "takes over" : "waits"}`);
+  }
   for (const [online, url, want] of checks) {
     const open = setup({ online });
     let got;

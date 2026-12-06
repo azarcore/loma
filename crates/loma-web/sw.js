@@ -19,6 +19,11 @@ self.addEventListener("install", (event) => {
       // (index.html) could pair an old page with this version's files
       await cache.addAll(["./", ...self.APP_FILES].map((p) => new Request(scoped(p), { cache: "reload" })));
       // the 3D view is large: it is cached the first time it is opened
+      // with no app open there's nothing to disturb, so take over at once
+      // (otherwise the app asks at a safe moment); a guide page left with
+      // an older version would wait for the app to be opened
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      if (!windows.some((w) => isAppPage(new URL(w.url)))) self.skipWaiting();
     })()
   );
 });
