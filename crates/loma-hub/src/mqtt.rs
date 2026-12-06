@@ -27,6 +27,14 @@ pub enum LiveEvent {
     },
     /// A command got no answer from its device.
     NoAnswer { device: String },
+    /// An automation fired, was skipped or paused itself.
+    Rule {
+        rule: i64,
+        outcome: String,
+        reason: Option<String>,
+    },
+    /// Automations or the Hub's place changed (or its clock is held): refresh.
+    RulesChanged,
 }
 
 /// Fans live events out to every open stream.
@@ -92,6 +100,59 @@ pub fn apply(
             crate::switcher::SwitchEventOut::NoAnswer { device } => LiveEvent::NoAnswer { device },
         });
     }
+}
+
+/// Tell Loma what the Automator did.
+pub fn apply_rules(s: &crate::api::AppState, outs: Vec<crate::automator::RuleOut>) {
+    use crate::automator::RuleOut;
+    for o in outs {
+        s.live.send(match o {
+            RuleOut::Fired { rule } => LiveEvent::Rule {
+                rule,
+                outcome: "fired".into(),
+                reason: None,
+            },
+            RuleOut::Skipped { rule, reason } => LiveEvent::Rule {
+                rule,
+                outcome: "skipped".into(),
+                reason: Some(reason),
+            },
+            RuleOut::Paused { rule, reason } => LiveEvent::Rule {
+                rule,
+                outcome: "paused".into(),
+                reason: Some(reason),
+            },
+            RuleOut::Waiting => LiveEvent::RulesChanged,
+        });
+    }
+}
+
+/// Once a second: timed runs, unanswered commands and retries (Switcher),
+/// then automations. Both locks are held while commands are queued
+/// (Switcher first, then Automator, everywhere).
+pub fn tick(s: &crate::api::AppState, now: i64) {
+    let mut sw = s.switcher.lock().unwrap_or_else(|e| e.into_inner());
+    let mut auto = s.automator.lock().unwrap_or_else(|e| e.into_inner());
+    let (mut commands, mut events) = sw.tick(now);
+    let (rule_commands, mut outs) = auto.tick(&mut sw, now);
+    for e in &events {
+        if let crate::switcher::SwitchEventOut::NoAnswer { device } = e {
+            outs.extend(auto.no_answer(device, now));
+        }
+    }
+    // everyone sees a rule's run start at once; the state follows
+    for c in &rule_commands {
+        if let Some(i) = s.store.switch_info(&c.device).ok().flatten() {
+            events.push(crate::switcher::SwitchEventOut::State {
+                device: c.device.clone(),
+                state: i.state,
+                run_ends: i.run_ends,
+            });
+        }
+    }
+    commands.extend(rule_commands);
+    apply(s, (commands, events));
+    apply_rules(s, outs);
 }
 
 #[derive(Deserialize)]

@@ -3857,3 +3857,179 @@ ul.devices {
 .obj.sensor.switch-failed .pin-label {
   fill: var(--error);
 }
+
+/* --- automations (Hub) --------------------------------------------------- */
+
+.automations {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.auto-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.auto-head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.auto-banner {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--accent-tint);
+  color: var(--accent-strong);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.auto-place {
+  margin: 0;
+  font-size: 13px;
+}
+
+.auto-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auto-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--tile);
+}
+
+.auto-row.paused .auto-text strong {
+  color: var(--muted);
+}
+
+.auto-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.auto-text strong {
+  font-size: 14px;
+}
+
+.auto-actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.auto-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+}
+
+.auto-editor fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auto-editor legend {
+  font-size: 13px;
+  font-weight: 650;
+  margin-bottom: 4px;
+}
+
+.auto-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.auto-editor label.check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.auto-editor input,
+.auto-editor select {
+  font: inherit;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--tile);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+
+.auto-editor input.short {
+  width: 6em;
+}
+
+.auto-modes,
+.auto-days,
+.auto-inline,
+.auto-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.auto-buttons {
+  gap: 8px;
+}
+
+.chip.danger {
+  color: var(--error);
+}
+
+.switch-autos h4 {
+  margin: 8px 0 2px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.switch-autos ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.switch-autos li.paused {
+  opacity: 0.6;
+}
+
+/* read by screen readers, not shown */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

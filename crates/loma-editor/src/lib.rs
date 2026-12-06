@@ -106,6 +106,7 @@ pub(crate) mod test_util {
         ]
     }
 }
+pub mod automation;
 pub mod calendar;
 pub mod care;
 pub mod catalog;

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod app;
+mod automations;
 mod calendar;
 mod canvas;
 mod care;

@@ -9,6 +9,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 const CONN_KEY: &str = "loma.hub";
+const EN_UNREACHABLE: &str = loma_editor::strings::EN.hub_unreachable_hint;
 /// The device list is fetched again this often while connected.
 const REFRESH: Duration = Duration::from_secs(5 * 60);
 
@@ -82,6 +83,15 @@ impl DeviceView {
     }
 }
 
+/// The Hub's automations, as it lists them.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub struct AutomationsView {
+    pub rules: Vec<loma_editor::automation::RuleView>,
+    pub paused_all: bool,
+    pub place: loma_editor::automation::PlaceView,
+    pub clock_ok: bool,
+}
+
 /// The Hub as the app sees it (provided as context).
 #[derive(Clone, Copy)]
 pub struct Hub {
@@ -96,6 +106,10 @@ pub struct Hub {
     pub waiting: RwSignal<std::collections::HashMap<String, SwitchWait>>,
     /// Now (ms), ticking every second, for countdowns.
     pub clock: RwSignal<i64>,
+    /// The Hub's automations (None until fetched, or on an older Hub).
+    pub automations: RwSignal<Option<AutomationsView>>,
+    /// The automation being made (id 0) or changed, if any.
+    pub editing: RwSignal<Option<loma_editor::automation::RuleView>>,
     /// The latest switch request per device, so an older request's backup
     /// timer doesn't mark a newer one as unanswered.
     asks: StoredValue<std::collections::HashMap<String, u64>>,
@@ -213,6 +227,8 @@ impl Hub {
             features: RwSignal::new(Vec::new()),
             waiting: RwSignal::new(Default::default()),
             clock: RwSignal::new(js_sys::Date::now() as i64),
+            automations: RwSignal::new(None),
+            editing: RwSignal::new(None),
             asks: StoredValue::new(Default::default()),
             generation: RwSignal::new(0),
             refresh: StoredValue::new(0),
@@ -318,6 +334,7 @@ impl Hub {
                 })
                 .unwrap_or_default();
             self.features.set(features);
+            self.fetch_automations().await;
         }
         Ok(())
     }
@@ -483,6 +500,15 @@ impl Hub {
         let _ = source
             .add_event_listener_with_callback("no_answer", on_no_answer.as_ref().unchecked_ref());
         on_no_answer.forget();
+        // an automation fired or was skipped, or the list changed: fetch it again
+        let on_rules = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |_| {
+            leptos::task::spawn_local(self.fetch_automations());
+        });
+        for event in ["rule", "rules_changed"] {
+            let _ =
+                source.add_event_listener_with_callback(event, on_rules.as_ref().unchecked_ref());
+        }
+        on_rules.forget();
         let on_error = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
             if self.generation.get_untracked() == generation {
                 if let Some(Some(s)) = self.source.try_get_value() {
@@ -498,6 +524,79 @@ impl Hub {
         source.set_onopen(Some(on_open.as_ref().unchecked_ref()));
         on_open.forget();
         self.source.set_value(Some(source));
+    }
+
+    /// True when the Hub offers a feature ("switches", "automations").
+    pub fn has(self, feature: &str) -> bool {
+        self.features.with(|f| f.iter().any(|f| f == feature))
+    }
+
+    /// Fetch the automations again (after a change, or a rule fired).
+    pub async fn fetch_automations(self) {
+        let Some(conn) = self.conn.get_untracked() else {
+            return;
+        };
+        if !self.has("automations") {
+            self.automations.set(None);
+            return;
+        }
+        let url = format!("{}/api/automations", conn.address);
+        if let Ok((200, text)) = call("GET", &url, Some(&conn.key), None).await
+            && let Ok(v) = serde_json::from_str::<AutomationsView>(&text)
+        {
+            self.automations.set(Some(v));
+        }
+    }
+
+    /// A change to automations; Ok once the Hub took it (and the list is
+    /// fetched again), or the Hub's reason.
+    async fn change(self, method: &str, path: &str, body: Option<String>) -> Result<(), String> {
+        let conn = self.conn.get_untracked().ok_or(EN_UNREACHABLE)?;
+        let url = format!("{}{path}", conn.address);
+        let (status, text) = call(method, &url, Some(&conn.key), body)
+            .await
+            .map_err(|_| EN_UNREACHABLE.to_string())?;
+        if !(200..300).contains(&status) {
+            return Err(serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| v["error"].as_str().map(String::from))
+                .unwrap_or_else(|| EN_UNREACHABLE.to_string()));
+        }
+        self.fetch_automations().await;
+        Ok(())
+    }
+
+    /// Make (id 0) or change an automation.
+    pub async fn save_rule(self, rule: loma_editor::automation::RuleView) -> Result<(), String> {
+        let body = serde_json::to_string(&rule).map_err(|e| e.to_string())?;
+        if rule.id == 0 {
+            self.change("POST", "/api/automations", Some(body)).await
+        } else {
+            self.change("PUT", &format!("/api/automations/{}", rule.id), Some(body))
+                .await
+        }
+    }
+
+    pub async fn remove_rule(self, id: i64) -> Result<(), String> {
+        self.change("DELETE", &format!("/api/automations/{id}"), None)
+            .await
+    }
+
+    pub async fn pause_rule(self, id: i64, paused: bool) -> Result<(), String> {
+        let body = serde_json::json!({ "paused": paused }).to_string();
+        self.change("POST", &format!("/api/automations/{id}/pause"), Some(body))
+            .await
+    }
+
+    pub async fn pause_all(self, paused: bool) -> Result<(), String> {
+        let body = serde_json::json!({ "paused": paused }).to_string();
+        self.change("POST", "/api/automations/pause-all", Some(body))
+            .await
+    }
+
+    pub async fn set_place(self, place: loma_editor::automation::PlaceView) -> Result<(), String> {
+        let body = serde_json::to_string(&place).map_err(|e| e.to_string())?;
+        self.change("PUT", "/api/place", Some(body)).await
     }
 
     /// True when the Hub can switch devices.
