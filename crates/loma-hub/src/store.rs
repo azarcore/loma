@@ -34,16 +34,19 @@ pub enum ReadingKind {
     Light,
     Rain,
     Battery,
+    /// Watts (plugs that report it).
+    Power,
 }
 
 impl ReadingKind {
-    pub const ALL: [ReadingKind; 6] = [
+    pub const ALL: [ReadingKind; 7] = [
         ReadingKind::Moisture,
         ReadingKind::Temperature,
         ReadingKind::Humidity,
         ReadingKind::Light,
         ReadingKind::Rain,
         ReadingKind::Battery,
+        ReadingKind::Power,
     ];
 
     pub fn name(self) -> &'static str {
@@ -54,6 +57,7 @@ impl ReadingKind {
             ReadingKind::Light => "light",
             ReadingKind::Rain => "rain",
             ReadingKind::Battery => "battery",
+            ReadingKind::Power => "power",
         }
     }
 
@@ -99,6 +103,148 @@ pub struct Announce {
     pub brand: String,
     #[serde(default)]
     pub readings: Vec<ReadingKind>,
+    /// It can be switched on and off.
+    #[serde(default)]
+    pub switch: bool,
+    /// What the device says it switches, if it knows.
+    #[serde(default)]
+    pub kind: Option<SwitchKind>,
+}
+
+/// What a switch switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchKind {
+    Valve,
+    Plug,
+    Light,
+    Other,
+}
+
+impl SwitchKind {
+    fn name(self) -> &'static str {
+        match self {
+            SwitchKind::Valve => "valve",
+            SwitchKind::Plug => "plug",
+            SwitchKind::Light => "light",
+            SwitchKind::Other => "other",
+        }
+    }
+
+    fn parse(s: &str) -> SwitchKind {
+        match s {
+            "valve" => SwitchKind::Valve,
+            "plug" => SwitchKind::Plug,
+            "light" => SwitchKind::Light,
+            _ => SwitchKind::Other,
+        }
+    }
+}
+
+/// What a switch is doing, as its device last said.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SwitchState {
+    Unknown,
+    On,
+    Off,
+    /// It wouldn't switch off; the Hub keeps trying.
+    Failed,
+}
+
+impl SwitchState {
+    fn name(self) -> &'static str {
+        match self {
+            SwitchState::Unknown => "unknown",
+            SwitchState::On => "on",
+            SwitchState::Off => "off",
+            SwitchState::Failed => "failed",
+        }
+    }
+
+    fn parse(s: &str) -> SwitchState {
+        match s {
+            "on" => SwitchState::On,
+            "off" => SwitchState::Off,
+            "failed" => SwitchState::Failed,
+            _ => SwitchState::Unknown,
+        }
+    }
+}
+
+/// A switch's settings and state.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SwitchInfo {
+    pub kind: SwitchKind,
+    pub state: SwitchState,
+    /// The run time used when none is given (valves) — minutes.
+    pub minutes: u32,
+    /// When the current timed run ends (unix ms).
+    pub run_ends: Option<i64>,
+    /// When the state last changed.
+    pub changed: Option<i64>,
+}
+
+/// Who switched it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Who {
+    /// A paired phone or browser (key id).
+    Key(i64),
+    /// A timed run ended.
+    Timer,
+    /// Someone switched it at the device, or the device did.
+    Device,
+    /// The Hub closed it after starting up.
+    Restart,
+}
+
+impl Who {
+    fn store(self) -> String {
+        match self {
+            Who::Key(id) => format!("key:{id}"),
+            Who::Timer => "timer".into(),
+            Who::Device => "device".into(),
+            Who::Restart => "restart".into(),
+        }
+    }
+
+    fn load(s: &str) -> Who {
+        match s {
+            "timer" => Who::Timer,
+            "restart" => Who::Restart,
+            s => s
+                .strip_prefix("key:")
+                .and_then(|n| n.parse().ok())
+                .map_or(Who::Device, Who::Key),
+        }
+    }
+}
+
+/// One on or off in a switch's history.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SwitchEvent {
+    pub at: i64,
+    pub on: bool,
+    pub who: Who,
+}
+
+/// The kind of a newly announced switch: what it says, else words in its
+/// name or model, else "other".
+pub fn guess_kind(a: &Announce) -> SwitchKind {
+    if let Some(k) = a.kind {
+        return k;
+    }
+    let words = format!("{} {}", a.name, a.model).to_lowercase();
+    let has = |list: &[&str]| list.iter().any(|w| words.contains(w));
+    if has(&["valve", "water", "irrigation", "sprinkler"]) {
+        SwitchKind::Valve
+    } else if has(&["plug", "socket", "outlet"]) {
+        SwitchKind::Plug
+    } else if has(&["light", "lamp", "bulb"]) {
+        SwitchKind::Light
+    } else {
+        SwitchKind::Other
+    }
 }
 
 /// A device as Loma sees it, with its latest value of each reading.
@@ -112,6 +258,18 @@ pub struct Device {
     pub state: DeviceState,
     /// (reading, value, unix ms)
     pub last: Vec<(ReadingKind, f64, i64)>,
+    /// Present when it can be switched.
+    pub switch: Option<SwitchInfo>,
+}
+
+fn switch_row(r: &rusqlite::Row) -> rusqlite::Result<SwitchInfo> {
+    Ok(SwitchInfo {
+        kind: SwitchKind::parse(&r.get::<_, String>(0)?),
+        state: SwitchState::parse(&r.get::<_, String>(1)?),
+        minutes: r.get(2)?,
+        run_ends: r.get(3)?,
+        changed: r.get(4)?,
+    })
 }
 
 pub struct Store {
@@ -128,6 +286,13 @@ CREATE TABLE IF NOT EXISTS readings (
 CREATE INDEX IF NOT EXISTS readings_by_time ON readings (device, kind, at);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS codes (code TEXT NOT NULL, created INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS switches (
+    id TEXT PRIMARY KEY, kind TEXT NOT NULL, kind_set INTEGER NOT NULL DEFAULT 0,
+    minutes INTEGER NOT NULL DEFAULT 10, state TEXT NOT NULL DEFAULT 'unknown',
+    changed INTEGER, run_ends INTEGER);
+CREATE TABLE IF NOT EXISTS switch_events (
+    device TEXT NOT NULL, at INTEGER NOT NULL, is_on INTEGER NOT NULL, who TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS switch_events_by_time ON switch_events (device, at);
 CREATE TABLE IF NOT EXISTS keys (
     id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, label TEXT NOT NULL, created INTEGER NOT NULL);
 ";
@@ -155,6 +320,14 @@ impl Store {
     /// changed is kept.
     pub fn announce(&self, id: &str, a: Announce, now: i64) -> Result<()> {
         let readings = serde_json::to_string(&a.readings).unwrap_or_else(|_| "[]".into());
+        if a.switch {
+            self.db().execute(
+                "INSERT INTO switches (id, kind) VALUES (?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET
+                   kind = CASE WHEN kind_set THEN kind ELSE excluded.kind END",
+                params![id, guess_kind(&a).name()],
+            )?;
+        }
         self.db().execute(
             "INSERT INTO devices (id, name, model, brand, readings, state, announced)
              VALUES (?1, ?2, ?3, ?4, ?5, 'new', ?6)
@@ -210,6 +383,13 @@ impl Store {
                 }
             }
             last.sort_by_key(|l| l.0 as u8);
+            let switch = db
+                .query_row(
+                    "SELECT kind, state, minutes, run_ends, changed FROM switches WHERE id = ?1",
+                    [&id],
+                    switch_row,
+                )
+                .optional()?;
             out.push(Device {
                 id,
                 name,
@@ -218,6 +398,7 @@ impl Store {
                 readings: serde_json::from_str(&readings).unwrap_or_default(),
                 state: DeviceState::parse(&state),
                 last,
+                switch,
             });
         }
         Ok(out)
@@ -288,11 +469,113 @@ impl Store {
         Ok(rows)
     }
 
-    /// Drop readings older than a year; how many went.
+    /// Drop readings and switch history older than a year; how many went.
     pub fn prune(&self, now: i64) -> Result<usize> {
+        let db = self.db();
+        let n = db.execute("DELETE FROM readings WHERE at < ?1", [now - KEEP_MS])?;
+        Ok(n + db.execute("DELETE FROM switch_events WHERE at < ?1", [now - KEEP_MS])?)
+    }
+
+    /// The person's choice of kind and default run time for a switch.
+    pub fn set_switch(
+        &self,
+        id: &str,
+        kind: Option<SwitchKind>,
+        minutes: Option<u32>,
+    ) -> Result<()> {
+        let db = self.db();
+        if db.execute("UPDATE switches SET id = id WHERE id = ?1", [id])? == 0 {
+            return Err(StoreError::NoDevice);
+        }
+        if let Some(k) = kind {
+            db.execute(
+                "UPDATE switches SET kind = ?2, kind_set = 1 WHERE id = ?1",
+                params![id, k.name()],
+            )?;
+        }
+        if let Some(m) = minutes {
+            db.execute(
+                "UPDATE switches SET minutes = ?2 WHERE id = ?1",
+                params![id, m],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The switch's settings and state, if it is one.
+    pub fn switch_info(&self, id: &str) -> Result<Option<SwitchInfo>> {
         Ok(self
             .db()
-            .execute("DELETE FROM readings WHERE at < ?1", [now - KEEP_MS])?)
+            .query_row(
+                "SELECT kind, state, minutes, run_ends, changed FROM switches WHERE id = ?1",
+                [id],
+                switch_row,
+            )
+            .optional()?)
+    }
+
+    pub fn switch_state(&self, id: &str, state: SwitchState, at: i64) -> Result<()> {
+        self.db().execute(
+            "UPDATE switches SET state = ?2, changed = ?3 WHERE id = ?1",
+            params![id, state.name(), at],
+        )?;
+        Ok(())
+    }
+
+    /// Start (Some end) or clear (None) a switch's timed run.
+    pub fn set_run(&self, id: &str, ends: Option<i64>) -> Result<()> {
+        self.db().execute(
+            "UPDATE switches SET run_ends = ?2 WHERE id = ?1",
+            params![id, ends],
+        )?;
+        Ok(())
+    }
+
+    /// Switches with a timed run going: (id, ends).
+    pub fn runs(&self) -> Result<Vec<(String, i64)>> {
+        let db = self.db();
+        let mut q =
+            db.prepare("SELECT id, run_ends FROM switches WHERE run_ends IS NOT NULL ORDER BY id")?;
+        let rows = q
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    pub fn log_switch(&self, id: &str, e: SwitchEvent) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO switch_events (device, at, is_on, who) VALUES (?1, ?2, ?3, ?4)",
+            params![id, e.at, e.on, e.who.store()],
+        )?;
+        Ok(())
+    }
+
+    /// A switch's ons and offs between two times, oldest first.
+    pub fn switch_history(&self, id: &str, from: i64, to: i64) -> Result<Vec<SwitchEvent>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT at, is_on, who FROM switch_events WHERE device = ?1 AND at BETWEEN ?2 AND ?3 ORDER BY at",
+        )?;
+        let rows = q
+            .query_map(params![id, from, to], |r| {
+                Ok(SwitchEvent {
+                    at: r.get(0)?,
+                    on: r.get(1)?,
+                    who: Who::load(&r.get::<_, String>(2)?),
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// The label of a paired key, if it is still paired.
+    pub fn key_label(&self, key_id: i64) -> Result<Option<String>> {
+        Ok(self
+            .db()
+            .query_row("SELECT label FROM keys WHERE id = ?1", [key_id], |r| {
+                r.get(0)
+            })
+            .optional()?)
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {

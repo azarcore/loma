@@ -188,13 +188,16 @@ app itself stays quick to load.
 </tr>
 </table>
 
-### Sensors on the plan
+### Sensors and switches on the plan
 
-Loma works on its own. If you want sensors, a **Loma Hub** at home — one Docker install on a Raspberry Pi or Linux
-computer — collects readings from Wi-Fi sensors (Shelly, Tasmota, ESPHome) and Loma shows them live on the plan where
-they really are, with a day or a week of history. Pairing is a QR code; reaching it from away goes through your own free
+Loma works on its own. If you want sensors and switches, a **Loma Hub** at home — one Docker install on a Raspberry Pi
+or Linux computer — talks to Wi-Fi devices (Shelly, Tasmota, ESPHome). Loma shows sensors live on the plan where they
+really are, with a day or a week of history, and switches **valves, plugs and lights** from the plan, the Devices panel
+or the device's details. Valves always water for a set time and the Hub closes them when it's up — even if your phone
+loses signal — with the device's own off-timer as a backup where it has one; every switch keeps a history of who
+switched it. Pairing is a QR code; reaching it from away goes through your own free
 [Tailscale](https://tailscale.com) network, so nothing about your home passes through anyone else's server. The Hub
-has demo sensors for trying it without hardware.
+has demo sensors, a demo valve and a demo light for trying it without hardware.
 
 Set it up with the [guide](https://azarcore.github.io/loma/hub/), or start it straight away on a Linux computer or
 Raspberry Pi with Docker:
@@ -203,7 +206,7 @@ Raspberry Pi with Docker:
 docker run -d --name loma-hub --restart unless-stopped --network host -v loma-hub:/data ghcr.io/azarcore/loma-hub:latest
 ```
 
-Then open its page at port 7811 of that computer. Watering and other automations, and a ready-made Raspberry Pi card,
+Then open its page at port 7811 of that computer. Automations like "water when dry", and a ready-made Raspberry Pi card,
 come next.
 
 <details>
@@ -304,7 +307,8 @@ shadows line up. Multiple storeys and roofs are still to come.
 
 **Ideas for next**
 
-- [ ] Loma Hub: switch devices, automations like "water when dry", a ready-made Raspberry Pi image
+- [x] Loma Hub, part 2: switch valves, plugs and lights, with Hub-run watering timers
+- [ ] Loma Hub: automations like "water when dry", a ready-made Raspberry Pi image
 - [ ] More than one storey, and roofs
 - [ ] More plants, and plant information beyond size
 - [ ] Optional sync between your devices

@@ -12,6 +12,8 @@ fn bed() -> Announce {
         model: "H&T".into(),
         brand: "demo".into(),
         readings: vec![ReadingKind::Moisture, ReadingKind::Battery],
+        switch: false,
+        kind: None,
     }
 }
 
@@ -53,6 +55,8 @@ fn readings_before_the_announce_are_kept() {
             model: "H&T".into(),
             brand: "shelly".into(),
             readings: vec![ReadingKind::Temperature],
+            switch: false,
+            kind: None,
         },
         6,
     )

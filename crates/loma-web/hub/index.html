@@ -436,13 +436,14 @@
         <h1>Connect your garden</h1>
         <p class="lede">
           Loma works on its own. Add a Loma Hub at home and Loma reads your
-          sensors and shows them on the plan, even while you're away. Watering
-          and lights come next.
+          sensors, waters your beds and switches your lights from the plan,
+          even while you're away.
         </p>
         <p class="planned">
-          Loma Hub 0.1 shows your sensors on the plan. Automations, like
-          watering when a bed is dry, and a ready-made Raspberry Pi card are
-          coming; the parts of this guide about them are marked.
+          Loma Hub 0.2 shows your sensors and switches your valves, plugs and
+          lights by hand. Automations, like watering when a bed is dry, and a
+          ready-made Raspberry Pi card are coming; the parts of this guide
+          about them are marked.
         </p>
 
         <figure class="scene" aria-label="A sensor in a bed sends readings to the Loma Hub at home; your phone reaches the Hub from anywhere.">
@@ -475,7 +476,7 @@
           </svg>
           <figcaption class="caption">
             <span><strong>Sensors on your plan</strong>where they are in the garden or home</span>
-            <span><strong>Loma Hub at home</strong>keeps your readings, always on</span>
+            <span><strong>Loma Hub at home</strong>keeps readings, runs the timers, always on</span>
             <span><strong>You, anywhere</strong>check in and take over from your phone</span>
           </figcaption>
         </figure>
@@ -485,7 +486,7 @@
           <li><strong>Something always on</strong><span>A Raspberry Pi 4 or 5 with a 32 GB microSD card, or any Linux computer with Docker. A Mac or Windows computer works for trying Loma with demo sensors.</span></li>
           <li><strong>Your home internet</strong><span>The Hub joins your Wi-Fi, or plugs into your router with a cable.</span></li>
           <li><strong>Your phone with Loma</strong><span>Open Loma once and add it to your home screen.</span></li>
-          <li><strong>Sensors or devices</strong><span>Wi-Fi sensors from Shelly, Tasmota or ESPHome. Zigbee and Home Assistant are coming.</span></li>
+          <li><strong>Sensors or devices</strong><span>Wi-Fi sensors, valves, plugs and lights from Shelly, Tasmota or ESPHome. Zigbee and Home Assistant are coming.</span></li>
         </ul>
         <p class="tip">About 30 minutes, most of it waiting for the Hub to start.</p>
 
@@ -554,11 +555,12 @@ sudo docker run -d --name loma-hub --restart unless-stopped \
           </li>
 
           <li class="step">
-            <h3>Add a sensor <span class="time">5 min</span></h3>
+            <h3>Add a sensor or switch <span class="time">5 min</span></h3>
             <ol>
               <li>In <span class="ui">Devices</span>, choose <span class="ui">Add a device</span> and pick the brand: Shelly, Tasmota or ESPHome.</li>
               <li>Loma shows the steps and the device login (server, port, username, password) to enter in the device's own settings.</li>
-              <li>The sensor appears in the list marked <span class="ui">New</span>. Choose <span class="ui">Keep</span>, then <span class="ui">Place on plan</span> and click where it really is: the bed, the lawn or the room.</li>
+              <li>It appears in the list marked <span class="ui">New</span>. Choose <span class="ui">Keep</span>, then <span class="ui">Place on plan</span> and click where it really is: the bed, the lawn or the room.</li>
+              <li>For a switch, check its <span class="ui">Kind</span> — valve, plug, light or other. Valves always water for a set time (5 to 60 minutes) and your Hub closes them when the time is up, even if Loma is closed.</li>
             </ol>
           </li>
 
@@ -577,7 +579,8 @@ sudo docker run -d --name loma-hub --restart unless-stopped \
 
         <h2 id="away">When you're away</h2>
         <div class="away">
-          <p>Open Loma on your phone with Tailscale on. You'll see your garden and home as they are right now: every sensor's latest reading and its history. Switching devices and automations come next.</p>
+          <p>Open Loma on your phone with Tailscale on. You'll see your garden and home as they are right now — every sensor's latest reading and every switch's state — and you can water a bed or switch a light. Automations come next.</p>
+          <p>Shelly and Tasmota valves also get their own off-timer from the Hub, so they close even if the Hub stops. ESPHome valves rely on the Hub alone: keep it on while they run.</p>
           <p>If your home internet goes down, your Hub keeps running everything at home and keeps the history, so you can see what happened once it's back.</p>
         </div>
 

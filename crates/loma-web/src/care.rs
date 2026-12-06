@@ -295,6 +295,16 @@ fn single_view(state: RwSignal<EditorState>, ui: CareUi, id: ObjectId) -> AnyVie
         let Some(o) = doc.object(id) else {
             return ().into_any();
         };
+        // a placed device: its readings, switch controls and history
+        if matches!(o.kind, ObjectKind::Sensor { .. }) {
+            let o = o.clone();
+            let name = o.name.clone();
+            return view! {
+                <h2 class="device-card-title">{name}</h2>
+                <crate::devices::SensorPanel object=o />
+            }
+            .into_any();
+        }
         let units = doc.units;
         let care = s.care_of(id);
         let size = match &o.kind {

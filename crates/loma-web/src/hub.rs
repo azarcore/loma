@@ -44,6 +44,30 @@ pub struct DeviceView {
     /// (reading, value, unix ms)
     #[serde(default)]
     pub last: Vec<(String, f64, i64)>,
+    /// Present when it can be switched.
+    #[serde(default)]
+    pub switch: Option<SwitchView>,
+}
+
+/// A switch as the Hub describes it.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct SwitchView {
+    /// "valve", "plug", "light" or "other"
+    pub kind: String,
+    /// "unknown", "on", "off" or "failed"
+    pub state: String,
+    /// The usual run (valves), minutes.
+    pub minutes: u32,
+    /// When the current timed run ends (unix ms).
+    pub run_ends: Option<i64>,
+}
+
+/// What Loma is waiting for on a switch.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SwitchWait {
+    /// Asked for on (true) or off (false); waiting for the device to say so.
+    Switching(bool),
+    NoAnswer,
 }
 
 impl DeviceView {
@@ -66,6 +90,15 @@ pub struct Hub {
     pub devices: RwSignal<Vec<DeviceView>>,
     /// Whether the Devices card is open.
     pub open: RwSignal<bool>,
+    /// What the Hub can do (e.g. "switches").
+    pub features: RwSignal<Vec<String>>,
+    /// Switches waiting for their device, by device id.
+    pub waiting: RwSignal<std::collections::HashMap<String, SwitchWait>>,
+    /// Now (ms), ticking every second, for countdowns.
+    pub clock: RwSignal<i64>,
+    /// The latest switch request per device, so an older request's backup
+    /// timer doesn't mark a newer one as unanswered.
+    asks: StoredValue<std::collections::HashMap<String, u64>>,
     /// Bumped on each connection attempt, so stale retries stop.
     generation: RwSignal<u64>,
     /// The one device-list refresh loop that may run (older loops stop).
@@ -177,6 +210,10 @@ impl Hub {
             status: RwSignal::new(HubStatus::NotConnected),
             devices: RwSignal::new(Vec::new()),
             open: RwSignal::new(false),
+            features: RwSignal::new(Vec::new()),
+            waiting: RwSignal::new(Default::default()),
+            clock: RwSignal::new(js_sys::Date::now() as i64),
+            asks: StoredValue::new(Default::default()),
             generation: RwSignal::new(0),
             refresh: StoredValue::new(0),
             backoff: StoredValue::new(2),
@@ -267,6 +304,21 @@ impl Hub {
         }
         let list: Vec<DeviceView> = serde_json::from_str(&text).map_err(|_| 0u16)?;
         self.devices.set(list);
+        if let Ok((200, info)) =
+            call("GET", &format!("{}/api/info", conn.address), None, None).await
+        {
+            let features = serde_json::from_str::<serde_json::Value>(&info)
+                .ok()
+                .and_then(|v| {
+                    v["features"].as_array().map(|a| {
+                        a.iter()
+                            .filter_map(|f| f.as_str().map(String::from))
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .unwrap_or_default();
+            self.features.set(features);
+        }
         Ok(())
     }
 
@@ -372,6 +424,65 @@ impl Hub {
         let _ =
             source.add_event_listener_with_callback("reading", on_reading.as_ref().unchecked_ref());
         on_reading.forget();
+        let on_switch =
+            Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
+                let Some(text) = e.data().as_string() else {
+                    return;
+                };
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    return;
+                };
+                let (Some(device), Some(state)) = (v["device"].as_str(), v["state"].as_str())
+                else {
+                    return;
+                };
+                let run_ends = v["run_ends"].as_i64();
+                self.devices.update(|ds| {
+                    if let Some(sw) = ds
+                        .iter_mut()
+                        .find(|d| d.id == device)
+                        .and_then(|d| d.switch.as_mut())
+                    {
+                        sw.state = state.to_string();
+                        sw.run_ends = run_ends;
+                    }
+                });
+                // the wait ends when the device reports what was asked for (a
+                // run starting or ending first doesn't count), or that it failed
+                self.waiting.update(|w| {
+                    let done = match w.get(device) {
+                        Some(SwitchWait::Switching(true)) => state == "on",
+                        Some(SwitchWait::Switching(false)) => state == "off" || state == "failed",
+                        Some(SwitchWait::NoAnswer) => {
+                            state == "on" || state == "off" || state == "failed"
+                        }
+                        None => false,
+                    };
+                    if done {
+                        w.remove(device);
+                    }
+                });
+            });
+        let _ =
+            source.add_event_listener_with_callback("switch", on_switch.as_ref().unchecked_ref());
+        on_switch.forget();
+        let on_no_answer =
+            Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |e: web_sys::MessageEvent| {
+                let Some(text) = e.data().as_string() else {
+                    return;
+                };
+                let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else {
+                    return;
+                };
+                if let Some(device) = v["device"].as_str() {
+                    self.waiting.update(|w| {
+                        w.insert(device.to_string(), SwitchWait::NoAnswer);
+                    });
+                }
+            });
+        let _ = source
+            .add_event_listener_with_callback("no_answer", on_no_answer.as_ref().unchecked_ref());
+        on_no_answer.forget();
         let on_error = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
             if self.generation.get_untracked() == generation {
                 if let Some(Some(s)) = self.source.try_get_value() {
@@ -387,6 +498,121 @@ impl Hub {
         source.set_onopen(Some(on_open.as_ref().unchecked_ref()));
         on_open.forget();
         self.source.set_value(Some(source));
+    }
+
+    /// True when the Hub can switch devices.
+    pub fn can_switch(self) -> bool {
+        self.features.with(|f| f.iter().any(|f| f == "switches"))
+    }
+
+    /// Switch a device on or off; valves (and "off after") run for `minutes`.
+    /// The result arrives on the live stream; meanwhile it shows "Switching…".
+    pub fn switch(self, id: String, on: bool, minutes: Option<u32>) {
+        let Some(conn) = self.conn.get_untracked() else {
+            return;
+        };
+        self.waiting.update(|w| {
+            w.insert(id.clone(), SwitchWait::Switching(on));
+        });
+        let mut ask = 0;
+        self.asks.update_value(|a| {
+            ask = a.get(&id).copied().unwrap_or(0) + 1;
+            a.insert(id.clone(), ask);
+        });
+        let mut body = serde_json::json!({ "on": on });
+        if let Some(m) = minutes {
+            body["minutes"] = m.into();
+        }
+        let url = format!("{}/api/devices/{id}/switch", conn.address);
+        leptos::task::spawn_local(async move {
+            let ok = matches!(
+                call("POST", &url, Some(&conn.key), Some(body.to_string())).await,
+                Ok((202, _))
+            );
+            if !ok {
+                self.waiting.update(|w| {
+                    w.insert(id.clone(), SwitchWait::NoAnswer);
+                });
+            }
+            // the Hub says "no answer" after 10 s; in case its message is lost
+            let id2 = id.clone();
+            set_timeout(
+                move || {
+                    if self.asks.with_value(|a| a.get(&id2).copied()) != Some(ask) {
+                        return; // a newer request has its own timer
+                    }
+                    self.waiting.update(|w| {
+                        if matches!(w.get(&id2), Some(SwitchWait::Switching(_))) {
+                            w.insert(id2.clone(), SwitchWait::NoAnswer);
+                        }
+                    });
+                },
+                Duration::from_secs(12),
+            );
+        });
+    }
+
+    /// Change a switch's kind or usual run.
+    pub fn set_switch(self, id: String, kind: Option<&'static str>, minutes: Option<u32>) {
+        let Some(conn) = self.conn.get_untracked() else {
+            return;
+        };
+        self.devices.update(|ds| {
+            if let Some(sw) = ds
+                .iter_mut()
+                .find(|d| d.id == id)
+                .and_then(|d| d.switch.as_mut())
+            {
+                if let Some(k) = kind {
+                    sw.kind = k.to_string();
+                }
+                if let Some(m) = minutes {
+                    sw.minutes = m;
+                }
+            }
+        });
+        let mut body = serde_json::Map::new();
+        if let Some(k) = kind {
+            body.insert("kind".into(), k.into());
+        }
+        if let Some(m) = minutes {
+            body.insert("minutes".into(), m.into());
+        }
+        let url = format!("{}/api/devices/{id}", conn.address);
+        leptos::task::spawn_local(async move {
+            let _ = call(
+                "PATCH",
+                &url,
+                Some(&conn.key),
+                Some(serde_json::Value::Object(body).to_string()),
+            )
+            .await;
+        });
+    }
+
+    /// A switch's ons and offs between two times: (unix ms, on, who).
+    pub async fn switch_history(self, id: &str, from: i64, to: i64) -> Vec<(i64, bool, String)> {
+        let Some(conn) = self.conn.get_untracked() else {
+            return Vec::new();
+        };
+        let url = format!(
+            "{}/api/devices/{id}/switch-history?from={from}&to={to}",
+            conn.address
+        );
+        let Ok((200, text)) = call("GET", &url, Some(&conn.key), None).await else {
+            return Vec::new();
+        };
+        serde_json::from_str::<Vec<serde_json::Value>>(&text)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|e| {
+                Some((
+                    e["at"].as_i64()?,
+                    e["on"].as_bool()?,
+                    e["who"].as_str()?.to_string(),
+                ))
+            })
+            .collect()
     }
 
     /// Rename a device or mark it kept or hidden.
@@ -467,6 +693,11 @@ impl Hub {
 pub fn provide_hub() {
     let hub = Hub::new();
     provide_context(hub);
+    // a second hand for countdowns
+    let _ = set_interval_with_handle(
+        move || hub.clock.set(js_sys::Date::now() as i64),
+        Duration::from_secs(1),
+    );
     if hub.conn.get_untracked().is_some() {
         hub.connect();
     }

@@ -45,7 +45,7 @@
   "type": "function",
   "z": "tab-demo",
   "name": "demo on/off",
-  "func": "\nconst on = String(msg.payload) === \"on\";\nflow.set(\"on\", on);\nif (on) return null; // the 30-second tick sends readings from now on\n// off: take the demo devices away (empty retained announces clear them)\nreturn [[\"demo-bed\", \"demo-lawn\", \"demo-greenhouse\"].map(id => ({ topic: `loma/announce/${id}`, payload: \"\", retain: true }))];\n",
+  "func": "\nconst on = String(msg.payload) === \"on\";\nflow.set(\"on\", on);\nif (on) return null; // the 30-second tick sends readings from now on\n// off: take the demo devices away (empty retained announces clear them)\nreturn [[\"demo-bed\", \"demo-lawn\", \"demo-greenhouse\", \"demo-valve\", \"demo-light\"].map(id => ({ topic: `loma/announce/${id}`, payload: \"\", retain: true }))];\n",
   "outputs": 1,
   "timeout": 0,
   "noerr": 0,
@@ -90,7 +90,7 @@
   "type": "function",
   "z": "tab-demo",
   "name": "demo readings",
-  "func": "\nif (!flow.get(\"on\")) return null;\nconst now = Date.now();\nconst day = ((now / 3600000) % 24) / 24;                 // 0..1 through the day (UTC)\nconst wave = Math.sin((day - 0.25) * 2 * Math.PI);       // warmest in the afternoon\nconst slow = Math.sin(now / 86400000 * 2 * Math.PI / 3); // a three-day swing\nconst at = now;\nconst out = [];\nconst send = (id, kind, value) => out.push({ topic: `loma/reading/${id}/${kind}`,\n  payload: { value: Math.round(value * 10) / 10, at }, retain: false });\nconst ann = (id, name, readings) => out.push({ topic: `loma/announce/${id}`,\n  payload: { name, model: \"Demo sensor\", brand: \"demo\", readings }, retain: true });\nann(\"demo-bed\", \"Bed sensor (demo)\", [\"moisture\", \"temperature\", \"battery\"]);\nann(\"demo-lawn\", \"Lawn sensor (demo)\", [\"moisture\"]);\nann(\"demo-greenhouse\", \"Greenhouse sensor (demo)\", [\"temperature\", \"humidity\"]);\nsend(\"demo-bed\", \"moisture\", 32 + 10 * slow - 4 * wave);\nsend(\"demo-bed\", \"temperature\", 17 + 7 * wave);\nconst battery = (flow.get(\"battery\") || 96) - 0.01;\nflow.set(\"battery\", Math.max(battery, 20));\nsend(\"demo-bed\", \"battery\", battery);\nsend(\"demo-lawn\", \"moisture\", 27 + 8 * slow - 6 * wave);\nsend(\"demo-greenhouse\", \"temperature\", 23 + 9 * wave);\nsend(\"demo-greenhouse\", \"humidity\", 67 - 15 * wave);\nreturn [out];\n",
+  "func": "\nif (!flow.get(\"on\")) return null;\nconst now = Date.now();\nconst day = ((now / 3600000) % 24) / 24;                 // 0..1 through the day (UTC)\nconst wave = Math.sin((day - 0.25) * 2 * Math.PI);       // warmest in the afternoon\nconst slow = Math.sin(now / 86400000 * 2 * Math.PI / 3); // a three-day swing\nconst at = now;\nconst out = [];\nconst send = (id, kind, value) => out.push({ topic: `loma/reading/${id}/${kind}`,\n  payload: { value: Math.round(value * 10) / 10, at }, retain: false });\nconst ann = (id, name, readings) => out.push({ topic: `loma/announce/${id}`,\n  payload: { name, model: \"Demo sensor\", brand: \"demo\", readings }, retain: true });\nann(\"demo-bed\", \"Bed sensor (demo)\", [\"moisture\", \"temperature\", \"battery\"]);\nann(\"demo-lawn\", \"Lawn sensor (demo)\", [\"moisture\"]);\nann(\"demo-greenhouse\", \"Greenhouse sensor (demo)\", [\"temperature\", \"humidity\"]);\nout.push({ topic: \"loma/announce/demo-valve\", retain: true,\n  payload: { name: \"Bed valve (demo)\", model: \"Demo valve\", brand: \"demo\", readings: [], switch: true, kind: \"valve\" } });\nout.push({ topic: \"loma/announce/demo-light\", retain: true,\n  payload: { name: \"Porch light (demo)\", model: \"Demo light\", brand: \"demo\", readings: [], switch: true, kind: \"light\" } });\nsend(\"demo-bed\", \"moisture\", 32 + 10 * slow - 4 * wave);\nsend(\"demo-bed\", \"temperature\", 17 + 7 * wave);\nconst battery = (flow.get(\"battery\") || 96) - 0.01;\nflow.set(\"battery\", Math.max(battery, 20));\nsend(\"demo-bed\", \"battery\", battery);\nsend(\"demo-lawn\", \"moisture\", 27 + 8 * slow - 6 * wave);\nsend(\"demo-greenhouse\", \"temperature\", 23 + 9 * wave);\nsend(\"demo-greenhouse\", \"humidity\", 67 - 15 * wave);\nreturn [out];\n",
   "outputs": 1,
   "timeout": 0,
   "noerr": 0,
@@ -122,6 +122,47 @@
   "x": 680,
   "y": 120,
   "wires": []
+ },
+ {
+  "id": "demo-cmd",
+  "type": "mqtt in",
+  "z": "tab-demo",
+  "name": "loma/command/+",
+  "topic": "loma/command/+",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 240,
+  "wires": [
+   [
+    "demo-cmd-fn"
+   ]
+  ]
+ },
+ {
+  "id": "demo-cmd-fn",
+  "type": "function",
+  "z": "tab-demo",
+  "name": "demo switches",
+  "func": "\n// the demo valve and light answer like real ones: half a second later, and\n// they honour their own off-timer\nconst id = msg.topic.split(\"/\")[2];\nif (![\"demo-valve\", \"demo-light\"].includes(id) || !flow.get(\"on\")) return null;\nconst p = typeof msg.payload === \"object\" ? msg.payload : {};\nconst report = on => node.send({ topic: `loma/state/${id}`, payload: { on, at: Date.now() }, retain: false });\nconst timers = context.get(\"timers\") || {};\nif (timers[id]) { clearTimeout(timers[id]); delete timers[id]; }\nsetTimeout(() => report(!!p.on), 500);\nif (p.on && p.auto_off_s > 0) timers[id] = setTimeout(() => report(false), p.auto_off_s * 1000);\ncontext.set(\"timers\", timers);\nreturn null;\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 240,
+  "wires": [
+   [
+    "demo-out"
+   ]
+  ]
  },
  {
   "id": "tab-shelly",
@@ -156,7 +197,7 @@
   "type": "function",
   "z": "tab-shelly",
   "name": "Shelly to Loma",
-  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it reports a reading kind not seen before\nfunction announce(id, name, model, brand, kinds) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || [];\n  const all = Array.from(new Set(before.concat(kinds))).filter(k => KINDS.includes(k));\n  if (all.length === before.length && before.length > 0) return null;\n  seen[id] = all;\n  flow.set(\"seen\", seen);\n  return { topic: `loma/announce/${id}`, payload: { name, model, brand, readings: all }, retain: true };\n}\n\n// topic: <prefix>/status/<component>, prefix like \"shellyhtg3-a8032ab12345\"\nconst [prefix, , component] = msg.topic.split(\"/\");\nif (!/^shelly/i.test(prefix)) return null;\nconst p = typeof msg.payload === \"object\" ? msg.payload : {};\nconst mac = (prefix.split(\"-\").pop() || prefix).toLowerCase();\nconst id = `shelly-${mac}`;\nconst out = [];\nif (component.startsWith(\"temperature:\")) out.push(reading(id, \"temperature\", p.tC));\nif (component.startsWith(\"humidity:\")) out.push(reading(id, \"humidity\", p.rh));\nif (component.startsWith(\"illuminance:\")) out.push(reading(id, \"light\", p.lux));\nif (component.startsWith(\"devicepower:\")) out.push(reading(id, \"battery\", p.battery && p.battery.percent));\nconst kinds = out.filter(Boolean).map(m => m.topic.split(\"/\")[3]);\nif (kinds.length === 0) return null;\nconst model = prefix.replace(/-[^-]*$/, \"\");\nout.unshift(announce(id, `Shelly ${mac.slice(-4)}`, model, \"shelly\", kinds));\nreturn [out.filter(Boolean)];\n",
+  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\", \"power\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// a switch's state as the device reports it\nfunction state(id, on) {\n  return { topic: `loma/state/${id}`, payload: { on: !!on, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it shows a reading kind (or a\n// switch) not seen before\nfunction announce(id, name, model, brand, kinds, isSwitch) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || { readings: [], sw: false };\n  const all = Array.from(new Set(before.readings.concat(kinds))).filter(k => KINDS.includes(k));\n  const sw = before.sw || !!isSwitch;\n  if (seen[id] && all.length === before.readings.length && sw === before.sw) return null;\n  seen[id] = { readings: all, sw };\n  flow.set(\"seen\", seen);\n  const payload = { name, model, brand, readings: all };\n  if (sw) payload.switch = true;\n  return { topic: `loma/announce/${id}`, payload, retain: true };\n}\n// where to send a switch's commands (device id \u2192 brand details)\nfunction remember(id, target) {\n  const t = flow.get(\"targets\", \"keep\") || {};\n  t[id] = target;\n  flow.set(\"targets\", t, \"keep\");\n}\n\n// topic: <prefix>/status/<component>, prefix like \"shellyhtg3-a8032ab12345\"\nconst [prefix, , component] = msg.topic.split(\"/\");\nif (!/^shelly/i.test(prefix)) return null;\nconst p = typeof msg.payload === \"object\" ? msg.payload : {};\nconst mac = (prefix.split(\"-\").pop() || prefix).toLowerCase().replace(/[^a-z0-9]/g, \"\");\nconst id = `shelly-${mac}`;\nconst model = prefix.replace(/-[^-]*$/, \"\");\nif (component.startsWith(\"switch:\")) {\n  // a relay channel: channel 0 is the device itself, others \"-ch<n>\"\n  const n = Number(component.split(\":\")[1]) || 0;\n  const ch = n === 0 ? id : `${id}-ch${n}`;\n  remember(ch, { prefix, n });\n  const out = [state(ch, p.output)];\n  if (n === 0) out.push(reading(id, \"power\", p.apower));\n  const kinds = n === 0 && typeof p.apower === \"number\" ? [\"power\"] : [];\n  out.unshift(announce(ch, `Shelly ${mac.slice(-4)}${n ? \" \" + (n + 1) : \"\"}`, model, \"shelly\", kinds, true));\n  return [out.filter(Boolean)];\n}\nconst out = [];\nif (component.startsWith(\"temperature:\")) out.push(reading(id, \"temperature\", p.tC));\nif (component.startsWith(\"humidity:\")) out.push(reading(id, \"humidity\", p.rh));\nif (component.startsWith(\"illuminance:\")) out.push(reading(id, \"light\", p.lux));\nif (component.startsWith(\"devicepower:\")) out.push(reading(id, \"battery\", p.battery && p.battery.percent));\nconst kinds = out.filter(Boolean).map(m => m.topic.split(\"/\")[3]);\nif (kinds.length === 0) return null;\nout.unshift(announce(id, `Shelly ${mac.slice(-4)}`, model, \"shelly\", kinds));\nreturn [out.filter(Boolean)];\n",
   "outputs": 1,
   "timeout": 0,
   "noerr": 0,
@@ -188,6 +229,47 @@
   "x": 680,
   "y": 80,
   "wires": []
+ },
+ {
+  "id": "shelly-cmd",
+  "type": "mqtt in",
+  "z": "tab-shelly",
+  "name": "loma/command/+",
+  "topic": "loma/command/+",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 160,
+  "wires": [
+   [
+    "shelly-cmd-fn"
+   ]
+  ]
+ },
+ {
+  "id": "shelly-cmd-fn",
+  "type": "function",
+  "z": "tab-shelly",
+  "name": "Loma to Shelly",
+  "func": "\n// Shelly's own MQTT RPC; toggle_after is the device's safety off-timer\nconst id = msg.topic.split(\"/\")[2];\nconst t = (flow.get(\"targets\", \"keep\") || {})[id];\nif (!t) return null;\nconst p = typeof msg.payload === \"object\" ? msg.payload : {};\nconst params = { id: t.n, on: !!p.on };\nif (p.on && p.auto_off_s > 0) params.toggle_after = p.auto_off_s;\nreturn { topic: `${t.prefix}/rpc`, payload: { id: Date.now() % 1000000, src: \"loma-hub\", method: \"Switch.Set\", params }, retain: false };\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 160,
+  "wires": [
+   [
+    "shelly-out"
+   ]
+  ]
  },
  {
   "id": "tab-tasmota",
@@ -261,7 +343,7 @@
   "type": "function",
   "z": "tab-tasmota",
   "name": "Tasmota to Loma",
-  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it reports a reading kind not seen before\nfunction announce(id, name, model, brand, kinds) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || [];\n  const all = Array.from(new Set(before.concat(kinds))).filter(k => KINDS.includes(k));\n  if (all.length === before.length && before.length > 0) return null;\n  seen[id] = all;\n  flow.set(\"seen\", seen);\n  return { topic: `loma/announce/${id}`, payload: { name, model, brand, readings: all }, retain: true };\n}\n\nconst t = msg.topic.split(\"/\")[1];\nconst p = typeof msg.payload === \"object\" ? msg.payload : null;\nif (!p) return null;\nconst known = (flow.get(\"known\") || {})[t];\nconst id = `tasmota-${known ? known.mac : t.toLowerCase().replace(/[^a-z0-9_-]/g, \"\")}`;\nconst out = [];\n// sensors report as {\"<Sensor>\": {\"Temperature\": \u2026, \"Humidity\": \u2026}}\nfor (const [key, v] of Object.entries(p)) {\n  if (!v || typeof v !== \"object\") continue;\n  out.push(reading(id, \"temperature\", v.Temperature));\n  out.push(reading(id, \"humidity\", v.Humidity));\n  out.push(reading(id, \"light\", v.Illuminance));\n  out.push(reading(id, \"moisture\", v.Moisture));\n}\nconst readings = out.filter(Boolean);\nif (readings.length === 0) return null;\nconst kinds = readings.map(m => m.topic.split(\"/\")[3]);\nconst a = announce(id, known ? known.name : t, known ? known.model : \"Tasmota\", \"tasmota\", kinds);\nreturn [[a].concat(readings).filter(Boolean)];\n",
+  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\", \"power\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// a switch's state as the device reports it\nfunction state(id, on) {\n  return { topic: `loma/state/${id}`, payload: { on: !!on, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it shows a reading kind (or a\n// switch) not seen before\nfunction announce(id, name, model, brand, kinds, isSwitch) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || { readings: [], sw: false };\n  const all = Array.from(new Set(before.readings.concat(kinds))).filter(k => KINDS.includes(k));\n  const sw = before.sw || !!isSwitch;\n  if (seen[id] && all.length === before.readings.length && sw === before.sw) return null;\n  seen[id] = { readings: all, sw };\n  flow.set(\"seen\", seen);\n  const payload = { name, model, brand, readings: all };\n  if (sw) payload.switch = true;\n  return { topic: `loma/announce/${id}`, payload, retain: true };\n}\n// where to send a switch's commands (device id \u2192 brand details)\nfunction remember(id, target) {\n  const t = flow.get(\"targets\", \"keep\") || {};\n  t[id] = target;\n  flow.set(\"targets\", t, \"keep\");\n}\n\nconst t = msg.topic.split(\"/\")[1];\nconst p = typeof msg.payload === \"object\" ? msg.payload : null;\nif (!p) return null;\nconst known = (flow.get(\"known\") || {})[t];\nconst id = `tasmota-${known ? known.mac : t.toLowerCase().replace(/[^a-z0-9_-]/g, \"\")}`;\nconst out = [];\n// sensors report as {\"<Sensor>\": {\"Temperature\": \u2026, \"Humidity\": \u2026}}\nfor (const [key, v] of Object.entries(p)) {\n  if (!v || typeof v !== \"object\") continue;\n  out.push(reading(id, \"temperature\", v.Temperature));\n  out.push(reading(id, \"humidity\", v.Humidity));\n  out.push(reading(id, \"light\", v.Illuminance));\n  out.push(reading(id, \"moisture\", v.Moisture));\n}\nconst readings = out.filter(Boolean);\nif (readings.length === 0) return null;\nconst kinds = readings.map(m => m.topic.split(\"/\")[3]);\nconst a = announce(id, known ? known.name : t, known ? known.model : \"Tasmota\", \"tasmota\", kinds);\nreturn [[a].concat(readings).filter(Boolean)];\n",
   "outputs": 1,
   "timeout": 0,
   "noerr": 0,
@@ -293,6 +375,88 @@
   "x": 680,
   "y": 160,
   "wires": []
+ },
+ {
+  "id": "tasmota-power",
+  "type": "mqtt in",
+  "z": "tab-tasmota",
+  "name": "stat/+/+",
+  "topic": "stat/+/+",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 240,
+  "wires": [
+   [
+    "tasmota-power-fn"
+   ]
+  ]
+ },
+ {
+  "id": "tasmota-power-fn",
+  "type": "function",
+  "z": "tab-tasmota",
+  "name": "Tasmota relays to Loma",
+  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\", \"power\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// a switch's state as the device reports it\nfunction state(id, on) {\n  return { topic: `loma/state/${id}`, payload: { on: !!on, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it shows a reading kind (or a\n// switch) not seen before\nfunction announce(id, name, model, brand, kinds, isSwitch) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || { readings: [], sw: false };\n  const all = Array.from(new Set(before.readings.concat(kinds))).filter(k => KINDS.includes(k));\n  const sw = before.sw || !!isSwitch;\n  if (seen[id] && all.length === before.readings.length && sw === before.sw) return null;\n  seen[id] = { readings: all, sw };\n  flow.set(\"seen\", seen);\n  const payload = { name, model, brand, readings: all };\n  if (sw) payload.switch = true;\n  return { topic: `loma/announce/${id}`, payload, retain: true };\n}\n// where to send a switch's commands (device id \u2192 brand details)\nfunction remember(id, target) {\n  const t = flow.get(\"targets\", \"keep\") || {};\n  t[id] = target;\n  flow.set(\"targets\", t, \"keep\");\n}\n\n// stat/<topic>/POWER or POWER<n>: \"ON\" / \"OFF\"\nconst [, t, key] = msg.topic.split(\"/\");\nif (!/^POWER[0-9]*$/.test(key)) return null;\nconst n = key === \"POWER\" ? 1 : Number(key.slice(5));\nconst known = (flow.get(\"known\") || {})[t];\nconst base = `tasmota-${known ? known.mac : t.toLowerCase().replace(/[^a-z0-9_-]/g, \"\")}`;\nconst ch = n <= 1 ? base : `${base}-ch${n - 1}`;\nremember(ch, { t, key, n });\nconst name = (known ? known.name : t) + (n > 1 ? ` ${n}` : \"\");\nconst a = announce(ch, name, known ? known.model : \"Tasmota\", \"tasmota\", [], true);\nreturn [[a, state(ch, String(msg.payload).toUpperCase() === \"ON\")].filter(Boolean)];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 240,
+  "wires": [
+   [
+    "tasmota-out"
+   ]
+  ]
+ },
+ {
+  "id": "tasmota-cmd",
+  "type": "mqtt in",
+  "z": "tab-tasmota",
+  "name": "loma/command/+",
+  "topic": "loma/command/+",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 320,
+  "wires": [
+   [
+    "tasmota-cmd-fn"
+   ]
+  ]
+ },
+ {
+  "id": "tasmota-cmd-fn",
+  "type": "function",
+  "z": "tab-tasmota",
+  "name": "Loma to Tasmota",
+  "func": "\n// PulseTime is Tasmota's own off-timer: set for timed runs, cleared otherwise\nconst id = msg.topic.split(\"/\")[2];\nconst t = (flow.get(\"targets\", \"keep\") || {})[id];\nif (!t) return null;\nconst p = typeof msg.payload === \"object\" ? msg.payload : {};\nconst out = [];\nif (p.on) {\n  const s = p.auto_off_s > 0 ? p.auto_off_s : 0;\n  const pulse = s === 0 ? 0 : (s <= 11 ? s * 10 : 100 + s);\n  out.push({ topic: `cmnd/${t.t}/PulseTime${t.n}`, payload: String(pulse), retain: false });\n}\nout.push({ topic: `cmnd/${t.t}/${t.key}`, payload: p.on ? \"ON\" : \"OFF\", retain: false });\nreturn [out];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 320,
+  "wires": [
+   [
+    "tasmota-out"
+   ]
+  ]
  },
  {
   "id": "tab-esphome",
@@ -327,7 +491,7 @@
   "type": "function",
   "z": "tab-esphome",
   "name": "ESPHome to Loma",
-  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it reports a reading kind not seen before\nfunction announce(id, name, model, brand, kinds) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || [];\n  const all = Array.from(new Set(before.concat(kinds))).filter(k => KINDS.includes(k));\n  if (all.length === before.length && before.length > 0) return null;\n  seen[id] = all;\n  flow.set(\"seen\", seen);\n  return { topic: `loma/announce/${id}`, payload: { name, model, brand, readings: all }, retain: true };\n}\n\n// topic: <node>/sensor/<sensor>/state; sensors named after Loma's readings\n// (\"node\" is Node-RED's own name inside a function, so the device is \"device\")\nconst [device, , sensor] = msg.topic.split(\"/\");\nconst kind = KINDS.find(k => sensor.toLowerCase().includes(k));\nconst value = Number(msg.payload);\nif (!kind || !isFinite(value)) return null;\nconst id = `esphome-${device.toLowerCase().replace(/[^a-z0-9_-]/g, \"\")}`;\nreturn [[announce(id, device, \"ESPHome\", \"esphome\", [kind]), reading(id, kind, value)].filter(Boolean)];\n",
+  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\", \"power\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// a switch's state as the device reports it\nfunction state(id, on) {\n  return { topic: `loma/state/${id}`, payload: { on: !!on, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it shows a reading kind (or a\n// switch) not seen before\nfunction announce(id, name, model, brand, kinds, isSwitch) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || { readings: [], sw: false };\n  const all = Array.from(new Set(before.readings.concat(kinds))).filter(k => KINDS.includes(k));\n  const sw = before.sw || !!isSwitch;\n  if (seen[id] && all.length === before.readings.length && sw === before.sw) return null;\n  seen[id] = { readings: all, sw };\n  flow.set(\"seen\", seen);\n  const payload = { name, model, brand, readings: all };\n  if (sw) payload.switch = true;\n  return { topic: `loma/announce/${id}`, payload, retain: true };\n}\n// where to send a switch's commands (device id \u2192 brand details)\nfunction remember(id, target) {\n  const t = flow.get(\"targets\", \"keep\") || {};\n  t[id] = target;\n  flow.set(\"targets\", t, \"keep\");\n}\n\n// topic: <node>/sensor/<sensor>/state; sensors named after Loma's readings\n// (\"node\" is Node-RED's own name inside a function, so the device is \"device\")\nconst [device, , sensor] = msg.topic.split(\"/\");\nconst kind = KINDS.find(k => sensor.toLowerCase().includes(k));\nconst value = Number(msg.payload);\nif (!kind || !isFinite(value)) return null;\nconst id = `esphome-${device.toLowerCase().replace(/[^a-z0-9_-]/g, \"\")}`;\nreturn [[announce(id, device, \"ESPHome\", \"esphome\", [kind]), reading(id, kind, value)].filter(Boolean)];\n",
   "outputs": 1,
   "timeout": 0,
   "noerr": 0,
@@ -359,5 +523,87 @@
   "x": 680,
   "y": 80,
   "wires": []
+ },
+ {
+  "id": "esphome-sw",
+  "type": "mqtt in",
+  "z": "tab-esphome",
+  "name": "+/switch/+/state",
+  "topic": "+/switch/+/state",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 160,
+  "wires": [
+   [
+    "esphome-sw-fn"
+   ]
+  ]
+ },
+ {
+  "id": "esphome-sw-fn",
+  "type": "function",
+  "z": "tab-esphome",
+  "name": "ESPHome switches to Loma",
+  "func": "\nconst KINDS = [\"moisture\", \"temperature\", \"humidity\", \"light\", \"rain\", \"battery\", \"power\"];\nfunction reading(id, kind, value) {\n  if (typeof value !== \"number\" || !isFinite(value)) return null;\n  return { topic: `loma/reading/${id}/${kind}`, payload: { value, at: Date.now() }, retain: false };\n}\n// a switch's state as the device reports it\nfunction state(id, on) {\n  return { topic: `loma/state/${id}`, payload: { on: !!on, at: Date.now() }, retain: false };\n}\n// announce once per device, and again when it shows a reading kind (or a\n// switch) not seen before\nfunction announce(id, name, model, brand, kinds, isSwitch) {\n  const seen = flow.get(\"seen\") || {};\n  const before = seen[id] || { readings: [], sw: false };\n  const all = Array.from(new Set(before.readings.concat(kinds))).filter(k => KINDS.includes(k));\n  const sw = before.sw || !!isSwitch;\n  if (seen[id] && all.length === before.readings.length && sw === before.sw) return null;\n  seen[id] = { readings: all, sw };\n  flow.set(\"seen\", seen);\n  const payload = { name, model, brand, readings: all };\n  if (sw) payload.switch = true;\n  return { topic: `loma/announce/${id}`, payload, retain: true };\n}\n// where to send a switch's commands (device id \u2192 brand details)\nfunction remember(id, target) {\n  const t = flow.get(\"targets\", \"keep\") || {};\n  t[id] = target;\n  flow.set(\"targets\", t, \"keep\");\n}\n\n// <device>/switch/<name>/state: \"ON\" / \"OFF\"; the first switch of a device\n// is the device itself, others \"-ch<n>\" in the order they're seen\nconst [device, , name] = msg.topic.split(\"/\");\nconst base = `esphome-${device.toLowerCase().replace(/[^a-z0-9_-]/g, \"\")}`;\nconst order = flow.get(\"order\", \"keep\") || {};\norder[device] = order[device] || [];\nif (!order[device].includes(name)) order[device].push(name);\nflow.set(\"order\", order, \"keep\");\nconst i = order[device].indexOf(name);\nconst ch = i === 0 ? base : `${base}-ch${i}`;\nremember(ch, { device, name });\nconst a = announce(ch, `${device} ${name}`, \"ESPHome\", \"esphome\", [], true);\nreturn [[a, state(ch, String(msg.payload).toUpperCase() === \"ON\")].filter(Boolean)];\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 160,
+  "wires": [
+   [
+    "esphome-out"
+   ]
+  ]
+ },
+ {
+  "id": "esphome-cmd",
+  "type": "mqtt in",
+  "z": "tab-esphome",
+  "name": "loma/command/+",
+  "topic": "loma/command/+",
+  "qos": "1",
+  "datatype": "auto-detect",
+  "broker": "loma-broker",
+  "nl": false,
+  "rap": true,
+  "rh": 0,
+  "inputs": 0,
+  "x": 140,
+  "y": 240,
+  "wires": [
+   [
+    "esphome-cmd-fn"
+   ]
+  ]
+ },
+ {
+  "id": "esphome-cmd-fn",
+  "type": "function",
+  "z": "tab-esphome",
+  "name": "Loma to ESPHome",
+  "func": "\n// ESPHome has no off-timer of its own: the Hub's timer is the only one\nconst id = msg.topic.split(\"/\")[2];\nconst t = (flow.get(\"targets\", \"keep\") || {})[id];\nif (!t) return null;\nconst on = typeof msg.payload === \"object\" && msg.payload.on;\nreturn { topic: `${t.device}/switch/${t.name}/command`, payload: on ? \"ON\" : \"OFF\", retain: false };\n",
+  "outputs": 1,
+  "timeout": 0,
+  "noerr": 0,
+  "initialize": "",
+  "finalize": "",
+  "libs": [],
+  "x": 400,
+  "y": 240,
+  "wires": [
+   [
+    "esphome-out"
+   ]
+  ]
  }
 ]
