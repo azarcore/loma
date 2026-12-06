@@ -606,6 +606,19 @@ impl Store {
             .optional()?)
     }
 
+    /// A device's latest value of one reading: (value, unix ms).
+    pub fn latest_reading(&self, id: &str, kind: ReadingKind) -> Result<Option<(f64, i64)>> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT value, at FROM readings WHERE device = ?1 AND kind = ?2
+                 ORDER BY at DESC LIMIT 1",
+                params![id, kind.name()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
     // --- automations ---------------------------------------------------
 
     pub fn add_rule(&self, rule: &Rule) -> Result<i64> {
