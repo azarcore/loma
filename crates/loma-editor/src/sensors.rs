@@ -275,4 +275,18 @@ mod tests {
         s.garden_tap(Point::new(1000., 1000.), false);
         assert_eq!(s.selection, vec![s.doc().objects[0].id]);
     }
+
+    #[test]
+    fn a_click_selects_a_placed_device() {
+        use crate::test_util::{NO, click, state_with};
+        use loma_core::geometry::Point;
+        use loma_core::model::ObjectKind;
+        let mut s = state_with(vec![ObjectKind::Sensor {
+            device: "demo-valve".into(),
+            reading: None,
+            position: Point::new(1000., 1000.),
+        }]);
+        click(&mut s, Point::new(1050., 1000.), NO);
+        assert_eq!(s.selection, vec![s.doc().objects[0].id]);
+    }
 }

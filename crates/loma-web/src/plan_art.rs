@@ -421,6 +421,39 @@ fn pin_view(
             .with(|ds| match ds.iter().find(|d| d.id == device) {
                 None if reachable => ("?".to_string(), "missing"),
                 None => (String::new(), "off"),
+                // a switch: its state (or time left), then its chosen reading if any
+                Some(d) if d.switch.is_some() => {
+                    let sw = d.switch.as_ref().expect("checked");
+                    let waiting = hub.waiting.with(|w| w.get(&device).copied());
+                    let (text, class) = match (waiting, sw.state.as_str(), sw.run_ends) {
+                        (Some(crate::hub::SwitchWait::NoAnswer), _, _) => {
+                            ("!".to_string(), "switch-failed")
+                        }
+                        (_, "failed", _) => ("!".to_string(), "switch-failed"),
+                        (Some(crate::hub::SwitchWait::Switching(_)), _, _) => {
+                            ("…".to_string(), "switch-wait")
+                        }
+                        (_, "on", Some(ends)) => (
+                            loma_editor::sensors::countdown(ends, hub.clock.get())
+                                .replace(" left", ""),
+                            "switch-on",
+                        ),
+                        (_, "on", None) => {
+                            (loma_editor::strings::EN.sw_on.to_string(), "switch-on")
+                        }
+                        (_, "off", _) => {
+                            (loma_editor::strings::EN.sw_off.to_string(), "switch-off")
+                        }
+                        _ => ("–".to_string(), "switch-off"),
+                    };
+                    let extra = reading
+                        .as_deref()
+                        .and_then(|k| d.value(k).map(|(v, _)| format_reading(k, v, units)))
+                        .map(|r| format!(" · {r}"))
+                        .unwrap_or_default();
+                    let class = if reachable { class } else { "stale" };
+                    (format!("{text}{extra}"), class)
+                }
                 Some(d) => {
                     let kind = reading.clone().or_else(|| default_reading(&d.readings));
                     match kind.as_deref().and_then(|k| d.value(k).map(|v| (k, v))) {

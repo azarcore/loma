@@ -149,6 +149,7 @@ fn device_row(d: DeviceView, units: Memo<loma_core::units::UnitSystem>) -> impl 
                 <span>{d.model.clone()}</span>
                 <span>{when}</span>
             </div>
+            {(!hidden && d.switch.is_some()).then(|| view! { <SwitchControls device=id.clone() /> })}
             <div class="device-actions">
                 {is_new.then(|| view! {
                     <button class="chip" on:click=move |_| hub.set_device(keep_id.clone(), None, Some("kept"))>{EN.device_keep}</button>
@@ -330,6 +331,7 @@ pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
     let span = RwSignal::new(Span::Day);
     // (reading, points) for the chart
     let series = RwSignal::new(Vec::<(String, Vec<(i64, f64)>)>::new());
+    let chart_asked = StoredValue::new(0u64);
     let last_seen = Memo::new(move |_| dev.with(|d| d.as_ref().and_then(DeviceView::last_at)));
     {
         let device = device.clone();
@@ -348,6 +350,8 @@ pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
                     .unwrap_or_default()
             });
             let device = device.clone();
+            let n = chart_asked.get_value() + 1;
+            chart_asked.set_value(n);
             leptos::task::spawn_local(async move {
                 let to = now_ms();
                 let from = to
@@ -361,7 +365,10 @@ pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
                     let pts = hub.history(&device, &k, from, to).await;
                     out.push((k, pts));
                 }
-                series.set(out);
+                // only the newest request's reply is drawn
+                if chart_asked.try_get_value() == Some(n) {
+                    series.set(out);
+                }
             });
         });
     }
@@ -463,10 +470,30 @@ pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
     let tab = move |s: Span, label: &'static str| {
         view! { <button role="tab" aria-selected=move || (span.get() == s).to_string() on:click=move |_| span.set(s)>{label}</button> }
     };
+    let is_switch =
+        Memo::new(move |_| dev.with(|d| d.as_ref().is_some_and(|d| d.switch.is_some())));
+    // a valve or light with nothing to read has no "Shows" choice or chart
+    let has_readings =
+        Memo::new(move |_| dev.with(|d| d.as_ref().is_some_and(|d| !d.readings.is_empty())));
+    let switch_part = {
+        let device = device.clone();
+        move || {
+            is_switch.get().then(|| {
+                let d = device.clone();
+                view! {
+                    <SwitchControls device=d.clone() settings=true />
+                    <SwitchHistory device=d />
+                }
+            })
+        }
+    };
     view! {
-        <div class="tiles">{shows}</div>
+        {switch_part}
+        <Show when=move || has_readings.get()>
+            <div class="tiles">{shows.clone()}</div>
+        </Show>
         {missing}
-        <Show when=move || dev.with(Option::is_some)>
+        <Show when=move || has_readings.get()>
             <div class="brand-tabs sensor-span" role="tablist">
                 {tab(Span::Day, EN.last_24h)}
                 {tab(Span::Week, EN.last_7d)}
@@ -476,4 +503,240 @@ pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
         </Show>
     }
     .into_any()
+}
+
+fn kind_label(kind: &str) -> &'static str {
+    match kind {
+        "valve" => EN.sw_valve,
+        "plug" => EN.sw_plug,
+        "light" => EN.sw_light,
+        _ => EN.sw_other,
+    }
+}
+
+/// On / off for one switch: valves water for a chosen time, others switch on
+/// (optionally off after a time). Shows the device's real state, "Switching…"
+/// while waiting, "No answer" or "Couldn't switch off", and the time left.
+#[component]
+pub fn SwitchControls(device: String, #[prop(optional)] settings: bool) -> impl IntoView {
+    use crate::hub::SwitchWait;
+    use loma_editor::sensors::{RUN_CHOICES, countdown};
+    let hub = expect_context::<Hub>();
+    let sw = {
+        let device = device.clone();
+        Memo::new(move |_| {
+            hub.devices.with(|ds| {
+                ds.iter()
+                    .find(|d| d.id == device)
+                    .and_then(|d| d.switch.clone())
+            })
+        })
+    };
+    let waiting = {
+        let device = device.clone();
+        Memo::new(move |_| hub.waiting.with(|w| w.get(&device).copied()))
+    };
+    let off_after = RwSignal::new(None::<u32>);
+    let status = move || {
+        let Some(s) = sw.get() else {
+            return String::new();
+        };
+        match waiting.get() {
+            Some(SwitchWait::Switching(_)) => return EN.sw_switching.to_string(),
+            Some(SwitchWait::NoAnswer) => return EN.sw_no_answer.to_string(),
+            None => {}
+        }
+        match (s.state.as_str(), s.run_ends) {
+            ("failed", _) => EN.sw_failed.to_string(),
+            ("on", Some(ends)) => format!("{} · {}", EN.sw_on, countdown(ends, hub.clock.get())),
+            ("on", None) => EN.sw_on.to_string(),
+            ("off", _) => EN.sw_off.to_string(),
+            _ => EN.sw_unknown.to_string(),
+        }
+    };
+    let status_class = move || {
+        let state = sw.with(|s| s.as_ref().map(|s| s.state.clone()).unwrap_or_default());
+        match (waiting.get(), state.as_str()) {
+            (Some(SwitchWait::NoAnswer), _) | (_, "failed") => "switch-status bad",
+            (Some(SwitchWait::Switching(_)), _) => "switch-status wait",
+            (_, "on") => "switch-status on",
+            _ => "switch-status",
+        }
+    };
+    let busy = move || matches!(waiting.get(), Some(SwitchWait::Switching(_)));
+    let buttons = {
+        let device = device.clone();
+        move || {
+            let Some(s) = sw.get() else {
+                return ().into_any();
+            };
+            let off = {
+                let d = device.clone();
+                view! { <button class="chip" disabled=busy on:click=move |_| hub.switch(d.clone(), false, None)>{EN.sw_off}</button> }
+            };
+            if s.kind == "valve" {
+                let usual = s.minutes;
+                let runs = RUN_CHOICES
+                    .iter()
+                    .map(|m| {
+                        let (d, m) = (device.clone(), *m);
+                        view! {
+                            <button class="chip run" class:usual=m == usual disabled=busy
+                                on:click=move |_| hub.switch(d.clone(), true, Some(m))>
+                                {EN.sw_minutes.replace("{}", &m.to_string())}
+                            </button>
+                        }
+                    })
+                    .collect_view();
+                view! {
+                    <div class="switch-row"><span class="switch-label">{EN.sw_water_for.replace(" {} min", "")}</span>{runs}</div>
+                    <div class="switch-row">{off}</div>
+                }
+                .into_any()
+            } else {
+                let d = device.clone();
+                let choices = RUN_CHOICES
+                    .iter()
+                    .map(|m| view! { <option value=m.to_string()>{EN.sw_minutes.replace("{}", &m.to_string())}</option> })
+                    .collect_view();
+                view! {
+                    <div class="switch-row">
+                        <button class="chip on" disabled=busy on:click=move |_| hub.switch(d.clone(), true, off_after.get_untracked())>{EN.sw_on}</button>
+                        {off}
+                        <label class="off-after">
+                            <span>{EN.sw_off_after}</span>
+                            <select on:change=move |e| off_after.set(event_target_value(&e).parse().ok())>
+                                <option value="">{EN.sw_never}</option>
+                                {choices}
+                            </select>
+                        </label>
+                    </div>
+                }
+                .into_any()
+            }
+        }
+    };
+    let settings_view = {
+        let device = device.clone();
+        move || {
+            if !settings {
+                return ().into_any();
+            }
+            let Some(s) = sw.get() else {
+                return ().into_any();
+            };
+            let kinds = ["valve", "plug", "light", "other"]
+                .iter()
+                .map(|k| view! { <option value=*k selected=s.kind == *k>{kind_label(k)}</option> })
+                .collect_view();
+            let (dk, dm) = (device.clone(), device.clone());
+            let usual = (s.kind == "valve").then(|| {
+                let opts = RUN_CHOICES
+                    .iter()
+                    .map(|m| view! { <option value=m.to_string() selected=*m == s.minutes>{EN.sw_minutes.replace("{}", &m.to_string())}</option> })
+                    .collect_view();
+                view! {
+                    <label><span>{EN.sw_default_run}</span>
+                        <select on:change=move |e| {
+                            if let Ok(m) = event_target_value(&e).parse() {
+                                hub.set_switch(dm.clone(), None, Some(m));
+                            }
+                        }>{opts}</select>
+                    </label>
+                }
+            });
+            view! {
+                <div class="switch-settings">
+                    <label><span>{EN.sw_kind}</span>
+                        <select on:change=move |e| {
+                            let k = match event_target_value(&e).as_str() {
+                                "valve" => "valve",
+                                "plug" => "plug",
+                                "light" => "light",
+                                _ => "other",
+                            };
+                            hub.set_switch(dk.clone(), Some(k), None);
+                        }>{kinds}</select>
+                    </label>
+                    {usual}
+                </div>
+            }
+            .into_any()
+        }
+    };
+    let buttons = StoredValue::new_local(buttons);
+    let settings_view = StoredValue::new_local(settings_view);
+    view! {
+        <Show when=move || sw.with(Option::is_some)>
+            <Show when=move || hub.can_switch() fallback=|| view! { <p class="muted">{EN.sw_update_hub}</p> }>
+                <div class="switch-controls">
+                    <p class=status_class>{status}</p>
+                    {move || buttons.with_value(|b| b())}
+                    {move || settings_view.with_value(|b| b())}
+                </div>
+            </Show>
+        </Show>
+    }
+}
+
+/// The last 7 days of a switch's ons and offs.
+#[component]
+pub fn SwitchHistory(device: String) -> impl IntoView {
+    let hub = expect_context::<Hub>();
+    let rows = RwSignal::new(Vec::<(i64, bool, String)>::new());
+    let changed = {
+        let device = device.clone();
+        Memo::new(move |_| {
+            hub.devices.with(|ds| {
+                ds.iter()
+                    .find(|d| d.id == device)
+                    .and_then(|d| d.switch.as_ref().map(|s| (s.state.clone(), s.run_ends)))
+            })
+        })
+    };
+    // replies can come back out of order: only the newest request's is used
+    let asked = StoredValue::new(0u64);
+    Effect::new(move |_| {
+        changed.track();
+        let device = device.clone();
+        let n = asked.get_value() + 1;
+        asked.set_value(n);
+        leptos::task::spawn_local(async move {
+            let to = now_ms();
+            let mut h = hub.switch_history(&device, to - 7 * 86_400_000, to).await;
+            if asked.try_get_value() == Some(n) {
+                h.reverse();
+                rows.set(h);
+            }
+        });
+    });
+    let who = |w: &str| match w {
+        "timer" => EN.sw_by_timer.to_string(),
+        "device" => EN.sw_by_device.to_string(),
+        "restart" => EN.sw_by_restart.to_string(),
+        "removed" => EN.sw_by_removed.to_string(),
+        w => w.to_string(),
+    };
+    let list = move || {
+        let r = rows.get();
+        if r.is_empty() {
+            return view! { <p class="muted">{EN.sw_no_history}</p> }.into_any();
+        }
+        r.into_iter()
+            .take(30)
+            .map(|(at, on, w)| {
+                let when = js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(at as f64));
+                let time = String::from(when.to_locale_string("default", &wasm_bindgen::JsValue::UNDEFINED));
+                view! {
+                    <li><span class=if on { "on" } else { "off" }>{if on { EN.sw_on } else { EN.sw_off }}</span>
+                        <span>{who(&w)}</span><span class="muted">{time}</span></li>
+                }
+            })
+            .collect_view()
+            .into_any()
+    };
+    view! {
+        <h3 class="switch-history-title">{EN.sw_history}</h3>
+        <ul class="switch-history">{list}</ul>
+    }
 }
