@@ -40,6 +40,7 @@ pub fn format_reading(kind: &str, value: f64, units: UnitSystem) -> String {
         ("light", _) => format!("{} lx", thousands(value)),
         ("rain", UnitSystem::Metric) => format!("{} mm", one_place(value)),
         ("rain", UnitSystem::Imperial) => format!("{} in", one_place(value / 25.4)),
+        ("power", _) => format!("{} W", thousands(value)),
         _ => one_place(value),
     }
 }
@@ -76,6 +77,19 @@ pub fn relinked(o: &Object, device_id: &str) -> Object {
         *device = device_id.to_string();
     }
     out
+}
+
+/// Minutes a watering run (or an "off after") can be chosen from.
+pub const RUN_CHOICES: [u32; 5] = [5, 10, 15, 30, 60];
+
+/// Time left on a run: "10:01 left", "45 s left".
+pub fn countdown(ends: i64, now: i64) -> String {
+    let s = ((ends - now).max(0) + 999) / 1000;
+    if s >= 60 {
+        format!("{}:{:02} left", s / 60, s % 60)
+    } else {
+        format!("{s} s left")
+    }
 }
 
 /// "5 min ago", "3 h ago", "2 days ago".
@@ -234,5 +248,31 @@ mod tests {
             "{}",
             s.viewport.px_to_mm(1000.)
         );
+    }
+
+    #[test]
+    fn power_and_countdowns_read_naturally() {
+        assert_eq!(format_reading("power", 34.4, Metric), "34 W");
+        assert_eq!(format_reading("power", 1534.0, Imperial), "1,534 W");
+        assert_eq!(countdown(601_000, 0), "10:01 left");
+        assert_eq!(countdown(45_000, 0), "45 s left");
+        assert_eq!(countdown(0, 5_000), "0 s left");
+        assert_eq!(RUN_CHOICES, [5, 10, 15, 30, 60]);
+    }
+
+    #[test]
+    fn a_tap_in_care_selects_a_placed_device() {
+        use crate::state::Mode;
+        use crate::test_util::state_with;
+        use loma_core::geometry::Point;
+        use loma_core::model::ObjectKind;
+        let mut s = state_with(vec![ObjectKind::Sensor {
+            device: "demo-valve".into(),
+            reading: None,
+            position: Point::new(1000., 1000.),
+        }]);
+        s.set_mode(Mode::Garden);
+        s.garden_tap(Point::new(1000., 1000.), false);
+        assert_eq!(s.selection, vec![s.doc().objects[0].id]);
     }
 }
