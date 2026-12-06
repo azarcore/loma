@@ -451,3 +451,35 @@ mod tests {
         assert!(flat.contains("DTSTAMP:2026"));
     }
 }
+
+/// Whether the "jobs due" banner, centred at the top, clears the title card
+/// on its left and the controls on its right (all in CSS px); if not, it
+/// goes below the controls.
+pub fn banner_fits_top_row(
+    title_right: f64,
+    controls_left: f64,
+    view_w: f64,
+    banner_w: f64,
+) -> bool {
+    const GAP: f64 = 12.0;
+    let left = (view_w - banner_w) / 2.0;
+    left >= title_right + GAP && left + banner_w <= controls_left - GAP
+}
+
+#[cfg(test)]
+mod banner_tests {
+    use super::banner_fits_top_row;
+
+    #[test]
+    fn the_banner_stays_up_top_only_where_it_fits() {
+        // a wide screen: title card ends at 340, the toolbar starts at 1200
+        assert!(banner_fits_top_row(340.0, 1200.0, 1920.0, 330.0));
+        // a laptop: the toolbar reaches back to 450, past the banner's middle spot
+        assert!(!banner_fits_top_row(340.0, 450.0, 1440.0, 330.0));
+        // just enough room either side of the centre, with the gaps
+        // (centred: 455 to 785; 12 px clear of each neighbour)
+        assert!(banner_fits_top_row(340.0, 797.0, 1240.0, 330.0));
+        assert!(!banner_fits_top_row(340.0, 796.0, 1240.0, 330.0));
+        assert!(!banner_fits_top_row(444.0, 1200.0, 1240.0, 330.0));
+    }
+}

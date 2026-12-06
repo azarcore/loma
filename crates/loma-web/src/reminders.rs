@@ -3,7 +3,9 @@
 //! "Remind me" switch.
 
 use leptos::prelude::*;
-use loma_editor::reminders::{DueItem, due_count, due_items, summary_count, to_ics};
+use loma_editor::reminders::{
+    DueItem, banner_fits_top_row, due_count, due_items, summary_count, to_ics,
+};
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::strings::EN;
 use wasm_bindgen::JsCast;
@@ -124,9 +126,63 @@ pub fn DueBanner() -> impl IntoView {
         1 => EN.banner_due_one.to_string(),
         n => EN.banner_due.replace("{n}", &n.to_string()),
     };
+    // centred in the top row when it fits between the title and the controls;
+    // otherwise just under the controls (phones place it with CSS)
+    let banner = NodeRef::<leptos::html::Div>::new();
+    let top = RwSignal::new(None::<f64>);
+    let place = move || {
+        let (Some(b), Some(doc)) = (banner.get_untracked(), document_opt()) else {
+            return;
+        };
+        let rect = |sel: &str| {
+            doc.query_selector(sel)
+                .ok()
+                .flatten()
+                .map(|e| e.get_bounding_client_rect())
+        };
+        let view_w = doc
+            .document_element()
+            .map_or(0.0, |e| e.client_width() as f64);
+        let (Some(title), Some(controls)) = (rect(".title-card"), rect(".controls")) else {
+            return;
+        };
+        let fits = view_w <= 768.0
+            || banner_fits_top_row(
+                title.right(),
+                controls.left(),
+                view_w,
+                b.get_bounding_client_rect().width(),
+            );
+        top.set((!fits).then(|| controls.bottom() + 8.0));
+    };
+    Effect::new(move |_| {
+        let Some(b) = banner.get() else {
+            return;
+        };
+        let callback = Closure::<dyn Fn()>::new(place);
+        if let Ok(observer) = web_sys::ResizeObserver::new(callback.as_ref().unchecked_ref()) {
+            // the window, the controls (they change with Garden/House and
+            // Design/Care) and the banner's own text
+            if let Some(doc) = document_opt() {
+                for sel in [".controls", ".title-card"] {
+                    if let Some(el) = doc.query_selector(sel).ok().flatten() {
+                        observer.observe(&el);
+                    }
+                }
+                if let Some(root) = doc.document_element() {
+                    observer.observe(&root);
+                }
+            }
+            observer.observe(&b);
+            StoredValue::new_local(observer);
+        }
+        callback.forget();
+        place();
+    });
     view! {
         <Show when=visible>
-            <div class="card due-banner" role="status">
+            <div class="card due-banner" role="status" node_ref=banner
+                style:top=move || top.get().map(|t| format!("{t}px"))>
                 <span>{text}</span>
                 <button class="due-show" on:click=move |_| {
                     crate::garden::set_mode(state, Mode::Garden);
@@ -142,6 +198,10 @@ pub fn DueBanner() -> impl IntoView {
             </div>
         </Show>
     }
+}
+
+fn document_opt() -> Option<web_sys::Document> {
+    web_sys::window().and_then(|w| w.document())
 }
 
 /// Offer the calendar file: the share sheet where it takes files (installed
