@@ -8,6 +8,18 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::pairing::{CODE_LIFE_MS, key_hash, new_code, new_key};
+use crate::rules::{Place, Rule, RuleEvent, RuleState};
+
+/// A rule as kept: everything but its id and pause (their own columns).
+fn rule_body(rule: &Rule) -> String {
+    serde_json::to_string(&Rule {
+        id: 0,
+        paused: false,
+        paused_reason: None,
+        ..rule.clone()
+    })
+    .unwrap_or_default()
+}
 
 /// How long readings are kept (ms).
 pub const KEEP_MS: i64 = 365 * 86_400_000;
@@ -20,6 +32,8 @@ pub enum StoreError {
     Db(#[from] rusqlite::Error),
     #[error("no such device")]
     NoDevice,
+    #[error("{0}")]
+    Invalid(String),
 }
 
 pub type Result<T> = std::result::Result<T, StoreError>;
@@ -293,6 +307,15 @@ CREATE TABLE IF NOT EXISTS switches (
 CREATE TABLE IF NOT EXISTS switch_events (
     device TEXT NOT NULL, at INTEGER NOT NULL, is_on INTEGER NOT NULL, who TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS switch_events_by_time ON switch_events (device, at);
+CREATE TABLE IF NOT EXISTS rules (
+    id INTEGER PRIMARY KEY, body TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
+    paused_reason TEXT);
+CREATE TABLE IF NOT EXISTS rule_state (
+    rule INTEGER PRIMARY KEY, last_fired INTEGER, strikes INTEGER NOT NULL DEFAULT 0,
+    last_due INTEGER);
+CREATE TABLE IF NOT EXISTS rule_events (
+    rule INTEGER NOT NULL, at INTEGER NOT NULL, outcome TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS rule_events_by_time ON rule_events (rule, at);
 CREATE TABLE IF NOT EXISTS keys (
     id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, label TEXT NOT NULL, created INTEGER NOT NULL);
 ";
@@ -472,7 +495,8 @@ impl Store {
     /// Drop readings and switch history older than a year; how many went.
     pub fn prune(&self, now: i64) -> Result<usize> {
         let db = self.db();
-        let n = db.execute("DELETE FROM readings WHERE at < ?1", [now - KEEP_MS])?;
+        let n = db.execute("DELETE FROM readings WHERE at < ?1", [now - KEEP_MS])?
+            + db.execute("DELETE FROM rule_events WHERE at < ?1", [now - KEEP_MS])?;
         Ok(n + db.execute("DELETE FROM switch_events WHERE at < ?1", [now - KEEP_MS])?)
     }
 
@@ -576,6 +600,173 @@ impl Store {
                 r.get(0)
             })
             .optional()?)
+    }
+
+    // --- automations ---------------------------------------------------
+
+    pub fn add_rule(&self, rule: &Rule) -> Result<i64> {
+        let db = self.db();
+        db.execute(
+            "INSERT INTO rules (body, paused, paused_reason) VALUES (?1, ?2, ?3)",
+            params![rule_body(rule), rule.paused, rule.paused_reason],
+        )?;
+        Ok(db.last_insert_rowid())
+    }
+
+    pub fn update_rule(&self, rule: &Rule) -> Result<()> {
+        let n = self.db().execute(
+            "UPDATE rules SET body = ?2, paused = ?3, paused_reason = ?4 WHERE id = ?1",
+            params![rule.id, rule_body(rule), rule.paused, rule.paused_reason],
+        )?;
+        if n == 0 {
+            return Err(StoreError::NoDevice);
+        }
+        Ok(())
+    }
+
+    /// The rule goes; its events stay (history keeps its name).
+    pub fn remove_rule(&self, id: i64) -> Result<()> {
+        let db = self.db();
+        db.execute("DELETE FROM rules WHERE id = ?1", [id])?;
+        db.execute("DELETE FROM rule_state WHERE rule = ?1", [id])?;
+        Ok(())
+    }
+
+    pub fn rules(&self) -> Result<Vec<Rule>> {
+        let db = self.db();
+        let mut q = db.prepare("SELECT id, body, paused, paused_reason FROM rules ORDER BY id")?;
+        let rows = q
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, body, paused, paused_reason)| {
+                let r: Rule = serde_json::from_str(&body).ok()?;
+                Some(Rule {
+                    id,
+                    paused,
+                    paused_reason,
+                    ..r
+                })
+            })
+            .collect())
+    }
+
+    pub fn set_paused(&self, id: i64, paused: bool, reason: Option<String>) -> Result<()> {
+        self.db().execute(
+            "UPDATE rules SET paused = ?2, paused_reason = ?3 WHERE id = ?1",
+            params![id, paused, reason],
+        )?;
+        Ok(())
+    }
+
+    pub fn rule_state(&self, id: i64) -> Result<RuleState> {
+        Ok(self
+            .db()
+            .query_row(
+                "SELECT last_fired, strikes, last_due FROM rule_state WHERE rule = ?1",
+                [id],
+                |r| {
+                    Ok(RuleState {
+                        last_fired: r.get(0)?,
+                        strikes: r.get(1)?,
+                        last_due: r.get(2)?,
+                    })
+                },
+            )
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub fn set_rule_state(&self, id: i64, st: &RuleState) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO rule_state (rule, last_fired, strikes, last_due) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(rule) DO UPDATE SET last_fired = excluded.last_fired,
+               strikes = excluded.strikes, last_due = excluded.last_due",
+            params![id, st.last_fired, st.strikes, st.last_due],
+        )?;
+        Ok(())
+    }
+
+    pub fn log_rule(&self, e: &RuleEvent) -> Result<()> {
+        self.db().execute(
+            "INSERT INTO rule_events (rule, at, outcome) VALUES (?1, ?2, ?3)",
+            params![
+                e.rule,
+                e.at,
+                serde_json::to_string(&e.outcome).unwrap_or_default()
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// A rule's firings and skips between two times, oldest first.
+    pub fn rule_events(&self, id: i64, from: i64, to: i64) -> Result<Vec<RuleEvent>> {
+        let db = self.db();
+        let mut q = db.prepare(
+            "SELECT at, outcome FROM rule_events WHERE rule = ?1 AND at BETWEEN ?2 AND ?3 ORDER BY at",
+        )?;
+        let rows = q
+            .query_map(params![id, from, to], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(at, o)| {
+                Some(RuleEvent {
+                    rule: id,
+                    at,
+                    outcome: serde_json::from_str(&o).ok()?,
+                })
+            })
+            .collect())
+    }
+
+    /// The garden's time zone and place (empty until Loma sets them).
+    pub fn place(&self) -> Result<Place> {
+        Ok(self
+            .setting("place")?
+            .and_then(|p| serde_json::from_str(&p).ok())
+            .unwrap_or_default())
+    }
+
+    pub fn set_place(&self, place: &Place) -> Result<()> {
+        if let Some(z) = &place.time_zone
+            && jiff::tz::TimeZone::get(z).is_err()
+        {
+            return Err(StoreError::Invalid(format!("unknown time zone {z}")));
+        }
+        if let Some(l) = place.location
+            && !(l.lat.abs() <= 90.0 && l.lon.abs() <= 180.0)
+        {
+            return Err(StoreError::Invalid("that place isn't on Earth".into()));
+        }
+        self.set_setting("place", &serde_json::to_string(place).unwrap_or_default())
+    }
+
+    pub fn paused_all(&self) -> Result<bool> {
+        Ok(self.setting("pause_all")?.as_deref() == Some("on"))
+    }
+
+    pub fn set_paused_all(&self, on: bool) -> Result<()> {
+        self.set_setting("pause_all", if on { "on" } else { "off" })
+    }
+
+    /// The latest time the Hub saw, to notice a clock that went back.
+    pub fn last_seen(&self) -> Result<Option<i64>> {
+        Ok(self.setting("last_seen")?.and_then(|v| v.parse().ok()))
+    }
+
+    pub fn set_last_seen(&self, at: i64) -> Result<()> {
+        self.set_setting("last_seen", &at.to_string())
     }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {

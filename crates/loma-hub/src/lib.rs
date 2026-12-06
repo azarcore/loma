@@ -5,6 +5,7 @@ pub mod api;
 pub mod mqtt;
 pub mod page;
 pub mod pairing;
+pub mod rules;
 pub mod store;
 pub mod switcher;
 pub mod tailscale;
