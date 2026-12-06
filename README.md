@@ -196,8 +196,14 @@ really are, with a day or a week of history, and switches **valves, plugs and li
 or the device's details. Valves always water for a set time and the Hub closes them when it's up — even if your phone
 loses signal — with the device's own off-timer as a backup where it has one; every switch keeps a history of who
 switched it. Pairing is a QR code; reaching it from away goes through your own free
-[Tailscale](https://tailscale.com) network, so nothing about your home passes through anyone else's server. The Hub
-has demo sensors, a demo valve and a demo light for trying it without hardware.
+[Tailscale](https://tailscale.com) network, so nothing about your home passes through anyone else's server.
+
+**Automations** run on the Hub, so they work with your phone off: water at 6:00 on weekdays, water a bed when its
+soil is dry (resting between waterings, only in the morning if you like), or switch the porch light on at sunset and
+off at 23:00, in your garden's own time zone. Each shows when it runs next and what happened last; one switch pauses
+them all for rain or holidays. A sensor automation that waters three times without the soil getting wetter pauses
+itself and says why. The Hub has demo sensors, a demo valve, a demo light and two example automations for trying it
+without hardware.
 
 Set it up with the [guide](https://azarcore.github.io/loma/hub/), or start it straight away on a Linux computer or
 Raspberry Pi with Docker:
@@ -308,7 +314,8 @@ shadows line up. Multiple storeys and roofs are still to come.
 **Ideas for next**
 
 - [x] Loma Hub, part 2: switch valves, plugs and lights, with Hub-run watering timers
-- [ ] Loma Hub: automations like "water when dry", a ready-made Raspberry Pi image
+- [x] Loma Hub, part 3: automations at set times, from sensors, or with the sun
+- [ ] Loma Hub: a ready-made Raspberry Pi image
 - [ ] More than one storey, and roofs
 - [ ] More plants, and plant information beyond size
 - [ ] Optional sync between your devices

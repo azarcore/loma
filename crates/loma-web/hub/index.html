@@ -440,10 +440,10 @@
           even while you're away.
         </p>
         <p class="planned">
-          Loma Hub 0.2 shows your sensors and switches your valves, plugs and
-          lights by hand. Automations, like watering when a bed is dry, and a
-          ready-made Raspberry Pi card are coming; the parts of this guide
-          about them are marked.
+          Loma Hub 0.3 shows your sensors, switches your valves, plugs and
+          lights, and runs automations: at set times, when a sensor says so,
+          or with the sun. A ready-made Raspberry Pi card is coming; the part
+          of this guide about it is marked.
         </p>
 
         <figure class="scene" aria-label="A sensor in a bed sends readings to the Loma Hub at home; your phone reaches the Hub from anywhere.">
@@ -565,21 +565,21 @@ sudo docker run -d --name loma-hub --restart unless-stopped \
           </li>
 
           <li class="step">
-            <h3>Make your first automation <span class="time">coming</span></h3>
-            <p>
-              Select a bed, choose <span class="ui">Automate</span>, then
-              <span class="ui">Water when dry</span>. Pick the valve that waters it.
-              Loma already knows the plants and the weather where you are, so it
-              skips watering when rain is on the way.
-            </p>
-            <p>Your Hub runs it from now on, even when Loma is closed.</p>
-            <p class="tip">This step comes with the next Loma Hub. Until then, your sensors show on the plan with their history.</p>
+            <h3>Make your first automation <span class="time">3 min</span></h3>
+            <ol>
+              <li>In <span class="ui">Devices</span>, under <span class="ui">Automations</span>, choose <span class="ui">Use this design's place and time zone</span> once, so times and sunsets are your garden's. (Set the place in the <span class="ui">Sun map</span> first.)</li>
+              <li>Choose <span class="ui">New automation</span>, give it a name and pick the switch.</li>
+              <li>Pick when: <span class="ui">At set times</span> (like 6:00 on weekdays), <span class="ui">When a sensor reads</span> (like moisture below 30%, at most every 6 hours, only between 5:00 and 9:00), or <span class="ui">With the sun</span> (sunrise or sunset, a little before or after).</li>
+              <li>Pick what it does: valves water for a set time; lights and plugs go on for some minutes, until a time, until sunrise or sunset, or off.</li>
+            </ol>
+            <p>Your Hub runs it from now on, even when Loma is closed. Each automation shows when it runs next and what happened last time.</p>
+            <p class="tip">Rain or away for a week? <span class="ui">Pause all</span> stops every automation until you turn them back on. If the Hub was off at an automation's time, it skips that time rather than running late. A sensor automation that waters three times without the soil getting wetter pauses itself and tells you to check the valve or the sensor.</p>
           </li>
         </ol>
 
         <h2 id="away">When you're away</h2>
         <div class="away">
-          <p>Open Loma on your phone with Tailscale on. You'll see your garden and home as they are right now — every sensor's latest reading and every switch's state — and you can water a bed or switch a light. Automations come next.</p>
+          <p>Open Loma on your phone with Tailscale on. You'll see your garden and home as they are right now — every sensor's latest reading and every switch's state — and you can water a bed or switch a light. Your automations keep running at home whether Loma is open or not.</p>
           <p>Shelly and Tasmota valves also get their own off-timer from the Hub, so they close even if the Hub stops. ESPHome valves rely on the Hub alone: keep it on while they run.</p>
           <p>If your home internet goes down, your Hub keeps running everything at home and keeps the history, so you can see what happened once it's back.</p>
         </div>
