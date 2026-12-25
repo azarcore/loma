@@ -1,4 +1,4 @@
-//! House geometry: wall segments, where doors and windows go, filling a room
+//! House geometry: where doors and windows go on walls, filling a room
 //! from a click, and what must follow when walls change.
 
 use std::collections::HashMap;
@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use kurbo::Vec2;
 use loma_core::command::Command;
 use loma_core::geometry::{Point, Shape};
-use loma_core::model::{Color, Document, FloorFinish, ObjectId, ObjectKind};
-use loma_core::query::clamp_at;
+use loma_core::model::{Color, Document, FloorFinish, ObjectId, ObjectKind, WallAnchor};
+use loma_core::query::{clamp_at, house_outlines, wall_frame};
 
 /// Height given to a room with no walls around it (mm).
 pub const DEFAULT_ROOM_HEIGHT: f64 = 2500.0;
@@ -15,30 +15,17 @@ pub const DEFAULT_ROOM_HEIGHT: f64 = 2500.0;
 /// How far from a wall's face a click still places a door or window (mm).
 const PLACE_REACH: f64 = 300.0;
 
-/// The straight segments of a wall's centreline (closed shapes include the
-/// closing segment).
-pub fn segments(shape: &Shape) -> Vec<(Point, Point)> {
-    (0..shape.edge_count())
-        .filter_map(|i| shape.edge_ends(i))
-        .collect()
-}
-
-/// A house wall: (id, centreline segments, thickness, height).
-type WallParts = (ObjectId, Vec<(Point, Point)>, f64, f64);
-
-/// Every house wall.
-fn walls(doc: &Document) -> Vec<WallParts> {
-    doc.objects
-        .iter()
-        .filter_map(|o| match &o.kind {
-            ObjectKind::Wall {
-                shape,
-                thickness,
-                height,
-            } => Some((o.id, segments(shape), *thickness, *height)),
-            _ => None,
-        })
-        .collect()
+/// Every house wall: (its ends, thickness, height).
+fn walls(doc: &Document) -> impl Iterator<Item = (Point, Point, f64, f64)> + '_ {
+    doc.objects.iter().filter_map(|o| match o.kind {
+        ObjectKind::Wall {
+            start,
+            end,
+            thickness,
+            height,
+        } => Some((start, end, thickness, height)),
+        _ => None,
+    })
 }
 
 fn nearest_on(a: Point, b: Point, p: Point) -> (f64, f64) {
@@ -52,49 +39,35 @@ fn nearest_on(a: Point, b: Point, p: Point) -> (f64, f64) {
     ((a + d * t).distance(p), t * len)
 }
 
-/// The wall segment a door or window of `width` clicked at `p` goes on:
-/// (wall, segment, distance along it to the opening's centre), clamped to the
-/// segment. None if no wall is near or the segment is too short.
-pub fn place_on_wall(doc: &Document, p: Point, width: f64) -> Option<(ObjectId, usize, f64)> {
-    let mut best: Option<(f64, ObjectId, usize, f64)> = None;
+/// Where a door or window of `width` clicked at `p` goes: on the nearest
+/// wall, clear of its corners. None if no wall is near or it's too short.
+pub fn place_on_wall(doc: &Document, p: Point, width: f64) -> Option<WallAnchor> {
+    let mut best: Option<(f64, ObjectId, f64)> = None;
     for o in &doc.objects {
         let ObjectKind::Wall {
-            shape, thickness, ..
-        } = &o.kind
+            start,
+            end,
+            thickness,
+            ..
+        } = o.kind
         else {
             continue;
         };
-        for (i, (a, b)) in segments(shape).iter().enumerate() {
-            let (dist, along) = nearest_on(*a, *b, p);
-            if dist <= thickness / 2.0 + PLACE_REACH && best.is_none_or(|bst| dist < bst.0) {
-                best = Some((dist, o.id, i, along));
-            }
+        let (dist, along) = nearest_on(start, end, p);
+        if dist <= thickness / 2.0 + PLACE_REACH && best.is_none_or(|bst| dist < bst.0) {
+            best = Some((dist, o.id, along));
         }
     }
-    let (_, id, seg, along) = best?;
-    Some((id, seg, fit_on_wall(doc, id, seg, along, width)?))
+    let (_, wall, along) = best?;
+    let at = fit_on_wall(doc, wall, along, width)?;
+    Some(WallAnchor { wall, at })
 }
 
-/// `at` moved so an opening of `width` fits on segment `seg` of `wall`,
-/// clear of the wall's own corners (half its thickness at each corner end).
-pub fn fit_on_wall(doc: &Document, wall: ObjectId, seg: usize, at: f64, width: f64) -> Option<f64> {
-    let ObjectKind::Wall {
-        shape, thickness, ..
-    } = &doc.objects.iter().find(|o| o.id == wall)?.kind
-    else {
-        return None;
-    };
-    let (a, b) = shape.edge_ends(seg)?;
-    let n = shape.edge_count();
-    let half = thickness.max(0.0) / 2.0;
-    let m0 = if seg > 0 || shape.closed { half } else { 0.0 };
-    let m1 = if seg + 1 < n || shape.closed {
-        half
-    } else {
-        0.0
-    };
-    let len = a.distance(b) - m0 - m1;
-    Some(m0 + clamp_at(len, at - m0, width)?)
+/// `at` moved so an opening of `width` fits on `wall`, clear of the walls it
+/// meets at its ends.
+pub fn fit_on_wall(doc: &Document, wall: ObjectId, at: f64, width: f64) -> Option<f64> {
+    let (from, to) = house_outlines(doc).get(&wall)?.run;
+    Some(from + clamp_at(to - from, at - from, width)?)
 }
 
 /// The plan and 3D colour of a floor finish.
@@ -118,19 +91,17 @@ pub fn room_area(shape: &Shape) -> f64 {
 pub fn default_room_height(doc: &Document, room: &Shape) -> f64 {
     let corners = room.vertices();
     walls(doc)
-        .into_iter()
-        .filter(|(_, segs, thickness, _)| {
-            corners.iter().any(|c| {
-                segs.iter()
-                    .any(|(a, b)| nearest_on(*a, *b, *c).0 <= thickness / 2.0 + 20.0)
-            })
+        .filter(|&(a, b, thickness, _)| {
+            corners
+                .iter()
+                .any(|c| nearest_on(a, b, *c).0 <= thickness / 2.0 + 20.0)
         })
         .map(|(_, _, _, h)| h)
         .fold(None, |m: Option<f64>, h| Some(m.map_or(h, |m| m.max(h))))
         .unwrap_or(DEFAULT_ROOM_HEIGHT)
 }
 
-/// One wall segment as a solid: the centreline from `a` to `b` widened to
+/// One wall as a solid: the centreline from `a` to `b` widened to
 /// `half` each side and extended by `half` past both ends (so corners close).
 #[derive(Clone, Copy, Debug)]
 struct Slab {
@@ -179,11 +150,7 @@ const MAX_FILL_CELLS: f64 = 2000.0;
 /// walls' inside faces; None if `seed` is inside a wall or not enclosed.
 pub fn fill_room(doc: &Document, seed: Point) -> Option<Shape> {
     let slabs: Vec<Slab> = walls(doc)
-        .into_iter()
-        .flat_map(|(_, segs, t, _)| {
-            segs.into_iter()
-                .filter_map(move |(a, b)| Slab::new(a, b, t / 2.0))
-        })
+        .filter_map(|(a, b, t, _)| Slab::new(a, b, t / 2.0))
         .collect();
     if slabs.is_empty() || slabs.iter().any(|s| s.contains(seed, 0.0)) {
         return None;
@@ -414,52 +381,26 @@ fn snap_to_faces(rough: &[Point], faces: &[(Point, Vec2)], reach: f64) -> Vec<Po
         .collect()
 }
 
-/// An opening slid along its segment by the along-wall part of `delta`
-/// (kept inside the segment). Unchanged if its wall is gone.
+/// An opening slid along its wall by the along-wall part of `delta` (kept
+/// clear of its corners). Unchanged if its wall is gone.
 pub fn slide_opening(doc: &Document, kind: &ObjectKind, delta: Vec2) -> ObjectKind {
     let mut out = kind.clone();
-    if let ObjectKind::Opening {
-        wall,
-        segment,
-        at,
-        width,
-        ..
-    } = &mut out
-        && let Some((a, b)) = segment_ends(doc, *wall, *segment)
+    if let ObjectKind::Opening { on, width, .. } = &mut out
+        && let Some(w) = wall_frame(doc, on.wall)
+        && let Some(new) = fit_on_wall(doc, on.wall, on.at + delta.dot(w.dir), *width)
     {
-        let dir = (b - a) / a.distance(b).max(1e-9);
-        if let Some(new) = fit_on_wall(doc, *wall, *segment, *at + delta.dot(dir), *width) {
-            *at = new;
-        }
+        on.at = new;
     }
     out
 }
 
-/// The ends of segment `segment` of house wall `wall`.
-pub fn segment_ends(doc: &Document, wall: ObjectId, segment: usize) -> Option<(Point, Point)> {
-    doc.objects
-        .iter()
-        .find(|o| o.id == wall)
-        .and_then(|o| match &o.kind {
-            ObjectKind::Wall { shape, .. } => shape.edge_ends(segment),
-            _ => None,
-        })
-}
-
 /// Openings that `after` adds or changes, checked against their walls: each
-/// is pushed back inside its segment (the returned commands), or `None` when
+/// is pushed back inside its wall (the returned commands), or `None` when
 /// one can't fit at all.
 pub fn check_openings(before: &Document, after: &Document) -> Option<Vec<Command>> {
     let mut out = Vec::new();
     for o in &after.objects {
-        let ObjectKind::Opening {
-            wall,
-            segment,
-            at,
-            width,
-            ..
-        } = &o.kind
-        else {
+        let ObjectKind::Opening { on, width, .. } = &o.kind else {
             continue;
         };
         if before
@@ -469,12 +410,11 @@ pub fn check_openings(before: &Document, after: &Document) -> Option<Vec<Command
         {
             continue;
         }
-        let (a, b) = segment_ends(after, *wall, *segment)?;
-        let new_at = clamp_at(a.distance(b), *at, *width)?;
-        if new_at != *at {
+        let new_at = clamp_at(wall_frame(after, on.wall)?.len, on.at, *width)?;
+        if new_at != on.at {
             let mut fixed = o.clone();
-            if let ObjectKind::Opening { at, .. } = &mut fixed.kind {
-                *at = new_at;
+            if let ObjectKind::Opening { on, .. } = &mut fixed.kind {
+                on.at = new_at;
             }
             out.push(Command::Replace { object: fixed });
         }
@@ -484,7 +424,7 @@ pub fn check_openings(before: &Document, after: &Document) -> Option<Vec<Command
 
 /// The commands that must follow a change from `before` to `after` so the
 /// house stays consistent: openings pushed back inside (or removed from) their
-/// segments, and rooms that follow their walls filled again. Empty when no
+/// walls, and rooms that follow their walls filled again. Empty when no
 /// house wall changed.
 pub fn follow_ups(before: &Document, after: &Document) -> Vec<Command> {
     fn wall_map(d: &Document) -> HashMap<ObjectId, &ObjectKind> {
@@ -500,21 +440,14 @@ pub fn follow_ups(before: &Document, after: &Document) -> Vec<Command> {
     let mut out = Vec::new();
     for o in &after.objects {
         match &o.kind {
-            ObjectKind::Opening {
-                wall,
-                segment,
-                at,
-                width,
-                ..
-            } => {
-                let fit = segment_ends(after, *wall, *segment)
-                    .and_then(|(a, b)| clamp_at(a.distance(b), *at, *width));
+            ObjectKind::Opening { on, width, .. } => {
+                let fit = wall_frame(after, on.wall).and_then(|w| clamp_at(w.len, on.at, *width));
                 match fit {
                     None => out.push(Command::Delete { id: o.id }),
-                    Some(new_at) if new_at != *at => {
+                    Some(new_at) if new_at != on.at => {
                         let mut moved = o.clone();
-                        if let ObjectKind::Opening { at, .. } = &mut moved.kind {
-                            *at = new_at;
+                        if let ObjectKind::Opening { on, .. } = &mut moved.kind {
+                            on.at = new_at;
                         }
                         out.push(Command::Replace { object: moved });
                     }
@@ -545,13 +478,24 @@ mod tests {
     use super::*;
     use loma_core::model::{DoorStyle, FloorFinish, Object, OpeningKind};
 
-    fn wall(points: &[(f64, f64)], closed: bool, thickness: f64) -> ObjectKind {
-        let pts: Vec<Point> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
-        ObjectKind::Wall {
-            shape: Shape::polyline(&pts, closed),
-            thickness,
-            height: 2500.,
-        }
+    /// Walls along `points` (and back to the first when `closed`).
+    fn run_of(points: &[(f64, f64)], closed: bool, thickness: f64) -> Vec<ObjectKind> {
+        let n = points.len();
+        (0..if closed { n } else { n - 1 })
+            .map(|i| {
+                let (a, b) = (points[i], points[(i + 1) % n]);
+                ObjectKind::Wall {
+                    start: Point::new(a.0, a.1),
+                    end: Point::new(b.0, b.1),
+                    thickness,
+                    height: 2500.,
+                }
+            })
+            .collect()
+    }
+
+    fn wall(a: (f64, f64), b: (f64, f64), thickness: f64) -> ObjectKind {
+        run_of(&[a, b], false, thickness).remove(0)
     }
 
     fn add(d: &mut Document, kind: ObjectKind) -> ObjectId {
@@ -562,8 +506,12 @@ mod tests {
         id
     }
 
-    fn outer() -> ObjectKind {
-        wall(
+    fn add_all(d: &mut Document, kinds: Vec<ObjectKind>) -> Vec<ObjectId> {
+        kinds.into_iter().map(|k| add(d, k)).collect()
+    }
+
+    fn outer() -> Vec<ObjectKind> {
+        run_of(
             &[(0., 0.), (5000., 0.), (5000., 4000.), (0., 4000.)],
             true,
             300.,
@@ -571,7 +519,7 @@ mod tests {
     }
 
     fn interior(x: f64) -> ObjectKind {
-        wall(&[(x, 150.), (x, 3850.)], false, 100.)
+        wall((x, 150.), (x, 3850.), 100.)
     }
 
     fn near(a: f64, b: f64, tol: f64) -> bool {
@@ -597,19 +545,9 @@ mod tests {
     }
 
     #[test]
-    fn segments_include_the_closing_one() {
-        let ObjectKind::Wall { shape, .. } = outer() else {
-            unreachable!()
-        };
-        let s = segments(&shape);
-        assert_eq!(s.len(), 4);
-        assert_eq!(s[3], (Point::new(0., 4000.), Point::new(0., 0.)));
-    }
-
-    #[test]
     fn fills_a_room_to_the_inside_faces() {
         let mut d = Document::new("g", 0);
-        add(&mut d, outer());
+        add_all(&mut d, outer());
         let r = fill_room(&d, Point::new(2500., 2000.)).unwrap();
         assert!(r.closed);
         assert_rect(&r, 150., 150., 4850., 3850.);
@@ -618,7 +556,7 @@ mod tests {
     #[test]
     fn an_interior_wall_splits_the_room() {
         let mut d = Document::new("g", 0);
-        add(&mut d, outer());
+        add_all(&mut d, outer());
         add(&mut d, interior(2500.));
         assert_rect(
             &fill_room(&d, Point::new(1000., 2000.)).unwrap(),
@@ -639,9 +577,9 @@ mod tests {
     #[test]
     fn an_interior_wall_drawn_to_the_outer_centreline_still_splits_cleanly() {
         let mut d = Document::new("g", 0);
-        add(&mut d, outer());
-        add(&mut d, wall(&[(2000., 0.), (2000., 4000.)], false, 100.));
-        add(&mut d, wall(&[(2050., 2000.), (5000., 2000.)], false, 100.));
+        add_all(&mut d, outer());
+        add(&mut d, wall((2000., 0.), (2000., 4000.), 100.));
+        add(&mut d, wall((2050., 2000.), (5000., 2000.), 100.));
         assert_rect(
             &fill_room(&d, Point::new(1000., 2000.)).unwrap(),
             150.,
@@ -668,9 +606,9 @@ mod tests {
     #[test]
     fn open_walls_dont_make_a_room() {
         let mut d = Document::new("g", 0);
-        add(
+        add_all(
             &mut d,
-            wall(
+            run_of(
                 &[(0., 0.), (5000., 0.), (5000., 4000.), (0., 4000.)],
                 false,
                 300.,
@@ -680,7 +618,7 @@ mod tests {
         assert_eq!(fill_room(&Document::new("g", 0), Point::ZERO), None);
         // inside the wall itself
         let mut d = Document::new("g", 0);
-        add(&mut d, outer());
+        add_all(&mut d, outer());
         assert_eq!(fill_room(&d, Point::new(0., 2000.)), None);
     }
 
@@ -688,9 +626,9 @@ mod tests {
     fn a_slanted_wall_room_is_exact() {
         // a triangle room
         let mut d = Document::new("g", 0);
-        add(
+        add_all(
             &mut d,
-            wall(&[(0., 0.), (6000., 0.), (0., 6000.)], true, 200.),
+            run_of(&[(0., 0.), (6000., 0.), (0., 6000.)], true, 200.),
         );
         let r = fill_room(&d, Point::new(1500., 1500.)).unwrap();
         assert_eq!(r.vertices().len(), 3, "{:?}", r.vertices());
@@ -705,21 +643,19 @@ mod tests {
     }
 
     #[test]
-    fn place_on_wall_stays_on_one_segment() {
+    fn place_on_wall_stays_on_one_wall() {
         let mut d = Document::new("g", 0);
-        let w = add(&mut d, outer());
-        // near the top-right corner, on the top segment
-        let (id, seg, at) = place_on_wall(&d, Point::new(4950., 50.), 800.).unwrap();
-        assert_eq!((id, seg), (w, 0));
-        assert_eq!(at, 4450.); // clear of the corner wall (half its 300 mm)
+        let w = add_all(&mut d, outer());
+        // near the top-right corner, on the top wall
+        let on = place_on_wall(&d, Point::new(4950., 50.), 800.).unwrap();
+        assert_eq!(on.wall, w[0]);
+        assert_eq!(on.at, 4450.); // clear of the corner wall (half its 300 mm)
         assert_eq!(place_on_wall(&d, Point::new(2500., 2000.), 800.), None);
     }
 
-    fn door(wall: ObjectId, segment: usize, at: f64, width: f64) -> ObjectKind {
+    fn door(wall: ObjectId, at: f64, width: f64) -> ObjectKind {
         ObjectKind::Opening {
-            wall,
-            segment,
-            at,
+            on: WallAnchor { wall, at },
             width,
             kind: OpeningKind::Door {
                 style: DoorStyle::Single,
@@ -752,9 +688,9 @@ mod tests {
     #[test]
     fn moving_an_interior_wall_refills_rooms_and_carries_its_door() {
         let mut d = Document::new("g", 0);
-        add(&mut d, outer());
+        add_all(&mut d, outer());
         let iw = add(&mut d, interior(2500.));
-        let dr = add(&mut d, door(iw, 0, 1000., 800.));
+        let dr = add(&mut d, door(iw, 1000., 800.));
         let k = room(&d, Some(Point::new(1000., 2000.)), Point::new(1000., 2000.));
         let left = add(&mut d, k);
         let k = room(&d, Some(Point::new(4000., 2000.)), Point::new(4000., 2000.));
@@ -774,7 +710,7 @@ mod tests {
         assert!(near(area(left), 2800. * 3700., 2800. * 3700. * 0.005));
         assert!(near(area(right), 1800. * 3700., 1800. * 3700. * 0.005));
         assert!(near(area(fixed), 2300. * 3700., 2300. * 3700. * 0.005));
-        assert!(matches!(kind_of(&d, dr), ObjectKind::Opening { at, .. } if *at == 1000.));
+        assert!(matches!(kind_of(&d, dr), ObjectKind::Opening { on, .. } if on.at == 1000.));
         // nothing changed → nothing follows
         assert!(follow_ups(&d, &d.clone()).is_empty());
     }
@@ -782,24 +718,24 @@ mod tests {
     #[test]
     fn shortening_a_wall_pushes_or_removes_openings() {
         let mut d = Document::new("g", 0);
-        let w = add(&mut d, wall(&[(0., 0.), (4000., 0.)], false, 200.));
-        let a = add(&mut d, door(w, 0, 3000., 800.));
-        let b = add(&mut d, door(w, 0, 500., 1200.));
+        let w = add(&mut d, wall((0., 0.), (4000., 0.), 200.));
+        let a = add(&mut d, door(w, 3000., 800.));
+        let b = add(&mut d, door(w, 500., 1200.));
         let before = d.clone();
         let mut o = d.objects[0].clone();
-        o.kind = wall(&[(0., 0.), (1000., 0.)], false, 200.);
+        o.kind = wall((0., 0.), (1000., 0.), 200.);
         d.apply(Command::Replace { object: o }, 0).unwrap();
         let ups = follow_ups(&before, &d);
         run(&mut d, ups);
-        assert!(matches!(kind_of(&d, a), ObjectKind::Opening { at, .. } if *at == 600.));
+        assert!(matches!(kind_of(&d, a), ObjectKind::Opening { on, .. } if on.at == 600.));
         assert!(!d.objects.iter().any(|o| o.id == b));
     }
 
     #[test]
     fn deleting_a_wall_removes_its_openings() {
         let mut d = Document::new("g", 0);
-        let w = add(&mut d, wall(&[(0., 0.), (4000., 0.)], false, 200.));
-        add(&mut d, door(w, 0, 1000., 800.));
+        let w = add(&mut d, wall((0., 0.), (4000., 0.), 200.));
+        add(&mut d, door(w, 1000., 800.));
         let before = d.clone();
         d.apply(Command::Delete { id: w }, 0).unwrap();
         let ups = follow_ups(&before, &d);
@@ -813,7 +749,7 @@ mod tests {
         let r = fill_room(
             &{
                 let mut t = Document::new("g", 0);
-                add(&mut t, outer());
+                add_all(&mut t, outer());
                 t
             },
             Point::new(2500., 2000.),
@@ -821,28 +757,30 @@ mod tests {
         .unwrap();
         assert_eq!(default_room_height(&d, &r), 2500.);
         let mut tall = outer();
-        if let ObjectKind::Wall { height, .. } = &mut tall {
-            *height = 2700.;
+        for w in &mut tall {
+            if let ObjectKind::Wall { height, .. } = w {
+                *height = 2700.;
+            }
         }
-        add(&mut d, tall);
-        add(&mut d, wall(&[(9000., 0.), (9000., 4000.)], false, 100.));
+        add_all(&mut d, tall);
+        add(&mut d, wall((9000., 0.), (9000., 4000.), 100.));
         assert_eq!(default_room_height(&d, &r), 2700.);
     }
 
     #[test]
     fn a_door_at_a_corner_stays_clear_of_the_other_wall() {
         let mut d = Document::new("g", 0);
-        add(&mut d, outer());
-        let (_, seg, at) = place_on_wall(&d, Point::new(30., 30.), 800.).unwrap();
+        add_all(&mut d, outer());
         // the corner's other wall takes 150 mm of the centreline
-        assert_eq!((seg, at), (0, 550.));
-        let (_, seg, at) = place_on_wall(&d, Point::new(4990., 10.), 800.).unwrap();
-        assert_eq!((seg, at), (0, 4450.));
+        let on = place_on_wall(&d, Point::new(30., 30.), 800.).unwrap();
+        assert_eq!((on.wall, on.at), (d.objects[0].id, 550.));
+        let on = place_on_wall(&d, Point::new(4990., 10.), 800.).unwrap();
+        assert_eq!((on.wall, on.at), (d.objects[0].id, 4450.));
         // an open wall's free end needs no margin
         let mut d = Document::new("g", 0);
-        add(&mut d, wall(&[(0., 0.), (4000., 0.)], false, 300.));
+        add(&mut d, wall((0., 0.), (4000., 0.), 300.));
         assert_eq!(
-            place_on_wall(&d, Point::new(10., 0.), 800.).unwrap().2,
+            place_on_wall(&d, Point::new(10., 0.), 800.).unwrap().at,
             400.
         );
     }
@@ -850,15 +788,12 @@ mod tests {
     #[test]
     fn filling_a_room_in_a_big_plan_is_quick() {
         let mut d = Document::new("g", 0);
-        add(&mut d, outer());
+        add_all(&mut d, outer());
         // a long garden wall far away and many short walls make a 60 m extent
-        add(
-            &mut d,
-            wall(&[(0., 50_000.), (60_000., 50_000.)], false, 200.),
-        );
+        add(&mut d, wall((0., 50_000.), (60_000., 50_000.), 200.));
         for i in 0..80 {
             let x = 10_000. + i as f64 * 600.;
-            add(&mut d, wall(&[(x, 20_000.), (x, 21_000.)], false, 100.));
+            add(&mut d, wall((x, 20_000.), (x, 21_000.), 100.));
         }
         let t = std::time::Instant::now();
         assert!(fill_room(&d, Point::new(2500., 2000.)).is_some());

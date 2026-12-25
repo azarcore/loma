@@ -11,6 +11,8 @@ use crate::strings::{EN, Strings};
 pub enum Field {
     Name,
     Width,
+    /// Of a house wall, along its centreline.
+    Length,
     Thickness,
     Height,
     Spread,
@@ -58,7 +60,7 @@ pub fn inspector_fields(kind: &ObjectKind) -> Vec<Field> {
         ObjectKind::PlotBoundary { .. }
         | ObjectKind::Area { .. }
         | ObjectKind::Dimension { .. } => vec![Name],
-        ObjectKind::Wall { .. } => vec![Name, Thickness, Height],
+        ObjectKind::Wall { .. } => vec![Name, Length, Thickness, Height],
         ObjectKind::Opening {
             kind: OpeningKind::Door { .. },
             ..
@@ -145,12 +147,11 @@ pub fn measures(doc: &Document, object: &Object, units: UnitSystem) -> Vec<(&'st
                 format_area(crate::house::room_area(shape), units),
             )]
         }
-        ObjectKind::Wall { shape, .. } => {
-            vec![(EN.measure_length, format_length(shape.length(), units))]
-        }
-        ObjectKind::Opening { .. } | ObjectKind::Furniture { .. } | ObjectKind::Sensor { .. } => {
-            Vec::new()
-        }
+        // a wall's length is a field of its own
+        ObjectKind::Wall { .. }
+        | ObjectKind::Opening { .. }
+        | ObjectKind::Furniture { .. }
+        | ObjectKind::Sensor { .. } => Vec::new(),
     }
 }
 
@@ -161,6 +162,9 @@ pub fn field_value(object: &Object, field: Field, units: UnitSystem) -> String {
         (Field::Text, ObjectKind::Label { text, .. }) => text.clone(),
         (Field::Rotation, ObjectKind::Furniture { rotation, .. }) => {
             format!("{}°", round1(*rotation))
+        }
+        (Field::Length, ObjectKind::Wall { start, end, .. }) => {
+            format_length(start.distance(*end), units)
         }
         _ => {
             let mut kind = object.kind.clone();
@@ -208,6 +212,13 @@ pub fn apply_field(
             }
             if let Some(slot) = length_slot(&mut out.kind, field) {
                 *slot = value;
+            }
+            if let (Field::Length, ObjectKind::Wall { start, end, .. }) = (field, &mut out.kind) {
+                let v = *end - *start;
+                if v.hypot() < 1e-6 {
+                    return Err(FieldError::NotStraight);
+                }
+                *end = *start + v * (value / v.hypot());
             }
             if let ObjectKind::Opening {
                 kind: OpeningKind::Window { sill, head },
@@ -400,9 +411,10 @@ mod house_tests {
 
     fn window() -> Object {
         obj(ObjectKind::Opening {
-            wall: loma_core::model::ObjectId::new(),
-            segment: 0,
-            at: 1000.,
+            on: loma_core::model::WallAnchor {
+                wall: loma_core::model::ObjectId::new(),
+                at: 1000.,
+            },
             width: 1200.,
             kind: OpeningKind::Window {
                 sill: 900.,
@@ -415,6 +427,22 @@ mod house_tests {
         obj(crate::catalog::furniture_def("sofa-3")
             .unwrap()
             .kind_at(Point::ZERO))
+    }
+
+    #[test]
+    fn a_wall_is_made_exactly_as_long_as_typed_keeping_its_start_and_direction() {
+        let w = obj(ObjectKind::Wall {
+            start: Point::new(1000., 1000.),
+            end: Point::new(1000., 4000.),
+            thickness: 300.,
+            height: 2500.,
+        });
+        assert_eq!(field_value(&w, Field::Length, UnitSystem::Metric), "3.00 m");
+        let n = apply_field(&w, Field::Length, "4.25 m", UnitSystem::Metric).unwrap();
+        assert!(matches!(n.kind, ObjectKind::Wall { start, end, .. }
+            if start == Point::new(1000., 1000.) && end.distance(Point::new(1000., 5250.)) < 1e-6));
+        assert!(apply_field(&w, Field::Length, "0", UnitSystem::Metric).is_err());
+        assert!(apply_field(&w, Field::Length, "long", UnitSystem::Metric).is_err());
     }
 
     #[test]
@@ -454,9 +482,10 @@ mod house_tests {
     #[test]
     fn door_and_room_choices() {
         let door = obj(ObjectKind::Opening {
-            wall: loma_core::model::ObjectId::new(),
-            segment: 0,
-            at: 1000.,
+            on: loma_core::model::WallAnchor {
+                wall: loma_core::model::ObjectId::new(),
+                at: 1000.,
+            },
             width: 800.,
             kind: OpeningKind::Door {
                 style: DoorStyle::Single,

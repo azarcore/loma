@@ -19,6 +19,8 @@ use crate::viewport::Viewport;
 const DRAG_THRESHOLD_PX: f64 = 3.0;
 /// The smallest area (mm across) fitting the view to the content shows.
 const MIN_FIT_MM: f64 = 10_000.0;
+/// Wall ends this close (mm) share a corner, as the joins see it.
+const SAME_CORNER_MM: f64 = 1.0;
 /// Offset of duplicated objects.
 const DUPLICATE_OFFSET: Vec2 = Vec2::new(500.0, 500.0);
 
@@ -430,11 +432,11 @@ impl EditorState {
                 let kind = match &o.kind {
                     // a door copied with its wall goes on the copied wall;
                     // copied alone, it goes beside the original on the same wall
-                    ObjectKind::Opening { wall, .. } => match new_ids.get(wall) {
+                    ObjectKind::Opening { on, .. } => match new_ids.get(&on.wall) {
                         Some(copy) => {
                             let mut k = o.kind.clone();
-                            if let ObjectKind::Opening { wall, .. } = &mut k {
-                                *wall = *copy;
+                            if let ObjectKind::Opening { on, .. } = &mut k {
+                                on.wall = *copy;
                             }
                             k
                         }
@@ -465,9 +467,59 @@ impl EditorState {
         }
     }
 
-    /// Replace one object (inspector edits, lock toggles).
+    /// Replace one object (inspector edits, lock toggles, dragged handles).
+    /// When one end of a wall moves, walls sharing that corner move with it.
     pub fn replace_object(&mut self, object: Object, now_ms: i64) -> Result<(), CommandError> {
-        self.try_execute(Command::Replace { object }, now_ms)
+        let followers = self.corner_followers(object.id, &object.kind);
+        if followers.is_empty() {
+            return self.try_execute(Command::Replace { object }, now_ms);
+        }
+        let commands = std::iter::once(object)
+            .chain(followers)
+            .map(|object| Command::Replace { object })
+            .collect();
+        self.try_execute(Command::Batch { commands }, now_ms)
+    }
+
+    /// The other walls as they become when wall `id` becomes `new` with just
+    /// one end moved: those ending at the same corner follow it. (A wall moved
+    /// whole goes alone.)
+    pub(crate) fn corner_followers(&self, id: ObjectId, new: &ObjectKind) -> Vec<Object> {
+        let doc = self.doc();
+        let ends = |k: &ObjectKind| match *k {
+            ObjectKind::Wall { start, end, .. } => Some([start, end]),
+            _ => None,
+        };
+        let (Some(old), Some(new)) = (doc.object(id).and_then(|o| ends(&o.kind)), ends(new)) else {
+            return Vec::new();
+        };
+        let (from, to) = match (old[0] == new[0], old[1] == new[1]) {
+            (true, false) => (old[1], new[1]),
+            (false, true) => (old[0], new[0]),
+            _ => return Vec::new(),
+        };
+        let free = |o: &&Object| {
+            o.id != id && !o.locked && doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked)
+        };
+        doc.objects
+            .iter()
+            .filter(free)
+            .filter_map(|o| {
+                let mut o = o.clone();
+                let ObjectKind::Wall { start, end, .. } = &mut o.kind else {
+                    return None;
+                };
+                let (mine, other) = if start.distance(from) <= SAME_CORNER_MM {
+                    (start, *end)
+                } else if end.distance(from) <= SAME_CORNER_MM {
+                    (end, *start)
+                } else {
+                    return None;
+                };
+                *mine = to;
+                (to.distance(other) > SAME_CORNER_MM).then_some(o)
+            })
+            .collect()
     }
 
     /// Add, change or remove the traced photo (undoable).
@@ -995,7 +1047,7 @@ impl EditorState {
     /// slides along its wall instead.
     fn moved_kind(&self, o: &Object, delta: Vec2) -> ObjectKind {
         match &o.kind {
-            ObjectKind::Opening { wall, .. } if !self.selection.contains(wall) => {
+            ObjectKind::Opening { on, .. } if !self.selection.contains(&on.wall) => {
                 crate::house::slide_opening(self.doc(), &o.kind, delta)
             }
             k => translate_kind(k, delta),

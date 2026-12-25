@@ -28,12 +28,13 @@ mod tests {
     use crate::state::Mode;
     use crate::test_util::{NO, click, plant_at, state_with};
     use crate::tools::{Input, ToolKind};
-    use loma_core::geometry::{Point, Shape};
+    use loma_core::geometry::Point;
     use loma_core::model::ObjectKind;
 
     fn wall() -> ObjectKind {
         ObjectKind::Wall {
-            shape: Shape::polyline(&[Point::new(0., 0.), Point::new(4000., 0.)], false),
+            start: Point::new(0., 0.),
+            end: Point::new(4000., 0.),
             thickness: 300.,
             height: 2500.,
         }

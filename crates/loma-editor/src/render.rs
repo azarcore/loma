@@ -159,13 +159,16 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
-        | ObjectKind::Wall { shape, .. }
         | ObjectKind::Room { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
         } => RenderShape::Path {
             d: shape.to_bez_path().to_svg(),
             closed: shape.closed,
+        },
+        ObjectKind::Wall { start, end, .. } => RenderShape::Line {
+            from: *start,
+            to: *end,
         },
         ObjectKind::Furniture { .. } => {
             let c = kind.furniture_corners().unwrap_or_default();
@@ -240,6 +243,7 @@ pub fn scene_in(
 fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
     let mut items = Vec::with_capacity(doc.objects.len());
     let mut openings = Vec::new();
+    let walls = loma_core::query::house_outlines(doc);
     for o in &doc.objects {
         if !doc.layer(o.layer).is_some_and(|l| l.visible) {
             continue;
@@ -290,7 +294,7 @@ fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
                 None,
             )),
             ObjectKind::Wall { .. } | ObjectKind::Room { .. } | ObjectKind::Furniture { .. } => {
-                items.extend(crate::house_plan::items(doc, o, selected))
+                items.extend(crate::house_plan::items(doc, &walls, o, selected))
             }
             ObjectKind::Sensor {
                 device,

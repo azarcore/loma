@@ -22,6 +22,7 @@ fn field_label(f: Field) -> &'static str {
     match f {
         Field::Name => EN.field_name,
         Field::Width => EN.field_width,
+        Field::Length => EN.measure_length,
         Field::Thickness => EN.field_thickness,
         Field::Height => EN.field_height,
         Field::Spread => EN.field_spread,

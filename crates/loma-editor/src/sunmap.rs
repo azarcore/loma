@@ -69,6 +69,7 @@ fn segment_box(a: Point, b: Point, thickness: f64) -> Option<Vec<Point>> {
 /// Everything in the design that can cast a shadow, shaped as in 3D.
 pub fn casters(doc: &Document) -> Vec<Caster> {
     let mut out = Vec::new();
+    let walls = loma_core::query::house_outlines(doc);
     for o in &doc.objects {
         match &o.kind {
             ObjectKind::Structure {
@@ -92,20 +93,15 @@ pub fn casters(doc: &Document) -> Vec<Caster> {
                     });
                 }
             }
-            ObjectKind::Wall {
-                shape,
-                thickness,
-                height,
-            } => {
-                for (a, b) in crate::house::segments(shape) {
-                    if let Some(footprint) = segment_box(a, b, *thickness) {
-                        out.push(Caster::Prism {
-                            footprint,
-                            height: height.max(1.0),
-                        });
-                    }
-                }
-            }
+            ObjectKind::Wall { height, .. } => out.extend(
+                walls
+                    .get(&o.id)
+                    .filter(|w| w.start.distance(w.end) > 1e-6)
+                    .map(|w| Caster::Prism {
+                        footprint: w.polygon(),
+                        height: height.max(1.0),
+                    }),
+            ),
             ObjectKind::Linear {
                 kind: LinearKind::Fence | LinearKind::Wall | LinearKind::Hedge,
                 shape,
@@ -1042,31 +1038,39 @@ mod tests {
     }
 
     #[test]
-    fn rooms_are_solid_blocks_and_house_walls_cast_per_segment() {
+    fn rooms_are_solid_blocks_and_house_walls_cast_with_their_joins() {
         let room = ObjectKind::Room {
             shape: Shape::rect(Point::ZERO, 4000., 3000.),
             floor: loma_core::model::FloorFinish::Wood,
             height: 2700.,
             seed: None,
         };
-        let walls = ObjectKind::Wall {
-            shape: Shape::polyline(
-                &[
-                    Point::new(0., 0.),
-                    Point::new(4000., 0.),
-                    Point::new(4000., 3000.),
-                ],
-                false,
-            ),
+        let wall = |a: (f64, f64), b: (f64, f64)| ObjectKind::Wall {
+            start: Point::new(a.0, a.1),
+            end: Point::new(b.0, b.1),
             thickness: 300.,
             height: 2500.,
         };
+        let (w1, w2) = (
+            wall((0., 0.), (4000., 0.)),
+            wall((4000., 0.), (4000., 3000.)),
+        );
         let sofa = crate::catalog::furniture_def("sofa-3")
             .unwrap()
             .kind_at(Point::new(9000., 0.));
-        let c = casters(&doc_with(vec![room.clone(), walls, sofa]));
-        assert_eq!(c.len(), 3, "one room, two wall segments, no furniture");
+        let c = casters(&doc_with(vec![room.clone(), w1, w2, sofa]));
+        assert_eq!(c.len(), 3, "one room, two walls, no furniture");
         assert!(matches!(&c[0], Caster::Prism { height, .. } if *height == 2700.));
+        // the corner is filled out to its point
+        let Caster::Prism { footprint, .. } = &c[1] else {
+            panic!()
+        };
+        assert!(
+            footprint
+                .iter()
+                .any(|p| p.distance(Point::new(4150., -150.)) < 0.01),
+            "{footprint:?}"
+        );
         // a room's floor is in shade at any sun height
         for alt in [5., 45., 89.] {
             assert!(shaded(vec![room.clone()], (2000., 1500.), sun(180., alt)));

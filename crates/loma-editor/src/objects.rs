@@ -22,7 +22,6 @@ pub fn translate_kind(kind: &ObjectKind, d: Vec2) -> ObjectKind {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
-        | ObjectKind::Wall { shape, .. }
         | ObjectKind::Room { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
@@ -35,7 +34,12 @@ pub fn translate_kind(kind: &ObjectKind, d: Vec2) -> ObjectKind {
         } => *position += d,
         // an opening lives on its wall: it moves with it
         ObjectKind::Opening { .. } => {}
-        ObjectKind::Dimension { from, to, .. } => {
+        ObjectKind::Dimension { from, to, .. }
+        | ObjectKind::Wall {
+            start: from,
+            end: to,
+            ..
+        } => {
             *from += d;
             *to += d;
         }
@@ -65,10 +69,11 @@ pub fn object_bounds(kind: &ObjectKind) -> Rect {
             Rect::from_points(*from, *to).union_pt(a).union_pt(b)
         }
         ObjectKind::Wall {
-            shape, thickness, ..
-        } => shape
-            .bounding_box()
-            .inflate(thickness / 2.0, thickness / 2.0),
+            start,
+            end,
+            thickness,
+            ..
+        } => Rect::from_points(*start, *end).inflate(thickness / 2.0, thickness / 2.0),
         ObjectKind::Room { shape, .. } => shape.bounding_box(),
         ObjectKind::Furniture { .. } => corners_rect(kind),
         // an opening's bounds need its wall: see `opening_bounds`
@@ -109,7 +114,6 @@ pub fn object_vertices(kind: &ObjectKind) -> Vec<Point> {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
-        | ObjectKind::Wall { shape, .. }
         | ObjectKind::Room { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
@@ -117,20 +121,24 @@ pub fn object_vertices(kind: &ObjectKind) -> Vec<Point> {
         ObjectKind::Plant { position, .. }
         | ObjectKind::Label { position, .. }
         | ObjectKind::Sensor { position, .. } => vec![*position],
-        ObjectKind::Dimension { from, to, .. } => vec![*from, *to],
+        ObjectKind::Dimension { from, to, .. }
+        | ObjectKind::Wall {
+            start: from,
+            end: to,
+            ..
+        } => vec![*from, *to],
         ObjectKind::Furniture { .. } => kind.furniture_corners().map(Vec::from).unwrap_or_default(),
         ObjectKind::Opening { .. } => Vec::new(),
     }
 }
 
-/// The outline of objects that have one (not plants, labels or dimensions).
+/// The outline of objects that have one (not house walls, plants, labels or dimensions).
 pub fn kind_shape(kind: &ObjectKind) -> Option<&Shape> {
     match kind {
         ObjectKind::PlotBoundary { shape }
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
-        | ObjectKind::Wall { shape, .. }
         | ObjectKind::Room { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
@@ -147,7 +155,6 @@ pub fn with_shape(kind: &ObjectKind, new: Shape) -> ObjectKind {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
-        | ObjectKind::Wall { shape, .. }
         | ObjectKind::Structure {
             footprint: shape, ..
         } => *shape = new,

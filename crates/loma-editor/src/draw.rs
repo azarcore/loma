@@ -436,11 +436,13 @@ fn finish_poly(s: &mut EditorState, target: &PolyTarget, now_ms: i64, close_wall
             thickness: *thickness,
             height: *height,
         },
-        PolyTarget::Open(LineTarget::Wall { thickness, height }) => ObjectKind::Wall {
-            shape: Shape::polyline(&points, close_wall),
-            thickness: *thickness,
-            height: *height,
-        },
+        PolyTarget::Open(LineTarget::Wall { thickness, height }) => {
+            let (thickness, height) = (*thickness, *height);
+            crate::house_tools::insert_walls(s, &points, close_wall, thickness, height, now_ms);
+            s.cancel_gesture();
+            s.tool = ToolKind::Select;
+            return;
+        }
     };
     insert_new(s, kind, now_ms, true);
 }

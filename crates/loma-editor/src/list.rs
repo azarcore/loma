@@ -133,9 +133,13 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
                 *floors.entry(i).or_default() += a;
             }
             ObjectKind::Wall {
-                shape, thickness, ..
+                start,
+                end,
+                thickness,
+                ..
             } => {
-                *walls.entry(pos(*thickness).round() as i64).or_default() += pos(shape.length());
+                *walls.entry(pos(*thickness).round() as i64).or_default() +=
+                    pos(start.distance(*end));
             }
             ObjectKind::Opening {
                 kind: OpeningKind::Door { .. },
@@ -1084,16 +1088,15 @@ mod tests {
             &mut d,
             "Wall",
             ObjectKind::Wall {
-                shape: Shape::polyline(&[Point::ZERO, Point::new(12000., 0.)], false),
+                start: Point::ZERO,
+                end: Point::new(12000., 0.),
                 thickness: 300.,
                 height: 2500.,
             },
         );
         let w = d.objects[3].id;
         let opening = |kind| ObjectKind::Opening {
-            wall: w,
-            segment: 0,
-            at: 1000.,
+            on: loma_core::model::WallAnchor { wall: w, at: 1000. },
             width: 800.,
             kind,
         };
