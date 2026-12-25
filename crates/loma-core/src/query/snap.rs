@@ -69,12 +69,24 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
             };
         }
         let edges = objects.iter().filter_map(|o| match &o.kind {
-            ObjectKind::Dimension { from, to, .. }
-            | ObjectKind::Wall {
-                start: from,
-                end: to,
+            // a wall's centre line and both its faces
+            ObjectKind::Wall {
+                start,
+                end,
+                thickness,
                 ..
             } => {
+                let v = *end - *start;
+                let side = Vec2::new(-v.y, v.x) / v.hypot().max(1e-9) * (thickness / 2.0);
+                [Vec2::ZERO, side, -side]
+                    .map(|off| {
+                        let line = Line::new(*start + off, *end + off);
+                        line.eval(line.nearest(p, 1e-6).t)
+                    })
+                    .into_iter()
+                    .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+            }
+            ObjectKind::Dimension { from, to, .. } => {
                 let line = Line::new(*from, *to);
                 Some(line.eval(line.nearest(p, 1e-6).t))
             }

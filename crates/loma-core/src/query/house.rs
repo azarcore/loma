@@ -1,9 +1,74 @@
-//! Where a door or window sits on its wall.
+//! House walls in a document: their outlines, and where things sit on them.
+
+use std::collections::HashMap;
 
 use kurbo::Vec2;
 
-use crate::geometry::Point;
-use crate::model::{Document, ObjectKind};
+use crate::geometry::{Point, WallLine, WallOutline, wall_outlines};
+use crate::model::{Document, ObjectId, ObjectKind};
+
+/// Every house wall, as the joins see it.
+pub fn wall_lines(doc: &Document) -> Vec<WallLine> {
+    doc.objects
+        .iter()
+        .filter_map(|o| match o.kind {
+            ObjectKind::Wall {
+                start,
+                end,
+                thickness,
+                ..
+            } => Some(WallLine {
+                id: o.id,
+                start,
+                end,
+                thickness,
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The outline of every house wall, by its id. (Walls on hidden layers count
+/// too, so hiding a layer never reshapes the others.)
+pub fn house_outlines(doc: &Document) -> HashMap<ObjectId, WallOutline> {
+    wall_outlines(&wall_lines(doc))
+        .into_iter()
+        .map(|o| (o.id, o))
+        .collect()
+}
+
+/// A wall as something to place things along.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WallFrame {
+    pub start: Point,
+    /// From its start to its end, one unit long.
+    pub dir: Vec2,
+    pub len: f64,
+    pub thickness: f64,
+    pub height: f64,
+}
+
+/// The frame of house wall `id`; None if there's no such wall or it has no
+/// length.
+pub fn wall_frame(doc: &Document, id: ObjectId) -> Option<WallFrame> {
+    let ObjectKind::Wall {
+        start,
+        end,
+        thickness,
+        height,
+    } = doc.object(id)?.kind
+    else {
+        return None;
+    };
+    let len = start.distance(end);
+    (len > 1e-6).then(|| WallFrame {
+        start,
+        dir: (end - start) / len,
+        len,
+        thickness,
+        height,
+    })
+}
 
 /// An opening's place on its wall: `a`..`b` on the wall's centreline, the
 /// unit direction `dir` from `a` to `b`, and the wall's thickness and height.
@@ -22,25 +87,14 @@ pub fn opening_span(doc: &Document, opening: &ObjectKind) -> Option<OpeningSpan>
     let ObjectKind::Opening { on, width, .. } = opening else {
         return None;
     };
-    let ObjectKind::Wall {
-        start,
-        end,
-        thickness,
-        height,
-    } = &doc.object(on.wall)?.kind
-    else {
-        return None;
-    };
-    let s = *start;
-    let len = s.distance(*end);
-    let at = clamp_at(len, on.at, *width)?;
-    let dir = (*end - s) / len;
+    let w = wall_frame(doc, on.wall)?;
+    let at = clamp_at(w.len, on.at, *width)?;
     Some(OpeningSpan {
-        a: s + dir * (at - width / 2.0),
-        b: s + dir * (at + width / 2.0),
-        dir,
-        thickness: *thickness,
-        wall_height: *height,
+        a: w.start + w.dir * (at - width / 2.0),
+        b: w.start + w.dir * (at + width / 2.0),
+        dir: w.dir,
+        thickness: w.thickness,
+        wall_height: w.height,
     })
 }
 

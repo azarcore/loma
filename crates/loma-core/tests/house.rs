@@ -221,3 +221,52 @@ fn openings_hit_on_their_wall_above_it() {
         (Point::new(600., 0.), Point::new(1400., 0.))
     );
 }
+
+fn piece(a: (f64, f64), b: (f64, f64), thickness: f64) -> ObjectKind {
+    ObjectKind::Wall {
+        start: Point::new(a.0, a.1),
+        end: Point::new(b.0, b.1),
+        thickness,
+        height: 2500.,
+    }
+}
+
+#[test]
+fn a_click_in_a_mitred_corner_finds_a_wall() {
+    let mut d = Document::new("g", 0);
+    let a = insert(&mut d, piece((0., 0.), (4000., 0.), 300.));
+    let b = insert(&mut d, piece((4000., 0.), (4000., 3000.), 300.));
+    // either side of the joint line, out where no centreline reaches
+    assert_eq!(hit_test(&d, Point::new(4100., -140.), 1.), Some(a));
+    assert_eq!(hit_test(&d, Point::new(4140., -100.), 1.), Some(b));
+    assert_eq!(hit_test(&d, Point::new(4160., -160.), 1.), None);
+}
+
+#[test]
+fn a_t_joined_wall_isnt_clicked_through_its_host() {
+    let mut d = Document::new("g", 0);
+    let host = insert(&mut d, piece((0., 0.), (4000., 0.), 300.));
+    let stem = insert(&mut d, piece((2000., 0.), (2000., 3000.), 100.));
+    assert_eq!(hit_test(&d, Point::new(2000., 50.), 1.), Some(host));
+    assert_eq!(hit_test(&d, Point::new(2000., 300.), 1.), Some(stem));
+}
+
+#[test]
+fn walls_snap_by_ends_centre_line_and_faces() {
+    use loma_core::query::{SnapKind, SnapSettings, snap};
+    let mut d = Document::new("g", 0);
+    insert(&mut d, piece((0., 0.), (4000., 0.), 300.));
+    let s = SnapSettings {
+        grid: None,
+        objects: true,
+        radius: 60.,
+    };
+    let at = |x, y| {
+        let r = snap(&d, Point::new(x, y), &s, &[]);
+        (r.kind, r.point)
+    };
+    assert_eq!(at(4030., 20.), (SnapKind::Vertex, Point::new(4000., 0.)));
+    assert_eq!(at(1000., 30.), (SnapKind::Edge, Point::new(1000., 0.)));
+    assert_eq!(at(1000., 170.), (SnapKind::Edge, Point::new(1000., 150.)));
+    assert_eq!(at(1000., -140.), (SnapKind::Edge, Point::new(1000., -150.)));
+}

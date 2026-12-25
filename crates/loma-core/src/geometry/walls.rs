@@ -34,6 +34,9 @@ pub struct WallLine {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WallOutline {
     pub id: ObjectId,
+    /// The wall's own ends, on its centreline.
+    pub start: Point,
+    pub end: Point,
     /// The left face, from the wall's start to its end.
     pub left: [Point; 2],
     /// The right face, from the wall's start to its end.
@@ -53,6 +56,33 @@ impl WallOutline {
         out.extend([self.right[1], self.right[0]]);
         out.extend(self.tips[0]);
         out
+    }
+
+    /// The part between two distances from the wall's start, cut square
+    /// across. Infinite distances keep that end's join.
+    pub fn slice(&self, from: f64, to: f64) -> Vec<Point> {
+        let v = self.end - self.start;
+        let dir = v / v.hypot().max(1e-9);
+        let mut poly = self.polygon();
+        for (at, sign) in [(from, 1.0), (to, -1.0)] {
+            if at.is_infinite() {
+                continue;
+            }
+            let depth = |p: Point| ((p - self.start).dot(dir) - at) * sign;
+            let mut kept = Vec::with_capacity(poly.len() + 1);
+            for (i, &a) in poly.iter().enumerate() {
+                let b = poly[(i + 1) % poly.len()];
+                let (da, db) = (depth(a), depth(b));
+                if da >= 0.0 {
+                    kept.push(a);
+                }
+                if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+                    kept.push(a + (b - a) * (da / (da - db)));
+                }
+            }
+            poly = kept;
+        }
+        if poly.len() < 3 { Vec::new() } else { poly }
     }
 }
 
@@ -147,9 +177,9 @@ fn corners(bodies: &[Body], ids: &[ObjectId]) -> Vec<Corner> {
         }
     }
     let mut spots: std::collections::BTreeMap<usize, Vec<(usize, usize)>> = Default::default();
-    for i in 0..ends.len() {
+    for (i, &(_, body, end)) in ends.iter().enumerate() {
         let r = root(&mut group, i);
-        spots.entry(r).or_default().push((ends[i].1, ends[i].2));
+        spots.entry(r).or_default().push((body, end));
     }
     spots
         .into_values()
@@ -290,6 +320,8 @@ pub fn wall_outlines(walls: &[WallLine]) -> Vec<WallOutline> {
         .iter()
         .map(|w| WallOutline {
             id: w.id,
+            start: w.start,
+            end: w.end,
             left: [w.start, w.end],
             right: [w.start, w.end],
             tips: [None; 2],

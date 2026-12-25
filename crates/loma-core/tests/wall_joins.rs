@@ -394,3 +394,26 @@ fn walls_on_both_sides_of_a_host_each_stop_at_their_face() {
         }
     }
 }
+
+#[test]
+fn an_outline_can_be_cut_across() {
+    let o = wall_outlines(&[
+        wall(1, (0., 0.), (4000., 0.), 300.),
+        wall(2, (4000., 0.), (4000., 3000.), 300.),
+    ])[0];
+    let size = |q: &[Point]| {
+        let xs = q.iter().map(|p| p.x);
+        (
+            xs.clone().fold(f64::MAX, f64::min),
+            xs.fold(f64::MIN, f64::max),
+            q.len(),
+        )
+    };
+    // the middle is a plain box; the last piece keeps the mitre
+    assert_eq!(size(&o.slice(1000., 1800.)), (1000., 1800., 4));
+    assert_eq!(size(&o.slice(1800., f64::INFINITY)), (1800., 4150., 4));
+    // cut inside the mitre
+    let q = o.slice(3900., 4000.);
+    assert_eq!(size(&q), (3900., 4000., 4), "{q:?}");
+    assert!(o.slice(5000., 6000.).is_empty());
+}

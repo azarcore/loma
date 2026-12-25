@@ -8,7 +8,9 @@ pub use hit::{
     SENSOR_RADIUS, dimension_line, hit_test, hit_test_selectable, hit_test_selectable_where,
     hit_test_where,
 };
-pub use house::{OpeningSpan, clamp_at, opening_span};
+pub use house::{
+    OpeningSpan, WallFrame, clamp_at, house_outlines, opening_span, wall_frame, wall_lines,
+};
 pub use snap::{SnapKind, SnapResult, SnapSettings, snap, snap_angle};
 
 #[cfg(test)]
