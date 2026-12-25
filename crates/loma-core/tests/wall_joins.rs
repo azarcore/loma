@@ -150,8 +150,9 @@ fn very_sharp_corner_gets_a_square_end() {
 #[test]
 fn t_join_stops_flush_at_the_host_face() {
     let host = wall(1, (0., 0.), (6000., 0.), 300.);
-    for end in [0., 150., -150., 60.] {
-        // drawn from the host's centre line, either face, or between
+    for end in [0., 150., -150., 60., 190.] {
+        // drawn from the host's centre line, either face, between, or just
+        // short of it (by less than its own half thickness)
         let o = wall_outlines(&[host, wall(2, (2000., end), (2000., 3000.), 100.)]);
         assert_eq!(o[0].polygon().len(), 4, "the host isn't cut");
         assert!((area(&o[0]) - 1_800_000.).abs() < 1.);
@@ -160,7 +161,11 @@ fn t_join_stops_flush_at_the_host_face() {
             "{end}: {:?}",
             o[1]
         );
-        assert!((o[1].run.0 - (150. - end)).abs() < 0.01, "{:?}", o[1].run);
+        assert!(
+            (o[1].run.0 - (150. - end).max(0.)).abs() < 0.01,
+            "{:?}",
+            o[1].run
+        );
     }
 }
 
@@ -182,9 +187,9 @@ fn slanted_t_join_is_cut_along_the_host() {
 fn an_end_that_only_comes_near_a_wall_isnt_joined() {
     let o = wall_outlines(&[
         wall(1, (0., 0.), (6000., 0.), 300.),
-        wall(2, (2000., 160.), (2000., 3000.), 100.),
+        wall(2, (2000., 210.), (2000., 3000.), 100.),
     ]);
-    assert!(has(&o[1], 1950., 160.), "{:?}", o[1]);
+    assert!(has(&o[1], 1950., 210.), "{:?}", o[1]);
 }
 
 #[test]
@@ -404,8 +409,8 @@ fn an_outline_can_be_cut_across() {
     let size = |q: &[Point]| {
         let xs = q.iter().map(|p| p.x);
         (
-            xs.clone().fold(f64::MAX, f64::min),
-            xs.fold(f64::MIN, f64::max),
+            xs.clone().fold(f64::MAX, f64::min).round(),
+            xs.fold(f64::MIN, f64::max).round(),
             q.len(),
         )
     };

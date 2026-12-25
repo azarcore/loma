@@ -119,13 +119,15 @@ impl Body {
         self.start + self.dir * if end == 0 { 0.0 } else { self.len }
     }
 
-    /// How far along the wall `p` is, if `p` is inside its body away from its ends.
-    fn holds(&self, p: Point) -> Option<f64> {
+    /// How far along this wall `p` is, if another wall ending at `p` meets its
+    /// body, away from its ends. That wall may stop short by up to `half`, its
+    /// own half thickness: such a gap is always meant to be closed.
+    fn holds(&self, p: Point, half: f64) -> Option<f64> {
         let v = p - self.start;
         let t = v.dot(self.dir);
         (t > SAME_END
             && t < self.len - SAME_END
-            && v.dot(quarter(self.dir)).abs() <= self.half + SAME_END)
+            && v.dot(quarter(self.dir)).abs() <= self.half + half + SAME_END)
             .then_some(t)
     }
 }
@@ -187,9 +189,10 @@ fn corners(bodies: &[Body], ids: &[ObjectId]) -> Vec<Corner> {
             // the same answer whatever order the walls come in
             ends.sort_by_key(|&(b, e)| (ids[bodies[b].wall], e));
             let point = bodies[ends[0].0].end(ends[0].1);
+            let half = ends.iter().map(|e| bodies[e.0].half).fold(0.0, f64::max);
             let hosts = (0..bodies.len())
                 .filter(|h| ends.iter().all(|(b, _)| b != h))
-                .filter_map(|h| bodies[h].holds(point).map(|t| (h, t)))
+                .filter_map(|h| bodies[h].holds(point, half).map(|t| (h, t)))
                 .collect();
             Corner { point, ends, hosts }
         })
