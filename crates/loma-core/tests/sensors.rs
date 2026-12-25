@@ -1,7 +1,7 @@
 //! Sensors placed on the plan.
 
 use loma_core::command::Command;
-use loma_core::geometry::{Point, Shape};
+use loma_core::geometry::Point;
 use loma_core::io::{from_json, to_json};
 use loma_core::model::{Document, Object, ObjectId, ObjectKind};
 use loma_core::query::hit_test;
@@ -39,17 +39,18 @@ fn sensor_round_trips_with_version_3() {
     assert_eq!(v["objects"][1]["kind"]["reading"], "temperature");
     assert_eq!(version(&d), 3);
     assert_eq!(from_json(&to_json(&d).unwrap()).unwrap(), d);
-    // a house without sensors still writes 2, a garden 1
+    // a house writes 4, a garden 1
     let mut h = Document::new("g", 0);
     insert(
         &mut h,
         ObjectKind::Wall {
-            shape: Shape::polyline(&[Point::ZERO, Point::new(1000., 0.)], false),
+            start: Point::ZERO,
+            end: Point::new(1000., 0.),
             thickness: 100.,
             height: 2500.,
         },
     );
-    assert_eq!(version(&h), 2);
+    assert_eq!(version(&h), 4);
     assert_eq!(version(&Document::new("g", 0)), 1);
 }
 
@@ -68,11 +69,11 @@ fn sensor_is_hit_and_finite() {
 }
 
 #[test]
-fn version_4_is_refused() {
+fn version_5_is_refused() {
     let mut v: serde_json::Value =
         serde_json::from_str(&to_json(&Document::new("g", 0)).unwrap()).unwrap();
-    v["schema_version"] = 4.into();
+    v["schema_version"] = 5.into();
     assert!(from_json(&v.to_string()).is_err());
-    v["schema_version"] = 3.into();
+    v["schema_version"] = 4.into();
     assert!(from_json(&v.to_string()).is_ok());
 }

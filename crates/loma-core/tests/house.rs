@@ -4,13 +4,14 @@ use loma_core::command::Command;
 use loma_core::geometry::{Point, Shape};
 use loma_core::io::{from_json, to_json};
 use loma_core::model::{
-    Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind,
+    Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind, WallAnchor,
 };
 use loma_core::query::hit_test;
 
 fn wall() -> ObjectKind {
     ObjectKind::Wall {
-        shape: Shape::polyline(&[Point::new(0., 0.), Point::new(4000., 0.)], false),
+        start: Point::new(0., 0.),
+        end: Point::new(4000., 0.),
         thickness: 300.,
         height: 2500.,
     }
@@ -18,9 +19,7 @@ fn wall() -> ObjectKind {
 
 fn door(wall: ObjectId) -> ObjectKind {
     ObjectKind::Opening {
-        wall,
-        segment: 0,
-        at: 1000.,
+        on: WallAnchor { wall, at: 1000. },
         width: 800.,
         kind: OpeningKind::Door {
             style: DoorStyle::Single,
@@ -85,14 +84,16 @@ fn house_kinds_round_trip_json() {
 fn house_kinds_must_be_finite() {
     let bad = [
         ObjectKind::Wall {
-            shape: Shape::polyline(&[Point::ZERO, Point::new(1., 0.)], false),
+            start: Point::ZERO,
+            end: Point::new(1., 0.),
             thickness: f64::NAN,
             height: 2500.,
         },
         ObjectKind::Opening {
-            wall: ObjectId::new(),
-            segment: 0,
-            at: f64::INFINITY,
+            on: WallAnchor {
+                wall: ObjectId::new(),
+                at: f64::INFINITY,
+            },
             width: 800.,
             kind: OpeningKind::Window {
                 sill: 900.,
@@ -140,25 +141,25 @@ fn garden_only_saves_version_1() {
 }
 
 #[test]
-fn house_saves_version_2() {
+fn house_saves_version_4() {
     for kind in [wall(), room(None), sofa(0.), door(ObjectId::new())] {
         let mut d = Document::new("g", 0);
         insert(&mut d, kind);
         assert!(d.has_house());
-        assert_eq!(version(&d), 2);
+        assert_eq!(version(&d), 4);
     }
 }
 
 #[test]
-fn version_1_and_2_load() {
+fn version_1_and_4_load_and_5_is_refused() {
     let mut d = Document::new("g", 0);
     let v1 = to_json(&d).unwrap();
     assert!(from_json(&v1).is_ok());
     insert(&mut d, wall());
-    let v2 = to_json(&d).unwrap();
-    assert_eq!(from_json(&v2).unwrap(), d);
-    let mut v: serde_json::Value = serde_json::from_str(&v2).unwrap();
-    v["schema_version"] = 4.into();
+    let v4 = to_json(&d).unwrap();
+    assert_eq!(from_json(&v4).unwrap(), d);
+    let mut v: serde_json::Value = serde_json::from_str(&v4).unwrap();
+    v["schema_version"] = 5.into();
     assert!(from_json(&v.to_string()).is_err());
 }
 
@@ -176,11 +177,6 @@ fn repair_drops_openings_without_their_wall() {
     let ok = insert(&mut d, door(w));
     insert(&mut d, door(ObjectId::new())); // missing wall
     insert(&mut d, door(lawn)); // not a wall
-    let mut far = door(w);
-    if let ObjectKind::Opening { segment, .. } = &mut far {
-        *segment = 1; // the wall has one segment
-    }
-    insert(&mut d, far);
     assert!(d.repair());
     let openings: Vec<_> = d
         .objects

@@ -30,7 +30,6 @@ pub(crate) fn object_shape(kind: &ObjectKind) -> Option<&Shape> {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
-        | ObjectKind::Wall { shape, .. }
         | ObjectKind::Room { shape, .. } => Some(shape),
         ObjectKind::Structure { footprint, .. } => Some(footprint),
         _ => None,
@@ -58,8 +57,11 @@ fn hits(doc: &Document, object: &Object, p: Point, tol: f64) -> bool {
             segment_distance(a, b, p) <= tol
         }
         ObjectKind::Wall {
-            shape, thickness, ..
-        } => shape.distance_to(p) <= thickness / 2.0 + tol,
+            start,
+            end,
+            thickness,
+            ..
+        } => segment_distance(*start, *end, p) <= thickness / 2.0 + tol,
         ObjectKind::Room { shape, .. } => shape.contains(p) || shape.distance_to(p) <= tol,
         ObjectKind::Furniture { .. } => {
             let corners = object.kind.furniture_corners().unwrap_or_default();

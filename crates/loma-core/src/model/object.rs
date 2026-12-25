@@ -103,6 +103,15 @@ impl FloorFinish {
     ];
 }
 
+/// Where something sits on a house wall: `at` is the distance along it from
+/// its start. (What else hangs on walls later adds its own optional fields,
+/// such as a face or a height, here.)
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WallAnchor {
+    pub wall: ObjectId,
+    pub at: f64,
+}
+
 /// What an object is, with its geometry. All lengths in millimetres.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -147,18 +156,17 @@ pub enum ObjectKind {
         to: Point,
         offset: f64,
     },
-    /// A house wall: a polyline centreline.
+    /// A house wall: one straight piece, by its centreline. How it meets
+    /// other walls is worked out (see `geometry::wall_outlines`), never saved.
     Wall {
-        shape: Shape,
+        start: Point,
+        end: Point,
         thickness: f64,
         height: f64,
     },
-    /// A door or window on one straight segment of a house wall; `at` is the
-    /// distance from the segment's start to the opening's centre.
+    /// A door or window on a house wall, by its centre.
     Opening {
-        wall: ObjectId,
-        segment: usize,
-        at: f64,
+        on: WallAnchor,
         width: f64,
         kind: OpeningKind,
     },
@@ -232,13 +240,14 @@ impl ObjectKind {
             ObjectKind::Label { position, size, .. } => pt(position) && size.is_finite(),
             ObjectKind::Dimension { from, to, offset } => pt(from) && pt(to) && offset.is_finite(),
             ObjectKind::Wall {
-                shape,
+                start,
+                end,
                 thickness,
                 height,
-            } => shape.is_finite() && thickness.is_finite() && height.is_finite(),
-            ObjectKind::Opening {
-                at, width, kind, ..
-            } => at.is_finite() && width.is_finite() && kind.is_finite(),
+            } => pt(start) && pt(end) && thickness.is_finite() && height.is_finite(),
+            ObjectKind::Opening { on, width, kind } => {
+                on.at.is_finite() && width.is_finite() && kind.is_finite()
+            }
             ObjectKind::Room {
                 shape,
                 height,

@@ -49,7 +49,12 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
             ObjectKind::Plant { position, .. } | ObjectKind::Sensor { position, .. } => {
                 vec![*position]
             }
-            ObjectKind::Dimension { from, to, .. } => vec![*from, *to],
+            ObjectKind::Dimension { from, to, .. }
+            | ObjectKind::Wall {
+                start: from,
+                end: to,
+                ..
+            } => vec![*from, *to],
             ObjectKind::Furniture { .. } => o
                 .kind
                 .furniture_corners()
@@ -64,7 +69,12 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
             };
         }
         let edges = objects.iter().filter_map(|o| match &o.kind {
-            ObjectKind::Dimension { from, to, .. } => {
+            ObjectKind::Dimension { from, to, .. }
+            | ObjectKind::Wall {
+                start: from,
+                end: to,
+                ..
+            } => {
                 let line = Line::new(*from, *to);
                 Some(line.eval(line.nearest(p, 1e-6).t))
             }
@@ -115,7 +125,8 @@ mod tests {
     fn house_walls_and_furniture_snap() {
         let d = doc_with(vec![
             ObjectKind::Wall {
-                shape: Shape::polyline(&[Point::new(0., 0.), Point::new(4000., 0.)], false),
+                start: Point::new(0., 0.),
+                end: Point::new(4000., 0.),
                 thickness: 300.,
                 height: 2500.,
             },

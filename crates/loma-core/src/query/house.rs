@@ -16,31 +16,25 @@ pub struct OpeningSpan {
     pub wall_height: f64,
 }
 
-/// The span of an `Opening` (clamped inside its segment), or None if its wall
-/// or segment is missing or the segment is shorter than the opening.
+/// The span of an `Opening` (clamped inside its wall), or None if its wall is
+/// missing or shorter than the opening.
 pub fn opening_span(doc: &Document, opening: &ObjectKind) -> Option<OpeningSpan> {
-    let ObjectKind::Opening {
-        wall,
-        segment,
-        at,
-        width,
-        ..
-    } = opening
-    else {
+    let ObjectKind::Opening { on, width, .. } = opening else {
         return None;
     };
     let ObjectKind::Wall {
-        shape,
+        start,
+        end,
         thickness,
         height,
-    } = &doc.objects.iter().find(|o| o.id == *wall)?.kind
+    } = &doc.object(on.wall)?.kind
     else {
         return None;
     };
-    let (s, e) = shape.edge_ends(*segment)?;
-    let len = s.distance(e);
-    let at = clamp_at(len, *at, *width)?;
-    let dir = (e - s) / len;
+    let s = *start;
+    let len = s.distance(*end);
+    let at = clamp_at(len, on.at, *width)?;
+    let dir = (*end - s) / len;
     Some(OpeningSpan {
         a: s + dir * (at - width / 2.0),
         b: s + dir * (at + width / 2.0),
@@ -50,7 +44,7 @@ pub fn opening_span(doc: &Document, opening: &ObjectKind) -> Option<OpeningSpan>
     })
 }
 
-/// `at` moved so an opening of `width` fits inside a segment of `len`, or
+/// `at` moved so an opening of `width` fits inside a wall of `len`, or
 /// None when it can't fit.
 pub fn clamp_at(len: f64, at: f64, width: f64) -> Option<f64> {
     if width.is_nan() || width <= 0.0 || width > len + 1e-6 {
@@ -64,7 +58,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clamp_at_keeps_openings_on_their_segment() {
+    fn clamp_at_keeps_openings_on_their_wall() {
         assert_eq!(clamp_at(3000., 2900., 800.), Some(2600.));
         assert_eq!(clamp_at(3000., 100., 800.), Some(400.));
         assert_eq!(clamp_at(3000., 1500., 800.), Some(1500.));
