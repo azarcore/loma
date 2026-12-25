@@ -1,11 +1,9 @@
 //! The house in 3D: walls with real door and window openings, room floors,
 //! and furniture as simple blocks.
 
-use kurbo::Vec2;
-use loma_core::geometry::{Point, Shape};
+use loma_core::geometry::{Point, Shape, WallOutline};
 use loma_core::model::{Color, Document, Object, ObjectKind, OpeningKind};
 use loma_core::query::clamp_at;
-use loma_editor::house::segments;
 
 use crate::{MeshBuilder, surfaces};
 
@@ -15,135 +13,63 @@ pub(crate) const FLOOR_M: f64 = 0.02;
 pub(crate) const WALL_COLOR: Color = Color(236, 232, 224, 255);
 pub(crate) const FURNITURE_COLOR: Color = Color(176, 160, 140, 255);
 
-/// A box along `a`+`dir`·[from, to] (mm on the plan), `half` mm each side,
-/// from `y0` to `y1` metres.
-#[allow(clippy::too_many_arguments)]
-fn wall_box(
-    b: &mut MeshBuilder,
-    a: Point,
-    dir: Vec2,
-    half: f64,
-    from: f64,
-    to: f64,
-    y0: f64,
-    y1: f64,
-) {
-    if to - from < 1e-6 || y1 - y0 < 1e-9 {
+/// A piece of wall: `outline` (mm on the plan) from `y0` to `y1` metres, with
+/// an underside when it hangs over an opening.
+fn wall_piece(b: &mut MeshBuilder, outline: &[Point], y0: f64, y1: f64) {
+    if outline.len() < 3 || y1 - y0 < 1e-9 {
         return;
     }
-    let n = Vec2::new(-dir.y, dir.x);
-    let at = |along: f64, side: f64, y: f64| {
-        let p = a + dir * along + n * (side * half);
-        [p.x / 1000.0, y, p.y / 1000.0]
-    };
-    let (nx, nz) = (n.x, n.y);
-    let (dx, dz) = (dir.x, dir.y);
-    // long faces
-    b.quad(
-        at(from, 1.0, y0),
-        at(to, 1.0, y0),
-        at(to, 1.0, y1),
-        at(from, 1.0, y1),
-        [nx, 0.0, nz],
-    );
-    b.quad(
-        at(to, -1.0, y0),
-        at(from, -1.0, y0),
-        at(from, -1.0, y1),
-        at(to, -1.0, y1),
-        [-nx, 0.0, -nz],
-    );
-    // ends (in a doorway these are its reveals)
-    b.quad(
-        at(from, -1.0, y0),
-        at(from, 1.0, y0),
-        at(from, 1.0, y1),
-        at(from, -1.0, y1),
-        [-dx, 0.0, -dz],
-    );
-    b.quad(
-        at(to, 1.0, y0),
-        at(to, -1.0, y0),
-        at(to, -1.0, y1),
-        at(to, 1.0, y1),
-        [dx, 0.0, dz],
-    );
-    // top and underside (a lintel's underside shows)
-    b.quad(
-        at(from, 1.0, y1),
-        at(to, 1.0, y1),
-        at(to, -1.0, y1),
-        at(from, -1.0, y1),
-        [0.0, 1.0, 0.0],
-    );
-    b.quad(
-        at(from, -1.0, y0),
-        at(to, -1.0, y0),
-        at(to, 1.0, y0),
-        at(from, 1.0, y0),
-        [0.0, -1.0, 0.0],
-    );
+    let shape = Shape::polyline(outline, true);
+    if surfaces::add_prism(b, &shape, y0, y1).is_some() && y0 > 0.0 {
+        surfaces::add_underside(b, &shape, y0);
+    }
 }
 
-/// A house wall with its doors and windows cut out. Each straight segment
-/// runs half a thickness past its ends so corners close.
-pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object) {
+/// A house wall with its joins (`joined`, its outline) and its doors and
+/// windows cut out.
+pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joined: &WallOutline) {
     let ObjectKind::Wall {
-        shape,
-        thickness,
-        height,
+        start, end, height, ..
     } = &wall.kind
     else {
         return;
     };
-    let half = thickness.max(1.0) / 2.0;
+    let len = start.distance(*end);
     let top = height.max(1.0) / 1000.0;
-    for (i, (a, e)) in segments(shape).into_iter().enumerate() {
-        let len = a.distance(e);
-        if len < 1e-6 {
+    // (from, to, hole bottom m, hole top m)
+    let mut holes: Vec<(f64, f64, f64, f64)> = doc
+        .objects
+        .iter()
+        .filter_map(|o| match &o.kind {
+            ObjectKind::Opening { on, width, kind } if on.wall == wall.id => {
+                let c = clamp_at(len, on.at, *width)?;
+                let (lo, hi) = match kind {
+                    OpeningKind::Door { height, .. } => (0.0, *height),
+                    OpeningKind::Window { sill, head } => (*sill, *head),
+                };
+                let (lo, hi) = (
+                    lo.clamp(0.0, *height) / 1000.0,
+                    hi.clamp(0.0, *height) / 1000.0,
+                );
+                (hi > lo).then_some((c - width / 2.0, c + width / 2.0, lo, hi))
+            }
+            _ => None,
+        })
+        .collect();
+    holes.sort_by(|x, y| x.0.total_cmp(&y.0));
+    let mut from = f64::NEG_INFINITY;
+    for (h0, h1, lo, hi) in holes {
+        let h0 = h0.max(from);
+        if h1 <= h0 {
             continue;
         }
-        let dir = (e - a) / len;
-        // (from, to, hole bottom m, hole top m)
-        let mut holes: Vec<(f64, f64, f64, f64)> = doc
-            .objects
-            .iter()
-            .filter_map(|o| match &o.kind {
-                ObjectKind::Opening {
-                    wall: w,
-                    segment,
-                    at,
-                    width,
-                    kind,
-                } if *w == wall.id && *segment == i => {
-                    let c = clamp_at(len, *at, *width)?;
-                    let (lo, hi) = match kind {
-                        OpeningKind::Door { height, .. } => (0.0, *height),
-                        OpeningKind::Window { sill, head } => (*sill, *head),
-                    };
-                    let (lo, hi) = (
-                        lo.clamp(0.0, *height) / 1000.0,
-                        hi.clamp(0.0, *height) / 1000.0,
-                    );
-                    (hi > lo).then_some((c - width / 2.0, c + width / 2.0, lo, hi))
-                }
-                _ => None,
-            })
-            .collect();
-        holes.sort_by(|x, y| x.0.total_cmp(&y.0));
-        let mut start = -half;
-        for (h0, h1, lo, hi) in holes {
-            let h0 = h0.max(start);
-            if h1 <= h0 {
-                continue;
-            }
-            wall_box(b, a, dir, half, start, h0, 0.0, top);
-            wall_box(b, a, dir, half, h0, h1, 0.0, lo);
-            wall_box(b, a, dir, half, h0, h1, hi, top);
-            start = h1;
-        }
-        wall_box(b, a, dir, half, start, len + half, 0.0, top);
+        wall_piece(b, &joined.slice(from, h0), 0.0, top);
+        let over = joined.slice(h0, h1);
+        wall_piece(b, &over, 0.0, lo);
+        wall_piece(b, &over, hi, top);
+        from = h1;
     }
+    wall_piece(b, &joined.slice(from, f64::INFINITY), 0.0, top);
 }
 
 /// A room's floor, just above the ground.
@@ -209,7 +135,8 @@ mod tests {
         let w = add(
             &mut d,
             ObjectKind::Wall {
-                shape: Shape::polyline(&[Point::ZERO, Point::new(4000., 0.)], false),
+                start: Point::ZERO,
+                end: Point::new(4000., 0.),
                 thickness: 200.,
                 height: 2500.,
             },
@@ -218,9 +145,7 @@ mod tests {
             add(
                 &mut d,
                 ObjectKind::Opening {
-                    wall: w,
-                    segment: 0,
-                    at: 2000.,
+                    on: loma_core::model::WallAnchor { wall: w, at: 2000. },
                     width,
                     kind,
                 },
@@ -265,14 +190,13 @@ mod tests {
         (a - b).abs() <= b * 0.01
     }
 
-    // the wall runs along x, so its long faces face ±z; ends are square and
-    // run 100 mm past each end so corners close: 4.2 m long
+    // the wall runs along x, so its long faces face ±z
     const SIDE: [f32; 3] = [0., 0., 1.];
 
     #[test]
     fn a_plain_wall() {
         let a = area_facing(&walls(&wall_doc(None, 0.)), SIDE);
-        assert!(near(a, 2. * 4.2 * 2.5), "{a}");
+        assert!(near(a, 2. * 4.0 * 2.5), "{a}");
     }
 
     #[test]
@@ -285,7 +209,7 @@ mod tests {
         };
         let m = walls(&wall_doc(Some(door), 800.));
         let a = area_facing(&m, SIDE);
-        assert!(near(a, 2. * (4.2 * 2.5 - 0.8 * 2.1)), "{a}");
+        assert!(near(a, 2. * (4.0 * 2.5 - 0.8 * 2.1)), "{a}");
         // nothing stands in the doorway below the head
         assert!(
             !m.positions
@@ -301,7 +225,7 @@ mod tests {
             head: 2100.,
         };
         let a = area_facing(&walls(&wall_doc(Some(window), 1200.)), SIDE);
-        assert!(near(a, 2. * (4.2 * 2.5 - 1.2 * 1.2)), "{a}");
+        assert!(near(a, 2. * (4.0 * 2.5 - 1.2 * 1.2)), "{a}");
     }
 
     #[test]
@@ -362,5 +286,77 @@ mod tests {
         assert!(close(lo[0], 0.5) && close(hi[0], 1.5), "{lo:?} {hi:?}");
         assert!(close(lo[2], 0.0) && close(hi[2], 2.0), "{lo:?} {hi:?}");
         assert!(close(hi[1], 0.8 + crate::house::FLOOR_M as f32), "{hi:?}");
+    }
+
+    fn piece(a: (f64, f64), b: (f64, f64), thickness: f64) -> ObjectKind {
+        ObjectKind::Wall {
+            start: Point::new(a.0, a.1),
+            end: Point::new(b.0, b.1),
+            thickness,
+            height: 2500.,
+        }
+    }
+
+    fn wall_meshes(d: &Document) -> Vec<MeshData> {
+        let mut m = build(d).meshes;
+        m.retain(|m| m.kind == SurfaceKind::HouseWall);
+        m
+    }
+
+    /// Whether any corner of the mesh is at (x, z) metres.
+    fn has(m: &MeshData, x: f64, z: f64) -> bool {
+        m.positions
+            .iter()
+            .any(|p| (f64::from(p[0]) - x).hypot(f64::from(p[2]) - z) < 1e-4)
+    }
+
+    #[test]
+    fn a_mitred_corner_has_no_gap_or_overlap() {
+        let mut d = Document::new("g", 0);
+        add(&mut d, piece((0., 0.), (4000., 0.), 300.));
+        add(&mut d, piece((4000., 0.), (4000., 3000.), 300.));
+        let m = wall_meshes(&d);
+        for w in &m {
+            assert!(has(w, 4.15, -0.15) && has(w, 3.85, 0.15));
+        }
+        // the tops together are exactly the L on the plan
+        let top: f64 = m.iter().map(|w| area_facing(w, [0., 1., 0.])).sum();
+        assert!((top - (4.15 * 0.3 + 2.85 * 0.3)).abs() < 1e-4, "{top}");
+    }
+
+    #[test]
+    fn a_t_joined_wall_stops_at_the_other_walls_face() {
+        let mut d = Document::new("g", 0);
+        add(&mut d, piece((0., 0.), (6000., 0.), 300.));
+        add(&mut d, piece((2000., 0.), (2000., 3000.), 100.));
+        let m = wall_meshes(&d);
+        let z = m[1].positions.iter().map(|p| p[2]).fold(f32::MAX, f32::min);
+        assert!((z - 0.15).abs() < 1e-4, "{z}");
+    }
+
+    #[test]
+    fn a_window_by_a_mitred_corner_keeps_the_mitre() {
+        let mut d = Document::new("g", 0);
+        let w = add(&mut d, piece((0., 0.), (4000., 0.), 300.));
+        add(&mut d, piece((4000., 0.), (4000., 3000.), 300.));
+        add(
+            &mut d,
+            ObjectKind::Opening {
+                on: loma_core::model::WallAnchor { wall: w, at: 3250. },
+                width: 1200.,
+                kind: OpeningKind::Window {
+                    sill: 900.,
+                    head: 2100.,
+                },
+            },
+        );
+        let m = &wall_meshes(&d)[0];
+        assert!(has(m, 4.15, -0.15) && has(m, 3.85, 0.15));
+        // outside face 4.15 m, inside 3.85 m, less the window on both
+        let a = area_facing(m, SIDE);
+        assert!(near(a, (4.15 + 3.85) * 2.5 - 2. * 1.2 * 1.2), "{a}");
+        // the window's underside of the lintel is closed
+        let down = m.normals.iter().filter(|n| n[1] < -0.9).count();
+        assert!(down >= 3);
     }
 }
