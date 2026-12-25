@@ -183,6 +183,10 @@ pub fn apply_field(
     units: UnitSystem,
 ) -> Result<Object, FieldError> {
     let mut out = object.clone();
+    // what's shown is rounded: left as it is, it mustn't become the value
+    if input.trim() == field_value(object, field, units) && !input.trim().is_empty() {
+        return Ok(out);
+    }
     match field {
         Field::Name | Field::Text => {
             let text = input.trim();
@@ -427,6 +431,26 @@ mod house_tests {
         obj(crate::catalog::furniture_def("sofa-3")
             .unwrap()
             .kind_at(Point::ZERO))
+    }
+
+    #[test]
+    fn leaving_a_field_untouched_changes_nothing() {
+        let w = obj(ObjectKind::Wall {
+            start: Point::new(0., 0.),
+            end: Point::new(4123.4, 0.),
+            thickness: 303.7,
+            height: 2503.1,
+        });
+        for units in [UnitSystem::Metric, UnitSystem::Imperial] {
+            for f in inspector_fields(&w.kind) {
+                let shown = field_value(&w, f, units);
+                assert_eq!(
+                    apply_field(&w, f, &shown, units).unwrap(),
+                    w,
+                    "{f:?} {shown}"
+                );
+            }
+        }
     }
 
     #[test]

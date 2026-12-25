@@ -100,7 +100,7 @@ house and garden always line up and share the same sun.
 
 - **Walls** with real thickness and height — outside and interior walls that join cleanly at any angle and at
   T-junctions, on the plan and in 3D. Each straight piece is a wall of its own with its own length and thickness: drag a
-  corner to reshape the house, or double-click a wall to pick every wall joined to it.
+  wall or a corner and the walls it meets follow, or double-click a wall to pick every wall joined to it.
 - **Doors and windows** that sit in a wall and slide along it: single, double or sliding doors with their swing shown,
   windows with sill and head heights. In 3D they're real openings.
 - **Rooms in one click:** click inside the walls and Loma fills the room to the inside faces, with its name and floor

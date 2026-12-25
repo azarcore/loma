@@ -422,3 +422,33 @@ fn an_outline_can_be_cut_across() {
     assert_eq!(size(&q), (3900., 4000., 4), "{q:?}");
     assert!(o.slice(5000., 6000.).is_empty());
 }
+
+#[test]
+fn a_corner_that_misses_by_less_than_half_a_wall_is_closed() {
+    for miss in [2., 50., 100., 140.] {
+        let walls = [
+            wall(1, (0., 0.), (5000., 0.), 300.),
+            wall(2, (5000., miss), (5000., 4000.), 300.),
+        ];
+        let o = wall_outlines(&walls);
+        assert!(
+            has(&o[0], 5150., -150.) && has(&o[1], 5150., -150.),
+            "{miss}"
+        );
+        assert!(has(&o[0], 4850., 150.) && has(&o[1], 4850., 150.), "{miss}");
+        assert_eq!(connected_run(&walls, id(1)).len(), 2);
+    }
+    // further apart it's a gap someone drew
+    let walls = [
+        wall(1, (0., 0.), (5000., 0.), 300.),
+        wall(2, (5000., 400.), (5000., 4000.), 300.),
+    ];
+    assert_eq!(connected_run(&walls, id(1)).len(), 1);
+}
+
+#[test]
+fn a_near_miss_never_joins_a_short_walls_own_ends() {
+    let walls = [wall(1, (0., 0.), (100., 0.), 300.)];
+    let o = wall_outlines(&walls);
+    assert_eq!(area(&o[0]).round(), 30_000.);
+}

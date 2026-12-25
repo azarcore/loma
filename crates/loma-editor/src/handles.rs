@@ -263,7 +263,7 @@ impl EditorState {
         if let ObjectKind::Wall { start, end, .. } = o.kind {
             // walls sharing the corner come along: don't snap to them
             let mut mine: Vec<_> = self
-                .corner_followers(o.id, &wall_with_end(&o.kind, kind, target)?)
+                .carried_along(&[(o.id, wall_with_end(&o.kind, kind, target)?)])
                 .iter()
                 .map(|w| w.id)
                 .collect();
@@ -353,7 +353,8 @@ impl EditorState {
             shapes: result
                 .iter()
                 .flat_map(|(k, _)| {
-                    let along = self.corner_followers(o.id, k);
+                    let mut along = self.carried_along(&[(o.id, k.clone())]);
+                    along.retain(|w| matches!(w.kind, ObjectKind::Wall { .. }));
                     std::iter::once(outline(k)).chain(along.into_iter().map(|w| outline(&w.kind)))
                 })
                 .collect(),

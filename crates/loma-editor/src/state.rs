@@ -1,15 +1,20 @@
 //! The editor as the UI sees it: document + history, view, selection and the active tool.
 
+use std::collections::HashMap;
+
 use kurbo::{Rect, Vec2};
 use loma_core::command::{Command, CommandError};
 use loma_core::editor::Editor;
-use loma_core::geometry::Point;
+use loma_core::geometry::{Point, wall_corners};
 use loma_core::model::{
     BackgroundImage, CalibrationError, Document, LayerId, Object, ObjectId, ObjectKind,
 };
-use loma_core::query::{SnapKind, SnapResult, SnapSettings, hit_test_selectable_where, snap};
+use loma_core::query::{
+    SnapKind, SnapResult, SnapSettings, hit_test_selectable_where, snap, wall_frame, wall_lines,
+};
 use loma_core::units::{UnitSystem, parse_length};
 
+use crate::inspector::{Field, FieldError, apply_field, field_value};
 use crate::objects::{object_bounds, object_bounds_in, object_vertices, translate_kind};
 use crate::render::outline;
 use crate::tools::{Input, Key, Modifiers, Preview, ToolKind};
@@ -468,58 +473,188 @@ impl EditorState {
     }
 
     /// Replace one object (inspector edits, lock toggles, dragged handles).
-    /// When one end of a wall moves, walls sharing that corner move with it.
+    /// Walls sharing a corner that moves come along.
     pub fn replace_object(&mut self, object: Object, now_ms: i64) -> Result<(), CommandError> {
-        let followers = self.corner_followers(object.id, &object.kind);
-        if followers.is_empty() {
+        let along = self.carried_along(&[(object.id, object.kind.clone())]);
+        if along.is_empty() {
             return self.try_execute(Command::Replace { object }, now_ms);
         }
         let commands = std::iter::once(object)
-            .chain(followers)
+            .chain(along)
             .map(|object| Command::Replace { object })
             .collect();
         self.try_execute(Command::Batch { commands }, now_ms)
     }
 
-    /// The other walls as they become when wall `id` becomes `new` with just
-    /// one end moved: those ending at the same corner follow it. (A wall moved
-    /// whole goes alone.)
-    pub(crate) fn corner_followers(&self, id: ObjectId, new: &ObjectKind) -> Vec<Object> {
+    /// What else changes when the objects in `changed` become these: walls
+    /// ending at a corner that moves stretch to it, so a house stays closed,
+    /// and doors and windows on a stretched wall stay where they are.
+    pub(crate) fn carried_along(&self, changed: &[(ObjectId, ObjectKind)]) -> Vec<Object> {
+        fn ends(k: &ObjectKind) -> Option<[Point; 2]> {
+            match *k {
+                ObjectKind::Wall { start, end, .. } => Some([start, end]),
+                _ => None,
+            }
+        }
         let doc = self.doc();
-        let ends = |k: &ObjectKind| match *k {
-            ObjectKind::Wall { start, end, .. } => Some([start, end]),
-            _ => None,
-        };
-        let (Some(old), Some(new)) = (doc.object(id).and_then(|o| ends(&o.kind)), ends(new)) else {
+        // where each moved wall end goes
+        let mut moved: HashMap<(ObjectId, usize), Point> = HashMap::new();
+        for (id, new) in changed {
+            if let (Some(old), Some(new)) = (doc.object(*id).and_then(|o| ends(&o.kind)), ends(new))
+            {
+                for e in (0..2).filter(|&e| old[e] != new[e]) {
+                    moved.insert((*id, e), new[e]);
+                }
+            }
+        }
+        if moved.is_empty() {
             return Vec::new();
+        }
+        let is_changed = |id: ObjectId| changed.iter().any(|(c, _)| *c == id);
+        let free = |o: &Object| {
+            !is_changed(o.id)
+                && !o.locked
+                && doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked)
         };
-        let (from, to) = match (old[0] == new[0], old[1] == new[1]) {
-            (true, false) => (old[1], new[1]),
-            (false, true) => (old[0], new[0]),
-            _ => return Vec::new(),
-        };
-        let free = |o: &&Object| {
-            o.id != id && !o.locked && doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked)
-        };
-        doc.objects
+        let mut walls: Vec<Object> = Vec::new();
+        for corner in wall_corners(&wall_lines(doc)) {
+            let Some(to) = corner.iter().find_map(|k| moved.get(k)) else {
+                continue;
+            };
+            for &(id, e) in &corner {
+                let at = match walls.iter().position(|w| w.id == id) {
+                    Some(i) => i,
+                    None => {
+                        let Some(o) = doc.object(id).filter(|o| free(o)) else {
+                            continue;
+                        };
+                        walls.push(o.clone());
+                        walls.len() - 1
+                    }
+                };
+                if let ObjectKind::Wall { start, end, .. } = &mut walls[at].kind {
+                    *(if e == 0 { start } else { end }) = *to;
+                }
+            }
+        }
+        walls.retain(|w| ends(&w.kind).is_some_and(|[a, b]| a.distance(b) > SAME_CORNER_MM));
+
+        let mut doors = Vec::new();
+        for o in &doc.objects {
+            let ObjectKind::Opening { on, .. } = o.kind else {
+                continue;
+            };
+            let new = walls
+                .iter()
+                .map(|w| (w.id, &w.kind))
+                .chain(changed.iter().map(|(id, k)| (*id, k)))
+                .find(|(id, _)| *id == on.wall)
+                .and_then(|(_, k)| ends(k));
+            let (Some(old), Some([start, end])) = (wall_frame(doc, on.wall), new) else {
+                continue;
+            };
+            let along = end - start;
+            // a wall moved whole takes its doors with it
+            if is_changed(o.id)
+                || start == old.start
+                || (along - old.dir * old.len).hypot() < 1e-6
+                || along.hypot() < 1e-6
+            {
+                continue;
+            }
+            let was = old.start + old.dir * on.at;
+            let mut o = o.clone();
+            if let ObjectKind::Opening { on, .. } = &mut o.kind {
+                on.at = (was - start).dot(along / along.hypot()).max(0.0);
+            }
+            doors.push(o);
+        }
+        walls.extend(doors);
+        walls
+    }
+
+    /// The selected objects, if they're all house walls and there's more than one.
+    fn selected_walls(&self) -> Option<Vec<&Object>> {
+        let walls: Vec<_> = self
+            .selection
             .iter()
-            .filter(free)
-            .filter_map(|o| {
-                let mut o = o.clone();
-                let ObjectKind::Wall { start, end, .. } = &mut o.kind else {
-                    return None;
-                };
-                let (mine, other) = if start.distance(from) <= SAME_CORNER_MM {
-                    (start, *end)
-                } else if end.distance(from) <= SAME_CORNER_MM {
-                    (end, *start)
-                } else {
-                    return None;
-                };
-                *mine = to;
-                (to.distance(other) > SAME_CORNER_MM).then_some(o)
+            .filter_map(|id| self.doc().object(*id))
+            .collect();
+        (walls.len() > 1
+            && walls
+                .iter()
+                .all(|o| matches!(o.kind, ObjectKind::Wall { .. })))
+        .then_some(walls)
+    }
+
+    /// What the selected walls all have in common for `field` ("" when they
+    /// differ). None unless several house walls, and nothing else, are selected.
+    pub fn shared_wall_value(&self, field: Field) -> Option<String> {
+        let walls = self.selected_walls()?;
+        let first = field_value(walls[0], field, self.doc().units);
+        let same = walls
+            .iter()
+            .all(|w| field_value(w, field, self.doc().units) == first);
+        Some(if same { first } else { String::new() })
+    }
+
+    /// Whether every selected wall is locked. None as for `shared_wall_value`.
+    pub fn walls_locked(&self) -> Option<bool> {
+        Some(self.selected_walls()?.iter().all(|w| w.locked))
+    }
+
+    /// Set `field` on every selected wall, in one undo step.
+    pub fn edit_walls(&mut self, field: Field, input: &str, now_ms: i64) -> Result<(), FieldError> {
+        let units = self.doc().units;
+        let edited = self
+            .selected_walls()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|w| apply_field(w, field, input, units))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.replace_changed(edited, now_ms);
+        Ok(())
+    }
+
+    /// Lock or unlock every selected wall, in one undo step.
+    pub fn lock_walls(&mut self, locked: bool, now_ms: i64) {
+        let edited = self
+            .selected_walls()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|w| Object {
+                locked,
+                ..w.clone()
             })
-            .collect()
+            .collect();
+        self.replace_changed(edited, now_ms);
+    }
+
+    /// Replace those of `objects` that differ, in one undo step.
+    fn replace_changed(&mut self, objects: Vec<Object>, now_ms: i64) {
+        let commands: Vec<_> = objects
+            .into_iter()
+            .filter(|o| self.doc().object(o.id) != Some(o))
+            .map(|object| Command::Replace { object })
+            .collect();
+        if !commands.is_empty() {
+            self.execute(Command::Batch { commands }, now_ms);
+        }
+    }
+
+    /// The selection moved by `delta`, and what that carries along.
+    fn moved_selection(&self, delta: Vec2) -> Vec<Object> {
+        let mut out: Vec<Object> = self
+            .unlocked_selection()
+            .into_iter()
+            .map(|o| Object {
+                kind: self.moved_kind(o, delta),
+                ..o.clone()
+            })
+            .collect();
+        let changed: Vec<_> = out.iter().map(|o| (o.id, o.kind.clone())).collect();
+        out.extend(self.carried_along(&changed));
+        out
     }
 
     /// Add, change or remove the traced photo (undoable).
@@ -837,14 +972,9 @@ impl EditorState {
                 match std::mem::replace(&mut self.gesture, Gesture::Idle) {
                     Gesture::Moving { delta, .. } if delta.hypot() > 0.0 => {
                         let commands: Vec<_> = self
-                            .unlocked_selection()
+                            .moved_selection(delta)
                             .into_iter()
-                            .map(|o| Command::Replace {
-                                object: Object {
-                                    kind: self.moved_kind(o, delta),
-                                    ..o.clone()
-                                },
-                            })
+                            .map(|object| Command::Replace { object })
                             .collect();
                         if !commands.is_empty() {
                             self.execute(Command::Batch { commands }, now_ms);
@@ -975,20 +1105,24 @@ impl EditorState {
                 self.preview = Preview {
                     guides,
                     shapes: self
-                        .unlocked_selection()
+                        .moved_selection(delta)
                         .iter()
+                        // doors carried along stay where they're drawn
+                        .filter(|o| {
+                            !matches!(o.kind, ObjectKind::Opening { .. })
+                                || self.selection.contains(&o.id)
+                        })
                         .map(|o| match &o.kind {
                             ObjectKind::Opening { .. } => {
-                                let k = self.moved_kind(o, delta);
-                                loma_core::query::opening_span(self.doc(), &k).map_or_else(
-                                    || outline(&k),
+                                loma_core::query::opening_span(self.doc(), &o.kind).map_or_else(
+                                    || outline(&o.kind),
                                     |sp| crate::render::RenderShape::Line {
                                         from: sp.a,
                                         to: sp.b,
                                     },
                                 )
                             }
-                            _ => outline(&self.moved_kind(o, delta)),
+                            k => outline(k),
                         })
                         .collect(),
                     snap: Some(snapped).filter(|s| s.kind != SnapKind::None),

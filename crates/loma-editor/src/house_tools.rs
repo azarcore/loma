@@ -798,12 +798,110 @@ mod tests {
     }
 
     #[test]
-    fn moving_a_whole_wall_leaves_its_neighbours() {
+    fn moving_one_wall_keeps_the_house_closed() {
         let mut s = house_state(outer());
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(5000., 2000.), NO); // on a neighbour
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(2500., 2000.), NO);
+        s.set_tool(ToolKind::Select);
+        s.selection.clear();
+        let door = |s: &crate::state::EditorState| {
+            let k = kinds(s, |k| matches!(k, ObjectKind::Opening { .. }))[0];
+            loma_core::query::opening_span(s.doc(), k).unwrap()
+        };
+        let (ends, before) = (wall_ends(&s), door(&s));
         let at = Point::new(2000., 0.);
-        drag(&mut s, at, Point::new(2000., -1000.), ALT);
-        assert_eq!(wall_ends(&s)[0], ((0., -1000.), (5000., -1000.)));
+        for up in [290., 1000.] {
+            drag(&mut s, at, Point::new(2000., -up), ALT);
+            assert_eq!(
+                wall_ends(&s),
+                [
+                    ((0., -up), (5000., -up)),
+                    ((5000., -up), (5000., 4000.)),
+                    ((5000., 4000.), (0., 4000.)),
+                    ((0., 4000.), (0., -up)),
+                ]
+            );
+            let after = door(&s);
+            assert!(
+                after.a.distance(before.a) < 1e-6,
+                "the neighbour's door stays put"
+            );
+            let room = kinds(&s, |k| matches!(k, ObjectKind::Room { .. }))[0].clone();
+            let area = crate::house::room_area(crate::objects::kind_shape(&room).unwrap());
+            assert!(
+                (area / 1e6 - 4.7 * (3.7 + up / 1000.)).abs() < 0.01,
+                "{area}"
+            );
+            assert!(s.undo(3), "one step");
+            assert_eq!(wall_ends(&s), ends);
+            assert!(door(&s).a.distance(before.a) < 1e-6);
+        }
+    }
+
+    #[test]
+    fn moving_one_wall_leaves_locked_neighbours() {
+        let mut s = house_state(outer());
+        let mut n = s.doc().objects[1].clone();
+        n.locked = true;
+        s.replace_object(n, 1).unwrap();
+        drag(
+            &mut s,
+            Point::new(2000., 0.),
+            Point::new(2000., -1000.),
+            ALT,
+        );
         assert_eq!(wall_ends(&s)[1], ((5000., 0.), (5000., 4000.)));
+        assert_eq!(wall_ends(&s)[3], ((0., 4000.), (0., -1000.)));
+    }
+
+    #[test]
+    fn several_walls_are_edited_together_in_one_step() {
+        let mut s = house_state(outer());
+        s.selection = s.doc().objects.iter().map(|o| o.id).collect();
+        assert_eq!(
+            s.shared_wall_value(crate::inspector::Field::Thickness)
+                .as_deref(),
+            Some("30 cm")
+        );
+        s.edit_walls(crate::inspector::Field::Thickness, "25 cm", 2)
+            .unwrap();
+        let thick = |s: &crate::state::EditorState| -> Vec<f64> {
+            kinds(s, |_| true)
+                .iter()
+                .map(|k| match k {
+                    ObjectKind::Wall { thickness, .. } => *thickness,
+                    _ => 0.,
+                })
+                .collect()
+        };
+        assert_eq!(thick(&s), [250.; 4]);
+        assert!(
+            s.edit_walls(crate::inspector::Field::Thickness, "wide", 2)
+                .is_err()
+        );
+        s.lock_walls(true, 3);
+        assert!(s.doc().objects.iter().all(|o| o.locked));
+        assert!(s.undo(4) && s.undo(4));
+        assert_eq!(thick(&s), [300.; 4]);
+        // different values show as none; anything but walls has no shared fields
+        s.selection.truncate(2);
+        s.edit_walls(crate::inspector::Field::Thickness, "10 cm", 5)
+            .unwrap();
+        s.selection = s.doc().objects.iter().map(|o| o.id).collect();
+        assert_eq!(
+            s.shared_wall_value(crate::inspector::Field::Thickness)
+                .as_deref(),
+            Some("")
+        );
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(2500., 2000.), NO);
+        s.selection = s.doc().objects.iter().map(|o| o.id).collect();
+        assert_eq!(
+            s.shared_wall_value(crate::inspector::Field::Thickness),
+            None
+        );
     }
 
     #[test]

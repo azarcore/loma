@@ -495,6 +495,8 @@ pub struct Strings {
     pub door_double: &'static str,
     pub door_sliding: &'static str,
     pub err_too_wide: &'static str,
+    /// Shown in an empty box when the selected things have different values.
+    pub mixed: &'static str,
     pub list_house: &'static str,
     pub list_flooring: &'static str,
     pub list_walls: &'static str,
@@ -1121,6 +1123,7 @@ pub static EN: Strings = Strings {
     door_double: "Double",
     door_sliding: "Sliding",
     err_too_wide: "Too wide for this wall",
+    mixed: "Mixed",
     list_house: "House",
     list_flooring: "flooring",
     list_walls: "Walls",

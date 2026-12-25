@@ -153,6 +153,60 @@ struct Corner {
     hosts: Vec<(usize, f64)>,
 }
 
+/// The one that stands for `i`'s group.
+fn root(group: &mut [usize], mut i: usize) -> usize {
+    while group[i] != i {
+        group[i] = group[group[i]];
+        i = group[i];
+    }
+    i
+}
+
+/// Pair up ends that each have no corner yet but miss one another by less
+/// than half a wall, nearest first: such a gap is meant to be closed.
+/// `ends` are sorted by x.
+fn join_near_misses(
+    bodies: &[Body],
+    ids: &[ObjectId],
+    ends: &[(Point, usize, usize)],
+    group: &mut [usize],
+) {
+    let mut size = vec![0; ends.len()];
+    for i in 0..ends.len() {
+        size[root(group, i)] += 1;
+    }
+    let mut alone: Vec<bool> = (0..ends.len()).map(|i| size[root(group, i)] == 1).collect();
+    // never so far that a short wall's own two ends could be confused
+    let reach = |e: usize| {
+        let b = &bodies[ends[e].1];
+        b.half.min(b.len / 4.0)
+    };
+    let far = (0..ends.len()).map(reach).fold(0.0, f64::max);
+    let mut near = Vec::new();
+    for i in (0..ends.len()).filter(|&i| alone[i]) {
+        for j in i + 1..ends.len() {
+            if ends[j].0.x - ends[i].0.x > far {
+                break;
+            }
+            let d = ends[i].0.distance(ends[j].0);
+            if alone[j] && ends[i].1 != ends[j].1 && d <= reach(i).min(reach(j)) {
+                let key = |e: usize| (ids[bodies[ends[e].1].wall], ends[e].2);
+                near.push((d, key(i).min(key(j)), key(i).max(key(j)), i, j));
+            }
+        }
+    }
+    near.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then_with(|| (a.1, a.2).cmp(&(b.1, b.2)))
+    });
+    for (.., i, j) in near {
+        if alone[i] && alone[j] {
+            (alone[i], alone[j]) = (false, false);
+            group[i] = j;
+        }
+    }
+}
+
 fn corners(bodies: &[Body], ids: &[ObjectId]) -> Vec<Corner> {
     let mut ends: Vec<(Point, usize, usize)> = (0..bodies.len())
         .flat_map(|b| [0, 1].map(|e| (bodies[b].end(e), b, e)))
@@ -160,13 +214,6 @@ fn corners(bodies: &[Body], ids: &[ObjectId]) -> Vec<Corner> {
     ends.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
     // join up ends that are close, looking only as far as x allows
     let mut group: Vec<usize> = (0..ends.len()).collect();
-    fn root(group: &mut [usize], mut i: usize) -> usize {
-        while group[i] != i {
-            group[i] = group[group[i]];
-            i = group[i];
-        }
-        i
-    }
     for i in 0..ends.len() {
         for j in i + 1..ends.len() {
             if ends[j].0.x - ends[i].0.x > SAME_END {
@@ -178,6 +225,7 @@ fn corners(bodies: &[Body], ids: &[ObjectId]) -> Vec<Corner> {
             }
         }
     }
+    join_near_misses(bodies, ids, &ends, &mut group);
     let mut spots: std::collections::BTreeMap<usize, Vec<(usize, usize)>> = Default::default();
     for (i, &(_, body, end)) in ends.iter().enumerate() {
         let r = root(&mut group, i);
@@ -352,6 +400,24 @@ pub fn wall_outlines(walls: &[WallLine]) -> Vec<WallOutline> {
         };
     }
     out
+}
+
+/// The wall ends that meet at each corner: (wall, 0 for its start or 1 for
+/// its end). An end on its own is listed too.
+pub fn wall_corners(walls: &[WallLine]) -> Vec<Vec<(ObjectId, usize)>> {
+    let ids: Vec<ObjectId> = walls.iter().map(|w| w.id).collect();
+    let bodies: Vec<Body> = (0..walls.len())
+        .filter_map(|i| Body::new(i, &walls[i]))
+        .collect();
+    corners(&bodies, &ids)
+        .into_iter()
+        .map(|c| {
+            c.ends
+                .iter()
+                .map(|&(b, e)| (ids[bodies[b].wall], e))
+                .collect()
+        })
+        .collect()
 }
 
 /// The walls joined to `id`, end to end or by a T, however many in between;
