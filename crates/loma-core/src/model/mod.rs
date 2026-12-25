@@ -16,6 +16,6 @@ pub use document::{Document, GeoPoint, HOUSE_LAYER, Layer, Tombstone, normalize_
 pub use ids::{LayerId, LogId, ObjectId, ProductId, TaskId};
 pub use object::{
     AreaType, Color, DoorStyle, FloorFinish, LinearKind, Object, ObjectKind, OpeningKind,
-    StructureKind, Style,
+    StructureKind, Style, WallAnchor,
 };
 pub use plant::{PlantCategory, PlantDef, PlantSymbol};

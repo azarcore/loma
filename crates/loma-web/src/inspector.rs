@@ -22,6 +22,7 @@ fn field_label(f: Field) -> &'static str {
     match f {
         Field::Name => EN.field_name,
         Field::Width => EN.field_width,
+        Field::Length => EN.measure_length,
         Field::Thickness => EN.field_thickness,
         Field::Height => EN.field_height,
         Field::Spread => EN.field_spread,
@@ -486,6 +487,84 @@ fn ObjectPanel(
     }
 }
 
+/// Thickness or height of several walls at once; empty when they differ.
+#[component]
+fn SharedWallField(field: Field, value: String) -> impl IntoView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    let initial = StoredValue::new(value.clone());
+    let text = RwSignal::new(value);
+    let error = RwSignal::new(None::<&'static str>);
+    let try_commit = move || {
+        let (Some(input), Some(before)) = (text.try_get_untracked(), initial.try_get_value())
+        else {
+            return;
+        };
+        if input.trim() == before {
+            error.set(None);
+            return;
+        }
+        let mut result = Ok(());
+        state.update(|s| result = s.edit_walls(field, &input, now()));
+        // the panel is drawn anew after a change
+        if let Err(e) = result {
+            error.set(Some(e.message(&EN)));
+        }
+    };
+    let id = format!("walls-{field:?}");
+    view! {
+        <div class="field">
+            <label for=id.clone()>{field_label(field)}</label>
+            <input type="text" id=id placeholder=EN.mixed prop:value=move || text.get()
+                class:invalid=move || error.get().is_some()
+                on:input=move |e| text.set(event_target_value(&e))
+                on:keydown=move |e: leptos::ev::KeyboardEvent| match e.key().as_str() {
+                    "Enter" => try_commit(),
+                    "Escape" => {
+                        text.set(initial.get_value());
+                        error.set(None);
+                    }
+                    _ => {}
+                }
+                on:blur=move |_| try_commit() />
+            {move || error.get().map(|m| view! { <span class="error">{m}</span> })}
+        </div>
+    }
+}
+
+/// What several selected walls share: thickness, height and the lock.
+#[component]
+fn SharedWalls() -> impl IntoView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    let shared = Memo::new(move |_| {
+        state.with(|s| {
+            Some((
+                // other walls picked: start the boxes afresh
+                s.selection.clone(),
+                s.shared_wall_value(Field::Thickness)?,
+                s.shared_wall_value(Field::Height)?,
+                s.walls_locked()?,
+            ))
+        })
+    });
+    move || {
+        shared.get().map(|(_, thickness, height, locked)| {
+            view! {
+                <div class="tiles shared-walls">
+                    <SharedWallField field=Field::Thickness value=thickness />
+                    <SharedWallField field=Field::Height value=height />
+                </div>
+                <label class="lock">
+                    <input type="checkbox" checked=locked on:change=move |e| {
+                        let on = event_target_checked(&e);
+                        state.update(|s| s.lock_walls(on, now()));
+                    } />
+                    {EN.field_locked}
+                </label>
+            }
+        })
+    }
+}
+
 #[component]
 pub fn Inspector() -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
@@ -511,6 +590,7 @@ pub fn Inspector() -> impl IntoView {
         (n, _) => Some(view! {
             <aside class="card inspector small">
                 <p class="multi-count">{format!("{n} {}", EN.n_selected)}</p>
+                <SharedWalls />
                 <Arrange count=n />
             </aside>
         }.into_any()),

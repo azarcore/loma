@@ -88,6 +88,17 @@ pub(crate) fn add_top(b: &mut MeshBuilder, shape: &Shape, y: f64) -> Option<Vec<
     Some(pts)
 }
 
+/// The face of `shape` seen from below, at `y` metres.
+pub(crate) fn add_underside(b: &mut MeshBuilder, shape: &Shape, y: f64) -> Option<()> {
+    let pts = outline_m(shape);
+    let area = signed_area2(&pts).abs() / 2.0;
+    for t in triangulate(&pts, area)? {
+        let [p, q, r] = t.map(|i| [pts[i][0], y, pts[i][1]]);
+        b.triangle(p, q, r, [0.0, -1.0, 0.0]);
+    }
+    Some(())
+}
+
 /// A closed outline extruded from `bottom` to `top` metres: top face plus
 /// side walls facing outwards. None if the outline can't be filled.
 pub(crate) fn add_prism(b: &mut MeshBuilder, shape: &Shape, bottom: f64, top: f64) -> Option<()> {

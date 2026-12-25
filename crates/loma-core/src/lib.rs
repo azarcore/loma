@@ -8,3 +8,4 @@ pub mod model;
 pub mod query;
 pub mod sun;
 pub mod units;
+mod upgrade;

@@ -2,7 +2,9 @@
 
 mod edit;
 mod shape;
+mod walls;
 
 pub use edit::{EdgeEditError, SegmentKind};
 pub use kurbo::Point;
 pub use shape::{PrimitiveHint, Segment, Shape};
+pub use walls::{WallLine, WallOutline, connected_run, wall_corners, wall_outlines};

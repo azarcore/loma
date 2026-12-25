@@ -1963,6 +1963,10 @@ button.title-card {
   margin: 0;
 }
 
+.shared-walls {
+  margin-top: 12px;
+}
+
 /* ── Layers card ───────────────────────────────────────────── */
 .layers-card {
   top: 76px;

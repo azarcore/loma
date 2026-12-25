@@ -49,7 +49,12 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
             ObjectKind::Plant { position, .. } | ObjectKind::Sensor { position, .. } => {
                 vec![*position]
             }
-            ObjectKind::Dimension { from, to, .. } => vec![*from, *to],
+            ObjectKind::Dimension { from, to, .. }
+            | ObjectKind::Wall {
+                start: from,
+                end: to,
+                ..
+            } => vec![*from, *to],
             ObjectKind::Furniture { .. } => o
                 .kind
                 .furniture_corners()
@@ -64,6 +69,23 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
             };
         }
         let edges = objects.iter().filter_map(|o| match &o.kind {
+            // a wall's centre line and both its faces
+            ObjectKind::Wall {
+                start,
+                end,
+                thickness,
+                ..
+            } => {
+                let v = *end - *start;
+                let side = Vec2::new(-v.y, v.x) / v.hypot().max(1e-9) * (thickness / 2.0);
+                [Vec2::ZERO, side, -side]
+                    .map(|off| {
+                        let line = Line::new(*start + off, *end + off);
+                        line.eval(line.nearest(p, 1e-6).t)
+                    })
+                    .into_iter()
+                    .min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+            }
             ObjectKind::Dimension { from, to, .. } => {
                 let line = Line::new(*from, *to);
                 Some(line.eval(line.nearest(p, 1e-6).t))
@@ -115,7 +137,8 @@ mod tests {
     fn house_walls_and_furniture_snap() {
         let d = doc_with(vec![
             ObjectKind::Wall {
-                shape: Shape::polyline(&[Point::new(0., 0.), Point::new(4000., 0.)], false),
+                start: Point::new(0., 0.),
+                end: Point::new(4000., 0.),
                 thickness: 300.,
                 height: 2500.,
             },

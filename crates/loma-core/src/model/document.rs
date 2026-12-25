@@ -169,7 +169,7 @@ impl Document {
 
     /// Fix a document that came from outside (a file, storage): give it a
     /// layer if it has none, move objects on missing layers to the first
-    /// layer, and drop openings whose wall segment is gone. Returns true when
+    /// layer, and drop openings whose wall is gone. Returns true when
     /// anything changed.
     pub fn repair(&mut self) -> bool {
         let mut changed = false;
@@ -194,20 +194,16 @@ impl Document {
                 changed = true;
             }
         }
-        // an opening whose wall or segment is gone (hand-edited file) is dropped
+        // an opening whose wall is gone (hand-edited file) is dropped
         let before = self.objects.len();
-        let walls: std::collections::HashMap<ObjectId, usize> = self
+        let walls: std::collections::HashSet<ObjectId> = self
             .objects
             .iter()
-            .filter_map(|o| match &o.kind {
-                super::ObjectKind::Wall { shape, .. } => Some((o.id, shape.edge_count())),
-                _ => None,
-            })
+            .filter(|o| matches!(o.kind, super::ObjectKind::Wall { .. }))
+            .map(|o| o.id)
             .collect();
         self.objects.retain(|o| match &o.kind {
-            super::ObjectKind::Opening { wall, segment, .. } => {
-                walls.get(wall).is_some_and(|n| segment < n)
-            }
+            super::ObjectKind::Opening { on, .. } => walls.contains(&on.wall),
             _ => true,
         });
         if self.objects.len() != before {

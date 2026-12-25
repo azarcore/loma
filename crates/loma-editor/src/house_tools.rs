@@ -40,6 +40,47 @@ fn house_layer(s: &EditorState) -> (LayerId, Option<Command>) {
     }
 }
 
+/// Draw a run of walls through `points` (back to the first when `closed`):
+/// one wall per straight piece, in one undo step, all selected.
+pub(crate) fn insert_walls(
+    s: &mut EditorState,
+    points: &[Point],
+    closed: bool,
+    thickness: f64,
+    height: f64,
+    now_ms: i64,
+) {
+    let (layer, make) = house_layer(s);
+    let back = closed.then(|| (points[points.len() - 1], points[0]));
+    let walls: Vec<Object> = points
+        .windows(2)
+        .map(|w| (w[0], w[1]))
+        .chain(back)
+        .map(|(start, end)| {
+            let kind = ObjectKind::Wall {
+                start,
+                end,
+                thickness,
+                height,
+            };
+            Object::new(crate::objects::default_name(&kind), kind, layer)
+        })
+        .collect();
+    let ids = walls.iter().map(|w| w.id).collect();
+    let top = s.doc().objects.len();
+    let inserts = walls
+        .into_iter()
+        .enumerate()
+        .map(|(i, object)| Command::Insert {
+            object,
+            index: top + i,
+        });
+    let commands = make.into_iter().chain(inserts).collect();
+    if s.execute(Command::Batch { commands }, now_ms) {
+        s.selection = ids;
+    }
+}
+
 /// Add a house object (on the House layer, made in the same undo step if
 /// needed). Rooms are floors: they go under the walls, doors and furniture.
 pub(crate) fn insert_house(
@@ -87,13 +128,7 @@ pub(crate) fn opening_tool(
     width: f64,
 ) {
     let at_point = |s: &EditorState, p: Point| {
-        place_on_wall(s.doc(), p, width).map(|(wall, segment, at)| ObjectKind::Opening {
-            wall,
-            segment,
-            at,
-            width,
-            kind,
-        })
+        place_on_wall(s.doc(), p, width).map(|on| ObjectKind::Opening { on, width, kind })
     };
     match input {
         Input::Move(p, _) => {
@@ -263,17 +298,28 @@ mod tests {
         ctrl: false,
     };
 
-    fn wall(points: &[(f64, f64)], closed: bool, thickness: f64) -> ObjectKind {
-        let pts: Vec<Point> = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
-        ObjectKind::Wall {
-            shape: Shape::polyline(&pts, closed),
-            thickness,
-            height: 2500.,
-        }
+    /// Walls along `points` (and back to the first when `closed`).
+    fn run_of(points: &[(f64, f64)], closed: bool, thickness: f64) -> Vec<ObjectKind> {
+        let n = points.len();
+        (0..if closed { n } else { n - 1 })
+            .map(|i| {
+                let (a, b) = (points[i], points[(i + 1) % n]);
+                ObjectKind::Wall {
+                    start: Point::new(a.0, a.1),
+                    end: Point::new(b.0, b.1),
+                    thickness,
+                    height: 2500.,
+                }
+            })
+            .collect()
     }
 
-    fn outer() -> ObjectKind {
-        wall(
+    fn wall(a: (f64, f64), b: (f64, f64), thickness: f64) -> ObjectKind {
+        run_of(&[a, b], false, thickness).remove(0)
+    }
+
+    fn outer() -> Vec<ObjectKind> {
+        run_of(
             &[(0., 0.), (5000., 0.), (5000., 4000.), (0., 4000.)],
             true,
             300.,
@@ -337,14 +383,28 @@ mod tests {
         for p in [(0., 0.), (4000., 0.), (4000., 3000.), (0., 3000.), (0., 0.)] {
             click(&mut s, Point::new(p.0, p.1), NO);
         }
-        assert!(
-            matches!(&s.doc().objects[0].kind, ObjectKind::Wall { shape, .. } if shape.closed && shape.edge_count() == 4)
+        let ends: Vec<_> = kinds(&s, |_| true)
+            .into_iter()
+            .map(|k| match k {
+                ObjectKind::Wall { start, end, .. } => (*start, *end),
+                k => panic!("{k:?}"),
+            })
+            .collect();
+        let p = Point::new;
+        assert_eq!(
+            ends,
+            [
+                (p(0., 0.), p(4000., 0.)),
+                (p(4000., 0.), p(4000., 3000.)),
+                (p(4000., 3000.), p(0., 3000.)),
+                (p(0., 3000.), p(0., 0.)),
+            ]
         );
     }
 
     #[test]
     fn doors_go_on_walls_only() {
-        let mut s = house_state(vec![wall(&[(0., 0.), (4000., 0.)], false, 200.)]);
+        let mut s = house_state(vec![wall((0., 0.), (4000., 0.), 200.)]);
         s.set_tool(house_tool(HouseTool::Door));
         click(&mut s, Point::new(2000., 3000.), NO);
         assert_eq!(s.doc().objects.len(), 1);
@@ -352,23 +412,23 @@ mod tests {
         let w = s.doc().objects[0].id;
         assert!(matches!(
             &s.doc().objects[1].kind,
-            ObjectKind::Opening { wall, segment: 0, at, width, .. } if *wall == w && *at == 2000. && *width == 800.
+            ObjectKind::Opening { on, width, .. } if on.wall == w && on.at == 2000. && *width == 800.
         ));
         assert_eq!(s.selection, vec![s.doc().objects[1].id]);
         s.set_tool(house_tool(HouseTool::Window));
         click(&mut s, Point::new(3900., 0.), NO);
         assert!(
-            matches!(&s.doc().objects[2].kind, ObjectKind::Opening { at, width, .. } if *at == 3400. && *width == 1200.)
+            matches!(&s.doc().objects[2].kind, ObjectKind::Opening { on, width, .. } if on.at == 3400. && *width == 1200.)
         );
     }
 
     #[test]
     fn fill_room_inside_walls_and_says_so_outside() {
-        let mut s = house_state(vec![outer()]);
+        let mut s = house_state(outer());
         s.set_tool(house_tool(HouseTool::FillRoom));
         click(&mut s, Point::new(8000., 2000.), NO);
         assert_eq!(s.notice(), Some(EN.room_not_enclosed));
-        assert_eq!(s.doc().objects.len(), 1);
+        assert_eq!(s.doc().objects.len(), 4);
         click(&mut s, Point::new(2500., 2000.), NO);
         assert_eq!(s.notice(), None);
         // a floor goes under the walls
@@ -388,10 +448,9 @@ mod tests {
 
     #[test]
     fn moving_a_wall_carries_doors_and_rooms_in_one_undo_step() {
-        let mut s = house_state(vec![
-            outer(),
-            wall(&[(2500., 150.), (2500., 3850.)], false, 100.),
-        ]);
+        let mut kinds_in = outer();
+        kinds_in.push(wall((2500., 150.), (2500., 3850.), 100.));
+        let mut s = house_state(kinds_in);
         s.set_tool(house_tool(HouseTool::FillRoom));
         click(&mut s, Point::new(1000., 2000.), NO);
         click(&mut s, Point::new(4000., 2000.), NO);
@@ -437,22 +496,26 @@ mod tests {
 
     #[test]
     fn dragging_a_door_slides_it_along_its_wall() {
-        let mut s = house_state(vec![wall(&[(0., 0.), (4000., 0.)], false, 200.)]);
+        let mut s = house_state(vec![wall((0., 0.), (4000., 0.), 200.)]);
         s.set_tool(house_tool(HouseTool::Door));
         click(&mut s, Point::new(1000., 0.), NO);
         s.set_tool(ToolKind::Select);
         drag(&mut s, Point::new(1000., 0.), Point::new(2000., 700.), ALT);
         let w = s.doc().objects[0].kind.clone();
-        assert_eq!(w, wall(&[(0., 0.), (4000., 0.)], false, 200.));
-        assert!(matches!(&s.doc().objects[1].kind, ObjectKind::Opening { at, .. } if *at == 2000.));
+        assert_eq!(w, wall((0., 0.), (4000., 0.), 200.));
+        assert!(
+            matches!(&s.doc().objects[1].kind, ObjectKind::Opening { on, .. } if on.at == 2000.)
+        );
         // never past the end
         drag(&mut s, Point::new(2000., 0.), Point::new(9000., 0.), ALT);
-        assert!(matches!(&s.doc().objects[1].kind, ObjectKind::Opening { at, .. } if *at == 3600.));
+        assert!(
+            matches!(&s.doc().objects[1].kind, ObjectKind::Opening { on, .. } if on.at == 3600.)
+        );
     }
 
     #[test]
     fn an_opening_too_wide_for_its_wall_is_refused() {
-        let mut s = house_state(vec![wall(&[(0., 0.), (1000., 0.)], false, 200.)]);
+        let mut s = house_state(vec![wall((0., 0.), (1000., 0.), 200.)]);
         s.set_tool(house_tool(HouseTool::Window));
         click(&mut s, Point::new(500., 0.), NO);
         assert_eq!(
@@ -553,11 +616,11 @@ mod tests {
 
     #[test]
     fn garden_mode_cant_change_the_house() {
-        let mut s = house_state(vec![outer()]);
+        let mut s = house_state(outer());
         s.set_tool(house_tool(HouseTool::FillRoom));
         s.set_mode(Mode::Garden);
         click(&mut s, Point::new(2500., 2000.), NO);
-        assert_eq!(s.doc().objects.len(), 1);
+        assert_eq!(s.doc().objects.len(), 4);
     }
 
     #[test]
@@ -576,7 +639,7 @@ mod tests {
 
     #[test]
     fn duplicating_a_door_or_a_wall_with_its_door() {
-        let mut s = house_state(vec![wall(&[(0., 0.), (6000., 0.)], false, 200.)]);
+        let mut s = house_state(vec![wall((0., 0.), (6000., 0.), 200.)]);
         s.set_tool(house_tool(HouseTool::Door));
         click(&mut s, Point::new(2000., 0.), NO);
         s.set_tool(ToolKind::Select);
@@ -586,7 +649,7 @@ mod tests {
         let ats: Vec<f64> = kinds(&s, |k| matches!(k, ObjectKind::Opening { .. }))
             .into_iter()
             .map(|k| match k {
-                ObjectKind::Opening { at, .. } => *at,
+                ObjectKind::Opening { on, .. } => on.at,
                 _ => 0.,
             })
             .collect();
@@ -613,20 +676,331 @@ mod tests {
             })
             .unwrap();
         assert!(
-            matches!(s.doc().object(new_door).unwrap().kind, ObjectKind::Opening { wall, at, .. } if wall == new_wall && at == 2000.)
+            matches!(s.doc().object(new_door).unwrap().kind, ObjectKind::Opening { on, .. } if on.wall == new_wall && on.at == 2000.)
         );
     }
 
     #[test]
     fn aligning_a_wall_with_its_door_ignores_the_door() {
-        let mut s = house_state(vec![wall(&[(5000., 1000.), (9000., 1000.)], false, 200.)]);
+        let mut s = house_state(vec![wall((5000., 1000.), (9000., 1000.), 200.)]);
         s.set_tool(house_tool(HouseTool::Door));
         click(&mut s, Point::new(7000., 1000.), NO);
         s.selection = s.doc().objects.iter().map(|o| o.id).collect();
         s.align_selection(crate::layers::Align::Left, 2);
         assert_eq!(
             s.doc().objects[0].kind,
-            wall(&[(5000., 1000.), (9000., 1000.)], false, 200.)
+            wall((5000., 1000.), (9000., 1000.), 200.)
+        );
+    }
+
+    /// The ends of every wall, in order.
+    fn wall_ends(s: &crate::state::EditorState) -> Vec<((f64, f64), (f64, f64))> {
+        kinds(s, |k| matches!(k, ObjectKind::Wall { .. }))
+            .into_iter()
+            .map(|k| match k {
+                ObjectKind::Wall { start, end, .. } => ((start.x, start.y), (end.x, end.y)),
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+
+    fn draw(s: &mut crate::state::EditorState, points: &[(f64, f64)]) {
+        s.set_tool(house_tool(HouseTool::ExteriorWall));
+        for p in points {
+            click(s, Point::new(p.0, p.1), NO);
+        }
+        s.handle(Input::Key(Key::Enter, NO), 1);
+    }
+
+    #[test]
+    fn drawing_a_chain_makes_one_wall_per_piece_in_one_undo_step() {
+        let mut s = house_state(vec![]);
+        draw(
+            &mut s,
+            &[(0., 0.), (4000., 0.), (4000., 3000.), (8000., 3000.)],
+        );
+        assert_eq!(
+            wall_ends(&s),
+            [
+                ((0., 0.), (4000., 0.)),
+                ((4000., 0.), (4000., 3000.)),
+                ((4000., 3000.), (8000., 3000.)),
+            ]
+        );
+        assert_eq!(s.selection.len(), 3, "the new run is selected");
+        assert_eq!(s.tool(), &ToolKind::Select);
+        assert!(s.undo(2));
+        assert!(s.doc().objects.is_empty() && s.doc().layers.len() == 1);
+        assert!(!s.can_undo());
+    }
+
+    #[test]
+    fn double_click_selects_the_connected_run() {
+        let mut k = outer();
+        k.push(wall((2500., 150.), (2500., 3850.), 100.)); // tees into two of them
+        k.push(wall((9000., 0.), (9000., 3000.), 100.)); // on its own
+        let mut s = house_state(k);
+        let ids: Vec<_> = s.doc().objects.iter().map(|o| o.id).collect();
+        let at = Point::new(2000., 0.);
+        click(&mut s, at, NO);
+        assert_eq!(s.selection, vec![ids[0]], "one click, one wall");
+        click(&mut s, at, NO);
+        s.handle(Input::DoubleClick(at, NO), 1);
+        let mut got = s.selection.clone();
+        got.sort();
+        let mut want = ids[..5].to_vec();
+        want.sort();
+        assert_eq!(got, want);
+        assert!(!s.node_mode());
+        // and the whole run moves together
+        drag(&mut s, at, Point::new(2000., 1000.), ALT);
+        let ends = wall_ends(&s);
+        assert_eq!(ends[0], ((0., 1000.), (5000., 1000.)));
+        assert_eq!(ends[4], ((2500., 1150.), (2500., 4850.)));
+        assert_eq!(ends[5], ((9000., 0.), (9000., 3000.)));
+    }
+
+    #[test]
+    fn a_selected_wall_has_a_handle_at_each_end_and_its_corner_follows() {
+        let mut s = house_state(outer());
+        let ids: Vec<_> = s.doc().objects.iter().map(|o| o.id).collect();
+        s.selection = vec![ids[0]];
+        let at: Vec<_> = s.handles().iter().map(|h| h.at).collect();
+        assert_eq!(at, [Point::new(0., 0.), Point::new(5000., 0.)]);
+        let before = s.doc().objects.clone();
+        // drag the top-right corner out: both walls there go with it
+        drag(&mut s, Point::new(5000., 0.), Point::new(6000., -500.), ALT);
+        assert_eq!(
+            wall_ends(&s),
+            [
+                ((0., 0.), (6000., -500.)),
+                ((6000., -500.), (5000., 4000.)),
+                ((5000., 4000.), (0., 4000.)),
+                ((0., 4000.), (0., 0.)),
+            ]
+        );
+        assert_eq!(s.selection, vec![ids[0]]);
+        assert!(s.undo(3), "in one step");
+        assert_eq!(s.doc().objects.len(), before.len());
+        assert_eq!(wall_ends(&s)[1], ((5000., 0.), (5000., 4000.)));
+    }
+
+    #[test]
+    fn a_locked_neighbour_stays_when_a_corner_is_dragged() {
+        let mut s = house_state(outer());
+        let mut n = s.doc().objects[1].clone();
+        n.locked = true;
+        s.replace_object(n, 1).unwrap();
+        s.selection = vec![s.doc().objects[0].id];
+        drag(&mut s, Point::new(5000., 0.), Point::new(6000., 0.), ALT);
+        assert_eq!(wall_ends(&s)[0], ((0., 0.), (6000., 0.)));
+        assert_eq!(wall_ends(&s)[1], ((5000., 0.), (5000., 4000.)));
+    }
+
+    #[test]
+    fn moving_one_wall_keeps_the_house_closed() {
+        let mut s = house_state(outer());
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(5000., 2000.), NO); // on a neighbour
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(2500., 2000.), NO);
+        s.set_tool(ToolKind::Select);
+        s.selection.clear();
+        let door = |s: &crate::state::EditorState| {
+            let k = kinds(s, |k| matches!(k, ObjectKind::Opening { .. }))[0];
+            loma_core::query::opening_span(s.doc(), k).unwrap()
+        };
+        let (ends, before) = (wall_ends(&s), door(&s));
+        let at = Point::new(2000., 0.);
+        for up in [290., 1000.] {
+            drag(&mut s, at, Point::new(2000., -up), ALT);
+            assert_eq!(
+                wall_ends(&s),
+                [
+                    ((0., -up), (5000., -up)),
+                    ((5000., -up), (5000., 4000.)),
+                    ((5000., 4000.), (0., 4000.)),
+                    ((0., 4000.), (0., -up)),
+                ]
+            );
+            let after = door(&s);
+            assert!(
+                after.a.distance(before.a) < 1e-6,
+                "the neighbour's door stays put"
+            );
+            let room = kinds(&s, |k| matches!(k, ObjectKind::Room { .. }))[0].clone();
+            let area = crate::house::room_area(crate::objects::kind_shape(&room).unwrap());
+            assert!(
+                (area / 1e6 - 4.7 * (3.7 + up / 1000.)).abs() < 0.01,
+                "{area}"
+            );
+            assert!(s.undo(3), "one step");
+            assert_eq!(wall_ends(&s), ends);
+            assert!(door(&s).a.distance(before.a) < 1e-6);
+        }
+    }
+
+    #[test]
+    fn moving_one_wall_leaves_locked_neighbours() {
+        let mut s = house_state(outer());
+        let mut n = s.doc().objects[1].clone();
+        n.locked = true;
+        s.replace_object(n, 1).unwrap();
+        drag(
+            &mut s,
+            Point::new(2000., 0.),
+            Point::new(2000., -1000.),
+            ALT,
+        );
+        assert_eq!(wall_ends(&s)[1], ((5000., 0.), (5000., 4000.)));
+        assert_eq!(wall_ends(&s)[3], ((0., 4000.), (0., -1000.)));
+    }
+
+    #[test]
+    fn several_walls_are_edited_together_in_one_step() {
+        let mut s = house_state(outer());
+        s.selection = s.doc().objects.iter().map(|o| o.id).collect();
+        assert_eq!(
+            s.shared_wall_value(crate::inspector::Field::Thickness)
+                .as_deref(),
+            Some("30 cm")
+        );
+        s.edit_walls(crate::inspector::Field::Thickness, "25 cm", 2)
+            .unwrap();
+        let thick = |s: &crate::state::EditorState| -> Vec<f64> {
+            kinds(s, |_| true)
+                .iter()
+                .map(|k| match k {
+                    ObjectKind::Wall { thickness, .. } => *thickness,
+                    _ => 0.,
+                })
+                .collect()
+        };
+        assert_eq!(thick(&s), [250.; 4]);
+        assert!(
+            s.edit_walls(crate::inspector::Field::Thickness, "wide", 2)
+                .is_err()
+        );
+        s.lock_walls(true, 3);
+        assert!(s.doc().objects.iter().all(|o| o.locked));
+        assert!(s.undo(4) && s.undo(4));
+        assert_eq!(thick(&s), [300.; 4]);
+        // different values show as none; anything but walls has no shared fields
+        s.selection.truncate(2);
+        s.edit_walls(crate::inspector::Field::Thickness, "10 cm", 5)
+            .unwrap();
+        s.selection = s.doc().objects.iter().map(|o| o.id).collect();
+        assert_eq!(
+            s.shared_wall_value(crate::inspector::Field::Thickness)
+                .as_deref(),
+            Some("")
+        );
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(2500., 2000.), NO);
+        s.selection = s.doc().objects.iter().map(|o| o.id).collect();
+        assert_eq!(
+            s.shared_wall_value(crate::inspector::Field::Thickness),
+            None
+        );
+    }
+
+    #[test]
+    fn deleting_a_run_takes_its_doors_and_undo_brings_them_back() {
+        let mut s = house_state(outer());
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(2500., 4000.), NO);
+        assert_eq!(s.doc().objects.len(), 5);
+        s.set_tool(ToolKind::Select);
+        s.selection.clear();
+        s.handle(Input::DoubleClick(Point::new(0., 2000.), NO), 1);
+        s.handle(Input::Key(Key::Delete, NO), 2);
+        assert!(s.doc().objects.is_empty());
+        assert!(s.undo(3));
+        assert_eq!(s.doc().objects.len(), 5);
+    }
+
+    #[test]
+    fn dragging_a_corner_remitres_it_and_refills_the_room_in_one_step() {
+        let mut s = house_state(outer());
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(5000., 2000.), NO); // on the wall that follows
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(2500., 2000.), NO);
+        let area = |s: &crate::state::EditorState| -> f64 {
+            kinds(s, |k| matches!(k, ObjectKind::Room { .. }))
+                .iter()
+                .map(|k| crate::house::room_area(crate::objects::kind_shape(k).unwrap()))
+                .sum()
+        };
+        let all = |s: &crate::state::EditorState| -> Vec<ObjectKind> {
+            s.doc().objects.iter().map(|o| o.kind.clone()).collect()
+        };
+        let before = (all(&s), area(&s));
+        let first = s
+            .doc()
+            .objects
+            .iter()
+            .find(|o| matches!(o.kind, ObjectKind::Wall { .. }))
+            .unwrap()
+            .id;
+        s.set_tool(ToolKind::Select);
+        s.selection = vec![first];
+        drag(&mut s, Point::new(5000., 0.), Point::new(6000., 0.), ALT);
+        let walls = loma_core::query::house_outlines(s.doc());
+        // both walls at the corner share its two joint points
+        let near: Vec<_> = walls
+            .values()
+            .filter(|w| {
+                w.start.distance(Point::new(6000., 0.)) < 1.
+                    || w.end.distance(Point::new(6000., 0.)) < 1.
+            })
+            .collect();
+        assert_eq!(near.len(), 2);
+        let shared = near[0]
+            .polygon()
+            .into_iter()
+            .filter(|p| near[1].polygon().iter().any(|q| p.distance(*q) < 1e-6))
+            .count();
+        assert_eq!(shared, 2);
+        assert_eq!(kinds(&s, |k| matches!(k, ObjectKind::Room { .. })).len(), 1);
+        assert!(area(&s) > before.1 * 1.05, "the room grew with its corner");
+        let room = s
+            .doc()
+            .objects
+            .iter()
+            .find(|o| matches!(o.kind, ObjectKind::Room { .. }));
+        assert_eq!(room.unwrap().revision, 2, "filled again just once");
+        assert_eq!(
+            kinds(&s, |k| matches!(k, ObjectKind::Opening { .. })).len(),
+            1
+        );
+        assert!(s.undo(3));
+        assert_eq!(all(&s), before.0, "one step back");
+    }
+
+    #[test]
+    fn duplicating_a_run_keeps_each_door_on_its_own_copy() {
+        let mut s = house_state(outer());
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(2500., 4000.), NO);
+        s.set_tool(ToolKind::Select);
+        let old: Vec<_> = s.doc().objects.iter().map(|o| o.id).collect();
+        s.selection = old.clone();
+        s.duplicate_selection(2);
+        assert_eq!(s.doc().objects.len(), 10);
+        let on: Vec<_> = kinds(&s, |k| matches!(k, ObjectKind::Opening { .. }))
+            .into_iter()
+            .map(|k| match k {
+                ObjectKind::Opening { on, .. } => *on,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert!(old.contains(&on[0].wall) && !old.contains(&on[1].wall));
+        assert_eq!(on[0].at, on[1].at);
+        let y = |w| loma_core::query::wall_frame(s.doc(), w).unwrap().start;
+        assert!(
+            y(on[1].wall).distance(y(on[0].wall)) < 2000.,
+            "the same side of the copy"
         );
     }
 }

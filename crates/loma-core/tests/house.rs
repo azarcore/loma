@@ -4,13 +4,14 @@ use loma_core::command::Command;
 use loma_core::geometry::{Point, Shape};
 use loma_core::io::{from_json, to_json};
 use loma_core::model::{
-    Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind,
+    Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind, WallAnchor,
 };
 use loma_core::query::hit_test;
 
 fn wall() -> ObjectKind {
     ObjectKind::Wall {
-        shape: Shape::polyline(&[Point::new(0., 0.), Point::new(4000., 0.)], false),
+        start: Point::new(0., 0.),
+        end: Point::new(4000., 0.),
         thickness: 300.,
         height: 2500.,
     }
@@ -18,9 +19,7 @@ fn wall() -> ObjectKind {
 
 fn door(wall: ObjectId) -> ObjectKind {
     ObjectKind::Opening {
-        wall,
-        segment: 0,
-        at: 1000.,
+        on: WallAnchor { wall, at: 1000. },
         width: 800.,
         kind: OpeningKind::Door {
             style: DoorStyle::Single,
@@ -85,14 +84,16 @@ fn house_kinds_round_trip_json() {
 fn house_kinds_must_be_finite() {
     let bad = [
         ObjectKind::Wall {
-            shape: Shape::polyline(&[Point::ZERO, Point::new(1., 0.)], false),
+            start: Point::ZERO,
+            end: Point::new(1., 0.),
             thickness: f64::NAN,
             height: 2500.,
         },
         ObjectKind::Opening {
-            wall: ObjectId::new(),
-            segment: 0,
-            at: f64::INFINITY,
+            on: WallAnchor {
+                wall: ObjectId::new(),
+                at: f64::INFINITY,
+            },
             width: 800.,
             kind: OpeningKind::Window {
                 sill: 900.,
@@ -140,25 +141,25 @@ fn garden_only_saves_version_1() {
 }
 
 #[test]
-fn house_saves_version_2() {
+fn house_saves_version_4() {
     for kind in [wall(), room(None), sofa(0.), door(ObjectId::new())] {
         let mut d = Document::new("g", 0);
         insert(&mut d, kind);
         assert!(d.has_house());
-        assert_eq!(version(&d), 2);
+        assert_eq!(version(&d), 4);
     }
 }
 
 #[test]
-fn version_1_and_2_load() {
+fn version_1_and_4_load_and_5_is_refused() {
     let mut d = Document::new("g", 0);
     let v1 = to_json(&d).unwrap();
     assert!(from_json(&v1).is_ok());
     insert(&mut d, wall());
-    let v2 = to_json(&d).unwrap();
-    assert_eq!(from_json(&v2).unwrap(), d);
-    let mut v: serde_json::Value = serde_json::from_str(&v2).unwrap();
-    v["schema_version"] = 4.into();
+    let v4 = to_json(&d).unwrap();
+    assert_eq!(from_json(&v4).unwrap(), d);
+    let mut v: serde_json::Value = serde_json::from_str(&v4).unwrap();
+    v["schema_version"] = 5.into();
     assert!(from_json(&v.to_string()).is_err());
 }
 
@@ -176,11 +177,6 @@ fn repair_drops_openings_without_their_wall() {
     let ok = insert(&mut d, door(w));
     insert(&mut d, door(ObjectId::new())); // missing wall
     insert(&mut d, door(lawn)); // not a wall
-    let mut far = door(w);
-    if let ObjectKind::Opening { segment, .. } = &mut far {
-        *segment = 1; // the wall has one segment
-    }
-    insert(&mut d, far);
     assert!(d.repair());
     let openings: Vec<_> = d
         .objects
@@ -224,4 +220,53 @@ fn openings_hit_on_their_wall_above_it() {
         (span.a, span.b),
         (Point::new(600., 0.), Point::new(1400., 0.))
     );
+}
+
+fn piece(a: (f64, f64), b: (f64, f64), thickness: f64) -> ObjectKind {
+    ObjectKind::Wall {
+        start: Point::new(a.0, a.1),
+        end: Point::new(b.0, b.1),
+        thickness,
+        height: 2500.,
+    }
+}
+
+#[test]
+fn a_click_in_a_mitred_corner_finds_a_wall() {
+    let mut d = Document::new("g", 0);
+    let a = insert(&mut d, piece((0., 0.), (4000., 0.), 300.));
+    let b = insert(&mut d, piece((4000., 0.), (4000., 3000.), 300.));
+    // either side of the joint line, out where no centreline reaches
+    assert_eq!(hit_test(&d, Point::new(4100., -140.), 1.), Some(a));
+    assert_eq!(hit_test(&d, Point::new(4140., -100.), 1.), Some(b));
+    assert_eq!(hit_test(&d, Point::new(4160., -160.), 1.), None);
+}
+
+#[test]
+fn a_t_joined_wall_isnt_clicked_through_its_host() {
+    let mut d = Document::new("g", 0);
+    let host = insert(&mut d, piece((0., 0.), (4000., 0.), 300.));
+    let stem = insert(&mut d, piece((2000., 0.), (2000., 3000.), 100.));
+    assert_eq!(hit_test(&d, Point::new(2000., 50.), 1.), Some(host));
+    assert_eq!(hit_test(&d, Point::new(2000., 300.), 1.), Some(stem));
+}
+
+#[test]
+fn walls_snap_by_ends_centre_line_and_faces() {
+    use loma_core::query::{SnapKind, SnapSettings, snap};
+    let mut d = Document::new("g", 0);
+    insert(&mut d, piece((0., 0.), (4000., 0.), 300.));
+    let s = SnapSettings {
+        grid: None,
+        objects: true,
+        radius: 60.,
+    };
+    let at = |x, y| {
+        let r = snap(&d, Point::new(x, y), &s, &[]);
+        (r.kind, r.point)
+    };
+    assert_eq!(at(4030., 20.), (SnapKind::Vertex, Point::new(4000., 0.)));
+    assert_eq!(at(1000., 30.), (SnapKind::Edge, Point::new(1000., 0.)));
+    assert_eq!(at(1000., 170.), (SnapKind::Edge, Point::new(1000., 150.)));
+    assert_eq!(at(1000., -140.), (SnapKind::Edge, Point::new(1000., -150.)));
 }

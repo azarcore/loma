@@ -3,9 +3,9 @@
 
 use kurbo::Rect;
 use loma_core::command::Command;
-use loma_core::geometry::{Point, Shape};
-use loma_core::model::{Object, ObjectKind};
-use loma_core::query::{SnapKind, SnapResult};
+use loma_core::geometry::{Point, Shape, connected_run};
+use loma_core::model::{Object, ObjectId, ObjectKind};
+use loma_core::query::{SnapKind, SnapResult, wall_lines};
 
 use crate::objects::{kind_shape, with_shape};
 use crate::render::outline;
@@ -59,7 +59,7 @@ pub enum HandleKind {
     Resize(Corner),
     Rotate,
     /// A point of the outline (index as in `Shape::vertices`), or a dimension's
-    /// start (0) / end (1).
+    /// or house wall's start (0) / end (1).
     Vertex(usize),
     Control {
         segment: usize,
@@ -79,6 +79,20 @@ pub(crate) struct NodeEdit {
     pub id: loma_core::model::ObjectId,
     /// The point last clicked, which Delete removes.
     pub vertex: Option<usize>,
+}
+
+/// House wall `kind` with the end that handle holds moved to `to`.
+fn wall_with_end(kind: &ObjectKind, handle: HandleKind, to: Point) -> Option<ObjectKind> {
+    let mut out = kind.clone();
+    let ObjectKind::Wall { start, end, .. } = &mut out else {
+        return None;
+    };
+    match handle {
+        HandleKind::Vertex(0) => *start = to,
+        HandleKind::Vertex(1) => *end = to,
+        _ => return None,
+    }
+    Some(out)
 }
 
 /// Scale factor along one axis that takes `corner` to `target`, never
@@ -170,7 +184,13 @@ impl EditorState {
             }
             return h;
         }
-        if let ObjectKind::Dimension { from, to, .. } = o.kind {
+        if let ObjectKind::Dimension { from, to, .. }
+        | ObjectKind::Wall {
+            start: from,
+            end: to,
+            ..
+        } = o.kind
+        {
             return vec![
                 Handle {
                     kind: HandleKind::Vertex(0),
@@ -239,6 +259,23 @@ impl EditorState {
                 _ => return None,
             };
             return Some((ObjectKind::Dimension { from, to, offset }, Some(s)));
+        }
+        if let ObjectKind::Wall { start, end, .. } = o.kind {
+            // walls sharing the corner come along: don't snap to them
+            let mut mine: Vec<_> = self
+                .carried_along(&[(o.id, wall_with_end(&o.kind, kind, target)?)])
+                .iter()
+                .map(|w| w.id)
+                .collect();
+            mine.push(o.id);
+            let s = self.snap_point(target, m, &mine);
+            let new = wall_with_end(&o.kind, kind, s.point)?;
+            let other = if kind == HandleKind::Vertex(0) {
+                end
+            } else {
+                start
+            };
+            return (s.point.distance(other) >= 1.0).then_some((new, Some(s)));
         }
         if matches!(o.kind, ObjectKind::Furniture { .. }) {
             let min = self.viewport.px_to_mm(MIN_SIZE_PX);
@@ -313,7 +350,14 @@ impl EditorState {
         };
         let result = self.reshaped(&o, kind, at, press, p, m);
         self.preview = Preview {
-            shapes: result.iter().map(|(k, _)| outline(k)).collect(),
+            shapes: result
+                .iter()
+                .flat_map(|(k, _)| {
+                    let mut along = self.carried_along(&[(o.id, k.clone())]);
+                    along.retain(|w| matches!(w.kind, ObjectKind::Wall { .. }));
+                    std::iter::once(outline(k)).chain(along.into_iter().map(|w| outline(&w.kind)))
+                })
+                .collect(),
             snap: result
                 .as_ref()
                 .and_then(|(_, s)| *s)
@@ -350,18 +394,24 @@ impl EditorState {
             && let Some(o) = self.handle_target().cloned()
             && o.kind != kind
         {
-            self.execute(
-                Command::Replace {
-                    object: Object { kind, ..o },
-                },
-                now_ms,
-            );
+            let _ = self.replace_object(Object { kind, ..o }, now_ms);
         }
     }
 }
 
 impl EditorState {
-    /// Double-click with the select tool: on a shape, start editing its
+    /// Select wall `id` and every wall joined to it, however many in between.
+    pub fn select_run(&mut self, id: ObjectId) {
+        let doc = self.doc();
+        self.selection = connected_run(&wall_lines(doc), id)
+            .into_iter()
+            .filter(|w| doc.object(*w).is_some_and(|o| self.pickable(o)))
+            .collect();
+        self.node = None;
+    }
+
+    /// Double-click with the select tool: on a house wall, select its whole
+    /// run; on a shape, start editing its
     /// points; in node mode, on the outline, add a point there.
     pub(crate) fn node_double_click(&mut self, p: Point, now_ms: i64) {
         let tol = self.viewport.px_to_mm(self.hit_radius_px);
@@ -401,6 +451,9 @@ impl EditorState {
         };
         self.selection = vec![id];
         self.cancel_gesture();
+        if matches!(self.doc().object(id), Some(o) if matches!(o.kind, ObjectKind::Wall { .. })) {
+            return self.select_run(id);
+        }
         self.node = Some(NodeEdit { id, vertex: None });
         if !self.node_mode() {
             self.node = None; // locked, or not something with points

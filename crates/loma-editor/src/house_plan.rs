@@ -1,14 +1,16 @@
 //! The house on the plan: solid walls with gaps for doors and windows, door
 //! swings and window marks, tinted rooms with name and area, furniture symbols.
 
+use std::collections::HashMap;
+
 use kurbo::{Affine, BezPath, Ellipse, Line, Shape as _, Vec2};
-use loma_core::geometry::Point;
-use loma_core::model::{Color, Document, FloorFinish, Object, ObjectKind, OpeningKind};
+use loma_core::geometry::{Point, WallOutline};
+use loma_core::model::{Color, Document, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind};
 use loma_core::query::{clamp_at, opening_span};
 use loma_core::units::format_area;
 
 use crate::catalog::{FurnitureSymbol, furniture_def};
-use crate::house::{floor_color, room_area, segments};
+use crate::house::{floor_color, room_area};
 use crate::render::{RenderItem, RenderShape, furniture_marks};
 
 const WALL_INK: Color = Color(58, 60, 56, 255);
@@ -56,31 +58,15 @@ fn path(p: &BezPath, closed: bool) -> RenderShape {
     }
 }
 
-/// A rectangle along `a`→`b`, `half` either side, from `from` to `to` along it.
-fn slab(p: &mut BezPath, a: Point, dir: Vec2, half: f64, from: f64, to: f64) {
-    let n = Vec2::new(-dir.y, dir.x) * half;
-    let (s, e) = (a + dir * from, a + dir * to);
-    p.move_to(s + n);
-    p.line_to(e + n);
-    p.line_to(e - n);
-    p.line_to(s - n);
-    p.close_path();
-}
-
-/// Spans along segment `seg` of `wall` taken by its doors and windows.
-fn gaps(doc: &Document, wall: &Object, seg: usize, len: f64) -> Vec<(f64, f64)> {
+/// The stretches (mm from its start) of a wall `len` long taken by its doors
+/// and windows.
+fn gaps(doc: &Document, wall: ObjectId, len: f64) -> Vec<(f64, f64)> {
     let mut g: Vec<(f64, f64)> = doc
         .objects
         .iter()
         .filter_map(|o| match &o.kind {
-            ObjectKind::Opening {
-                wall: w,
-                segment,
-                at,
-                width,
-                ..
-            } if *w == wall.id && *segment == seg => {
-                clamp_at(len, *at, *width).map(|c| (c - width / 2.0, c + width / 2.0))
+            ObjectKind::Opening { on, width, .. } if on.wall == wall => {
+                clamp_at(len, on.at, *width).map(|c| (c - width / 2.0, c + width / 2.0))
             }
             _ => None,
         })
@@ -104,29 +90,34 @@ fn centroid(pts: &[Point]) -> Option<Point> {
 }
 
 /// The plan items for a house object (openings are drawn by `opening_items`).
-pub(crate) fn items(doc: &Document, o: &Object, selected: bool) -> Vec<RenderItem> {
+/// `walls` are the outlines of every wall in `doc`.
+pub(crate) fn items(
+    doc: &Document,
+    walls: &HashMap<ObjectId, WallOutline>,
+    o: &Object,
+    selected: bool,
+) -> Vec<RenderItem> {
     match &o.kind {
-        ObjectKind::Wall {
-            shape, thickness, ..
-        } => {
-            let half = thickness.max(1.0) / 2.0;
+        ObjectKind::Wall { start, end, .. } => {
             let mut p = BezPath::new();
-            for (i, (a, b)) in segments(shape).into_iter().enumerate() {
-                let len = a.distance(b);
-                if len < 1e-6 {
-                    continue;
-                }
-                let dir = (b - a) / len;
-                // square ends so corners close; the gaps of doors and windows left open
-                let mut start = -half;
-                for (g0, g1) in gaps(doc, o, i, len) {
-                    if g0 > start {
-                        slab(&mut p, a, dir, half, start, g0);
+            if let Some(w) = walls.get(&o.id) {
+                // its joins at both ends, the gaps of doors and windows left open
+                let mut from = f64::NEG_INFINITY;
+                let last = (f64::INFINITY, f64::INFINITY);
+                for (g0, g1) in gaps(doc, o.id, start.distance(*end))
+                    .into_iter()
+                    .chain([last])
+                {
+                    if g0 > from {
+                        let piece = w.slice(from, g0);
+                        for (i, q) in piece.iter().enumerate() {
+                            if i == 0 { p.move_to(*q) } else { p.line_to(*q) }
+                        }
+                        if !piece.is_empty() {
+                            p.close_path();
+                        }
                     }
-                    start = start.max(g1);
-                }
-                if len + half > start {
-                    slab(&mut p, a, dir, half, start, len + half);
+                    from = from.max(g1);
                 }
             }
             vec![item(
@@ -338,11 +329,12 @@ mod tests {
     use crate::test_util::doc_with;
     use kurbo::{BezPath, Shape as _};
     use loma_core::geometry::{Point, Shape};
-    use loma_core::model::{DoorStyle, FloorFinish, ObjectId, ObjectKind, OpeningKind};
+    use loma_core::model::{DoorStyle, FloorFinish, ObjectId, ObjectKind, OpeningKind, WallAnchor};
 
     fn wall() -> ObjectKind {
         ObjectKind::Wall {
-            shape: Shape::polyline(&[Point::new(0., 0.), Point::new(4000., 0.)], false),
+            start: Point::new(0., 0.),
+            end: Point::new(4000., 0.),
             thickness: 200.,
             height: 2500.,
         }
@@ -350,9 +342,7 @@ mod tests {
 
     fn door(wall: ObjectId, style: DoorStyle) -> ObjectKind {
         ObjectKind::Opening {
-            wall,
-            segment: 0,
-            at: 1000.,
+            on: WallAnchor { wall, at: 1000. },
             width: 800.,
             kind: OpeningKind::Door {
                 style,
@@ -439,9 +429,7 @@ mod tests {
             let mut o = d.objects[0].clone();
             o.id = ObjectId::new();
             o.kind = ObjectKind::Opening {
-                wall: w,
-                segment: 0,
-                at: 2000.,
+                on: WallAnchor { wall: w, at: 2000. },
                 width: 1200.,
                 kind,
             };
@@ -497,5 +485,61 @@ mod tests {
             (b.width() - 2000.).abs() < 1. && (b.height() - 1400.).abs() < 1.,
             "{b:?}"
         );
+    }
+
+    fn piece(a: (f64, f64), b: (f64, f64), thickness: f64) -> ObjectKind {
+        ObjectKind::Wall {
+            start: Point::new(a.0, a.1),
+            end: Point::new(b.0, b.1),
+            thickness,
+            height: 2500.,
+        }
+    }
+
+    #[test]
+    fn walls_are_drawn_with_their_joins_and_no_seam() {
+        // a 45° corner, and an interior wall ending in the first one's body
+        let d = doc_with(vec![
+            piece((0., 0.), (4000., 0.), 300.),
+            piece((4000., 0.), (6000., 2000.), 300.),
+            piece((2000., 0.), (2000., 3000.), 100.),
+        ]);
+        let walls = paths(&scene(&d, &[]), "house-wall");
+        assert_eq!(walls.len(), 3);
+        // the joint edge is the very same two points in both outlines
+        let corners = |p: &BezPath| -> Vec<(i64, i64)> {
+            p.elements()
+                .iter()
+                .filter_map(|e| e.end_point())
+                .map(|q| ((q.x * 100.).round() as i64, (q.y * 100.).round() as i64))
+                .collect()
+        };
+        let (a, b) = (corners(&walls[0]), corners(&walls[1]));
+        let mut shared: Vec<_> = a.iter().filter(|q| b.contains(q)).collect();
+        shared.sort();
+        shared.dedup();
+        assert_eq!(shared.len(), 2, "{a:?} {b:?}");
+        // the interior wall starts at the outer wall's face
+        assert!((walls[2].bounding_box().y0 - 150.).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_door_reaching_into_a_corner_still_leaves_a_clean_gap() {
+        let mut d = doc_with(vec![
+            piece((0., 0.), (4000., 0.), 300.),
+            piece((4000., 0.), (4000., 3000.), 300.),
+        ]);
+        let wall = d.objects[0].id;
+        let mut o = d.objects[0].clone();
+        o.id = ObjectId::new();
+        o.kind = door(wall, DoorStyle::Single);
+        if let ObjectKind::Opening { on, .. } = &mut o.kind {
+            on.at = 3600.; // up to the very end, as an old design may have it
+        }
+        d.objects.push(o);
+        let walls = paths(&scene(&d, &[]), "house-wall");
+        assert!(walls[0].contains(kurbo::Point::new(3100., 0.)));
+        assert!(!walls[0].contains(kurbo::Point::new(3700., 0.)));
+        assert!(walls[1].contains(kurbo::Point::new(4000., 1000.)));
     }
 }

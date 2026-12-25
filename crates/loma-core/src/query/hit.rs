@@ -1,7 +1,7 @@
 use kurbo::{Line, ParamCurveNearest};
 
-use super::house::opening_span;
-use crate::geometry::{Point, Shape};
+use super::house::{house_outlines, opening_span};
+use crate::geometry::{Point, Shape, WallOutline};
 use crate::model::{Document, Object, ObjectId, ObjectKind};
 
 pub(crate) fn segment_distance(a: Point, b: Point, p: Point) -> f64 {
@@ -30,14 +30,16 @@ pub(crate) fn object_shape(kind: &ObjectKind) -> Option<&Shape> {
         | ObjectKind::Area { shape, .. }
         | ObjectKind::Path { shape, .. }
         | ObjectKind::Linear { shape, .. }
-        | ObjectKind::Wall { shape, .. }
         | ObjectKind::Room { shape, .. } => Some(shape),
         ObjectKind::Structure { footprint, .. } => Some(footprint),
         _ => None,
     }
 }
 
-fn hits(doc: &Document, object: &Object, p: Point, tol: f64) -> bool {
+/// Wall outlines, worked out the first time a wall is tried.
+type Outlines = std::cell::OnceCell<std::collections::HashMap<ObjectId, WallOutline>>;
+
+fn hits(doc: &Document, outlines: &Outlines, object: &Object, p: Point, tol: f64) -> bool {
     match &object.kind {
         ObjectKind::PlotBoundary { shape } => shape.distance_to(p) <= tol,
         ObjectKind::Area { shape, .. }
@@ -58,8 +60,21 @@ fn hits(doc: &Document, object: &Object, p: Point, tol: f64) -> bool {
             segment_distance(a, b, p) <= tol
         }
         ObjectKind::Wall {
-            shape, thickness, ..
-        } => shape.distance_to(p) <= thickness / 2.0 + tol,
+            start,
+            end,
+            thickness,
+            ..
+        } => {
+            // its outline lies within its body, but for the corners' points
+            let near = segment_distance(*start, *end, p) <= thickness * 10.0 + tol;
+            near && outlines
+                .get_or_init(|| house_outlines(doc))
+                .get(&object.id)
+                .is_some_and(|o| {
+                    let outline = Shape::polyline(&o.polygon(), true);
+                    outline.contains(p) || outline.distance_to(p) <= tol
+                })
+        }
         ObjectKind::Room { shape, .. } => shape.contains(p) || shape.distance_to(p) <= tol,
         ObjectKind::Furniture { .. } => {
             let corners = object.kind.furniture_corners().unwrap_or_default();
@@ -102,13 +117,14 @@ fn hit(
     include_locked: bool,
     filter: impl Fn(&Object) -> bool,
 ) -> Option<ObjectId> {
+    let outlines = Outlines::new();
     doc.objects
         .iter()
         .rev()
         .filter(|o| filter(o))
         .filter(|o| include_locked || !o.locked)
         .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked))
-        .find(|o| hits(doc, o, p, tolerance))
+        .find(|o| hits(doc, &outlines, o, p, tolerance))
         .map(|o| o.id)
 }
 
@@ -120,12 +136,13 @@ pub fn hit_test_where(
     tolerance: f64,
     filter: impl Fn(&Object) -> bool,
 ) -> Option<ObjectId> {
+    let outlines = Outlines::new();
     doc.objects
         .iter()
         .rev()
         .filter(|o| filter(o))
         .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
-        .find(|o| hits(doc, o, p, tolerance))
+        .find(|o| hits(doc, &outlines, o, p, tolerance))
         .map(|o| o.id)
 }
 

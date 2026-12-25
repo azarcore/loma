@@ -217,6 +217,7 @@ pub fn build(doc: &Document) -> Scene {
     // Raised beds (outline and top height), so plants in them stand on the soil.
     let mut beds: Vec<(&loma_core::geometry::Shape, f64)> = Vec::new();
     let mut plants: Vec<&Object> = Vec::new();
+    let walls = loma_core::query::house_outlines(doc);
     for o in &doc.objects {
         if !doc.layer(o.layer).is_some_and(|l| l.visible) {
             continue;
@@ -298,7 +299,9 @@ pub fn build(doc: &Document) -> Scene {
                 continue;
             }
             ObjectKind::Wall { .. } => {
-                house::add_wall(&mut mb, doc, o);
+                if let Some(joined) = walls.get(&o.id) {
+                    house::add_wall(&mut mb, doc, o, joined);
+                }
                 Some((SurfaceKind::HouseWall, own_color(o, house::WALL_COLOR)))
             }
             ObjectKind::Room { shape, floor, .. } => house::add_floor(&mut mb, shape).map(|_| {
