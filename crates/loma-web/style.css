@@ -1377,22 +1377,51 @@ button.title-card {
   stroke-linecap: round;
 }
 
-/* plants */
-.plant-shadow {
-  fill: rgba(27, 42, 18, 0.32);
+/* plants: flat colour and one fine outline; trees read first */
+.plan-shadow {
+  fill: var(--plan-shadow);
+  stroke: none;
 }
 
-.obj.plant .canopy {
-  stroke: rgba(30, 60, 30, 0.35);
+.cat-tree,
+.cat-fruit-tree { --p-fill: var(--p-tree); --p-line: 1.6px; }
+.cat-shrub { --p-fill: var(--p-shrub); --p-line: 1.2px; }
+.cat-climber { --p-fill: var(--p-small); --p-line: 1.2px; }
+.cat-perennial,
+.cat-annual,
+.cat-vegetable,
+.cat-other { --p-fill: var(--p-small); --p-line: 0.8px; }
+.cat-herb { --p-fill: var(--p-herb); --p-line: 0.8px; }
+.sym-conifer { --p-fill: var(--p-conifer); --p-line: 1.6px; }
+
+.canopy {
+  fill: var(--p-fill);
+  stroke: var(--plan-ink);
+  stroke-width: var(--p-line);
 }
 
-.obj.plant .shine {
-  fill: rgba(255, 255, 255, 0.13);
+/* what grows under a tree stays visible */
+.cat-tree .canopy,
+.cat-fruit-tree .canopy,
+.sym-conifer .canopy {
+  fill-opacity: 0.78;
 }
 
-.obj.plant .marks {
+.marks {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.22);
+  stroke: var(--plan-ink);
+  stroke-width: calc(var(--p-line) / 2);
+  opacity: 0.6;
+}
+
+.cat-grass .marks {
+  stroke: var(--p-grass);
+  stroke-width: 1px;
+  opacity: 1;
+}
+
+.centre {
+  fill: var(--plan-ink);
 }
 
 /* labels and dimensions */

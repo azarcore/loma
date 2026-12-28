@@ -9,10 +9,13 @@ use leptos::prelude::*;
 use loma_core::geometry::Point;
 use loma_core::model::{Color, PlantCategory, PlantSymbol};
 use loma_editor::render::{RenderItem, RenderShape, color_css};
+use loma_editor::symbols::{PlantArt, plant_art};
 use loma_editor::tools::Preview;
 
 const HAIRLINE_PX: f64 = 1.25;
 const LABEL_PX: f64 = 12.0;
+/// Plants narrower than this on screen are drawn without their inner marks.
+const DETAIL_PX: f64 = 12.0;
 
 fn css(c: Option<Color>) -> String {
     c.map(color_css).unwrap_or_else(|| "none".to_string())
@@ -122,34 +125,6 @@ fn canopy_marks(center: Point, r: f64, symbol: PlantSymbol, category: PlantCateg
 pub fn defs() -> impl IntoView {
     view! {
         <defs>
-            // plants: lit from the top-left
-            <radialGradient id="pl-tree" cx="38%" cy="34%" r="70%">
-                <stop offset="0" stop-color="#a3d077" /><stop offset=".62" stop-color="#5f9b47" /><stop offset="1" stop-color="#3b7231" />
-            </radialGradient>
-            <radialGradient id="pl-conifer" cx="38%" cy="34%" r="70%">
-                <stop offset="0" stop-color="#6aa47c" /><stop offset="1" stop-color="#275a43" />
-            </radialGradient>
-            <radialGradient id="pl-shrub" cx="38%" cy="34%" r="70%">
-                <stop offset="0" stop-color="#b0da84" /><stop offset="1" stop-color="#5e9842" />
-            </radialGradient>
-            <radialGradient id="pl-bed-plant" cx="40%" cy="36%" r="70%">
-                <stop offset="0" stop-color="#9cc978" /><stop offset="1" stop-color="#5b8e45" />
-            </radialGradient>
-            <radialGradient id="pl-perennial" cx="40%" cy="36%" r="70%">
-                <stop offset="0" stop-color="#cbb6f0" /><stop offset="1" stop-color="#8669bf" />
-            </radialGradient>
-            <radialGradient id="pl-annual" cx="40%" cy="36%" r="70%">
-                <stop offset="0" stop-color="#f9b8a8" /><stop offset="1" stop-color="#df6f5a" />
-            </radialGradient>
-            <radialGradient id="pl-climber" cx="40%" cy="36%" r="70%">
-                <stop offset="0" stop-color="#f3bad6" /><stop offset="1" stop-color="#c9679a" />
-            </radialGradient>
-            <radialGradient id="pl-grass" cx="40%" cy="35%" r="70%">
-                <stop offset="0" stop-color="#ece09c" /><stop offset="1" stop-color="#b6a352" />
-            </radialGradient>
-            <radialGradient id="pl-herb" cx="40%" cy="35%" r="70%">
-                <stop offset="0" stop-color="#c9d8c0" /><stop offset="1" stop-color="#7f9878" />
-            </radialGradient>
             // surfaces
             <linearGradient id="m-lawn" x1="0" y1="0" x2="1" y2="1">
                 <stop offset="0" stop-color="#a2d070" /><stop offset="1" stop-color="#7db353" />
@@ -209,28 +184,30 @@ fn material(class: &str) -> Option<&'static str> {
     })
 }
 
-fn plant_paint(category: PlantCategory, symbol: PlantSymbol) -> &'static str {
-    match (category, symbol) {
-        (_, PlantSymbol::Conifer) => "url(#pl-conifer)",
-        (PlantCategory::Tree | PlantCategory::FruitTree, _) => "url(#pl-tree)",
-        (PlantCategory::Shrub, _) => "url(#pl-shrub)",
-        (PlantCategory::Grass, _) => "url(#pl-grass)",
-        (PlantCategory::Herb, _) => "url(#pl-herb)",
-        (PlantCategory::Perennial, _) => "url(#pl-perennial)",
-        (PlantCategory::Annual, _) => "url(#pl-annual)",
-        (PlantCategory::Climber, _) => "url(#pl-climber)",
-        _ => "url(#pl-bed-plant)",
-    }
-}
-
-/// Flower colour for plants that show blooms, if any.
-fn bloom(category: PlantCategory) -> Option<(&'static str, &'static str)> {
-    match category {
-        PlantCategory::Perennial => Some(("#ede4fb", "#b79de6")),
-        PlantCategory::Annual => Some(("#fde3dc", "#f29a86")),
-        PlantCategory::Climber => Some(("#fbe1ee", "#e597bf")),
-        _ => None,
-    }
+/// The strokes and fills of a plant's symbol; colours come from the
+/// `cat-…` / `sym-conifer` class around it. Without `detailed`, only its shape.
+fn plant_body(art: PlantArt, flower: Option<Color>, detailed: bool) -> impl IntoView {
+    let blades_only = art.outline.is_empty();
+    let outline = (!blades_only).then(|| {
+        view! {
+            <path d=art.outline class="canopy" vector-effect="non-scaling-stroke" stroke-linejoin="round" />
+        }
+    });
+    let marks = ((detailed || blades_only) && !art.marks.is_empty()).then(|| {
+        view! {
+            <path d=art.marks class="marks" vector-effect="non-scaling-stroke" stroke-linecap="round" />
+        }
+    });
+    let flowers = flower.filter(|_| detailed).map(|c| {
+        art.flowers
+            .into_iter()
+            .map(|p| view! { <circle cx=p.x cy=p.y r=art.flower_r fill=color_css(c) /> })
+            .collect_view()
+    });
+    let centre = (detailed && art.centre_r > 0.0).then(
+        || view! { <circle cx=art.centre.x cy=art.centre.y r=art.centre_r class="centre" /> },
+    );
+    view! { {outline}{marks}{flowers}{centre} }
 }
 
 /// One drawn object. `mm_per_px` converts screen sizes to world sizes.
@@ -289,43 +266,19 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
             r,
             symbol,
             category,
+            flower,
         } => {
-            let outline = canopy_path(center, r, symbol);
-            // soft shadow cast down-right; bigger canopies cast longer shadows
-            let shadow = canopy_path(
-                Point::new(center.x + r * 0.16, center.y + r * 0.22),
-                r,
-                symbol,
-            );
-            let blur = format!("filter: blur({:.0}px)", (r * 0.12).max(2.0 * mm_per_px));
-            let shine = canopy_path(
-                Point::new(center.x - r * 0.18, center.y - r * 0.2),
-                r * 0.5,
-                symbol,
-            );
-            let marks = canopy_marks(center, r, symbol, category);
-            let blooms = bloom(category).map(|(dark, light)| {
-                (0..9)
-                    .map(|i| {
-                        let a = i as f64 * 2.4 + center.x * 0.01;
-                        let rr = r * (0.2 + 0.55 * ((i * 37 % 10) as f64) / 10.0);
-                        let p = polar(center, rr, a);
-                        let fill = if i % 3 == 0 { light } else { dark };
-                        view! { <circle cx=p.x cy=p.y r=r * 0.13 fill=fill /> }
-                    })
-                    .collect_view()
+            let art = plant_art(center, r, symbol, category);
+            let conifer = symbol == PlantSymbol::Conifer;
+            let tall =
+                conifer || matches!(category, PlantCategory::Tree | PlantCategory::FruitTree);
+            let shadow = tall.then(|| {
+                let shift = format!("translate({:.1} {:.1})", r * 0.10, r * 0.12);
+                view! { <path d=art.outline.clone() transform=shift class="plan-shadow" /> }
             });
-            view! {
-                <g class=format!("{class} {}", symbol_class(symbol))>
-                    <path d=shadow class="plant-shadow" style=blur />
-                    <path d=outline fill=plant_paint(category, symbol) class="canopy" stroke-width="1"
-                        vector-effect="non-scaling-stroke" stroke-linejoin="round" />
-                    <path d=shine class="shine" />
-                    <path d=marks class="marks" stroke-width="1" vector-effect="non-scaling-stroke" />
-                    {blooms}
-                </g>
-            }
-            .into_any()
+            let detailed = 2.0 * r / mm_per_px >= DETAIL_PX;
+            let class = format!("{class} {}", plant_class(symbol, category));
+            view! { <g class=class>{shadow}{plant_body(art, flower, detailed)}</g> }.into_any()
         }
         RenderShape::Line { from, to } => view! {
             <line x1=from.x y1=from.y x2=to.x y2=to.y class=class stroke-width=HAIRLINE_PX
@@ -360,6 +313,16 @@ fn symbol_class(s: PlantSymbol) -> &'static str {
         PlantSymbol::Star => "sym-star",
         PlantSymbol::Conifer => "sym-conifer",
     }
+}
+
+/// The classes that colour a plant's symbol.
+fn plant_class(symbol: PlantSymbol, category: PlantCategory) -> String {
+    let conifer = if symbol == PlantSymbol::Conifer {
+        " sym-conifer"
+    } else {
+        ""
+    };
+    format!("cat-{}{conifer}", category_key(category))
 }
 
 /// Outline used for selection highlights and drawing previews.

@@ -17,6 +17,7 @@ pub struct PlantArt {
     /// Where touches of flower (or fruit) colour go.
     pub flowers: Vec<Point>,
     pub flower_r: f64,
+    pub centre: Point,
     /// Radius of the centre mark; 0 = none.
     pub centre_r: f64,
 }
@@ -208,6 +209,7 @@ pub fn plant_art(center: Point, r: f64, symbol: PlantSymbol, category: PlantCate
         marks,
         flowers,
         flower_r: r * flower_r,
+        centre: center,
         centre_r: r * centre_r,
     };
     let none = String::new;
