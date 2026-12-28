@@ -20,6 +20,8 @@ pub enum RenderShape {
         r: f64,
         symbol: PlantSymbol,
         category: PlantCategory,
+        /// Flower or fruit colour, from the catalog; `None` = shows none.
+        flower: Option<Color>,
     },
     Line {
         from: Point,
@@ -210,12 +212,14 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
             spread,
             symbol,
             category,
+            catalog_id,
             ..
         } => RenderShape::Plant {
             center: *position,
             r: spread / 2.0,
             symbol: *symbol,
             category: *category,
+            flower: crate::catalog::flower_colour(catalog_id.as_deref(), *category),
         },
         ObjectKind::Sensor { position, .. } => RenderShape::Path {
             d: kurbo::Shape::to_path(
@@ -582,7 +586,8 @@ mod tests {
                 center: Point::new(1000., 1000.),
                 r: 300.,
                 symbol: PlantSymbol::Round,
-                category: PlantCategory::Shrub
+                category: PlantCategory::Shrub,
+                flower: None,
             }
         );
         assert_eq!(it.class, "plant");
