@@ -131,6 +131,7 @@ pub mod search;
 pub mod sensors;
 pub mod state;
 pub mod sunmap;
+pub mod symbols;
 pub mod templates;
 pub mod timezones;
 pub mod tools;
