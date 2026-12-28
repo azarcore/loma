@@ -1,6 +1,6 @@
-//! How the plan is drawn: a landscape architect's planting plan on vellum.
-//! Plants are canopy symbols, surfaces carry textures, the plot boundary is a
-//! property line. Everything here is world-space SVG (millimetres).
+//! How the plan is drawn: a landscape architect's plan in soft colours and
+//! fine lines. Plants are symbols by type, grounds are pale and quiet, the
+//! plot boundary is a property line. Everything here is world-space SVG (millimetres).
 
 use std::f64::consts::TAU;
 use std::fmt::Write as _;
@@ -121,65 +121,50 @@ fn canopy_marks(center: Point, r: f64, symbol: PlantSymbol, category: PlantCateg
     d
 }
 
-/// Gradients, materials and shadows shared by the plan (world millimetres).
+/// The ground patterns shared by the plan (world millimetres).
 pub fn defs() -> impl IntoView {
     view! {
         <defs>
-            // surfaces
-            <linearGradient id="m-lawn" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#a2d070" /><stop offset="1" stop-color="#7db353" />
-            </linearGradient>
-            <pattern id="m-mow" width="1600" height="1600" patternUnits="userSpaceOnUse" patternTransform="rotate(-20)">
-                <rect width="800" height="1600" fill="rgba(255,255,255,0.11)" />
+            // grounds, in the plan's own colours (see style.css)
+            <pattern id="m-soil" width="600" height="600" patternUnits="userSpaceOnUse">
+                <rect width="600" height="600" fill="var(--g-soil)" />
+                <circle cx="90" cy="130" r="10" fill="var(--g-soil-dot)" />
+                <circle cx="350" cy="60" r="10" fill="var(--g-soil-dot)" />
+                <circle cx="500" cy="310" r="10" fill="var(--g-soil-dot)" />
+                <circle cx="210" cy="390" r="10" fill="var(--g-soil-dot)" />
+                <circle cx="420" cy="530" r="10" fill="var(--g-soil-dot)" />
             </pattern>
-            <pattern id="m-mulch" width="500" height="500" patternUnits="userSpaceOnUse">
-                <rect width="500" height="500" fill="#6e4b35" />
-                <path d="M60 100l90 25M300 70l75-38M170 280l100 12M380 330l38 62M70 420l76-25M280 450l88 10M440 160l-34 60"
-                    stroke="#4f3526" stroke-width="30" stroke-linecap="round" />
-                <path d="M120 190l50 12M350 210l38-25M30 320l50 0M230 380l40 22" stroke="#8a654b" stroke-width="24"
-                    stroke-linecap="round" />
+            <pattern id="m-paving" width="1200" height="800" patternUnits="userSpaceOnUse">
+                <rect width="1200" height="800" fill="var(--g-paving)" />
+                <path d="M0 0H1200M0 400H1200M0 800H1200M0 0V400M600 0V400M1200 0V400M300 400V800M900 400V800"
+                    fill="none" stroke="var(--g-joint)" stroke-width="12" />
             </pattern>
-            <pattern id="m-stone" width="1200" height="800" patternUnits="userSpaceOnUse">
-                <rect width="1200" height="800" fill="#e2dbce" />
-                <rect x="20" y="20" width="560" height="360" rx="14" fill="#e9e3d7" />
-                <rect x="620" y="20" width="560" height="360" rx="14" fill="#ddd5c6" />
-                <rect x="320" y="420" width="560" height="360" rx="14" fill="#e6dfd2" />
-                <rect x="-280" y="420" width="560" height="360" rx="14" fill="#d9d1c1" />
-                <rect x="920" y="420" width="560" height="360" rx="14" fill="#d9d1c1" />
+            <pattern id="m-gravel" width="500" height="500" patternUnits="userSpaceOnUse">
+                <rect width="500" height="500" fill="var(--g-gravel)" />
+                <circle cx="60" cy="80" r="16" fill="var(--g-gravel-dot)" />
+                <circle cx="280" cy="50" r="16" fill="var(--g-gravel-dot)" />
+                <circle cx="430" cy="200" r="16" fill="var(--g-gravel-dot)" />
+                <circle cx="170" cy="250" r="16" fill="var(--g-gravel-dot)" />
+                <circle cx="80" cy="420" r="16" fill="var(--g-gravel-dot)" />
+                <circle cx="340" cy="400" r="16" fill="var(--g-gravel-dot)" />
             </pattern>
-            <pattern id="m-gravel" width="420" height="420" patternUnits="userSpaceOnUse">
-                <rect width="420" height="420" fill="#e8e0cd" />
-                <circle cx="50" cy="70" r="26" fill="#cfc4ac" /><circle cx="240" cy="40" r="20" fill="#d8ceb8" />
-                <circle cx="350" cy="210" r="28" fill="#c9bea4" /><circle cx="160" cy="260" r="22" fill="#d4c9b2" />
-                <circle cx="70" cy="370" r="18" fill="#cbbfa6" /><circle cx="300" cy="350" r="24" fill="#d6ccb6" />
+            <pattern id="m-shed" width="400" height="200" patternUnits="userSpaceOnUse">
+                <rect width="400" height="200" fill="var(--g-shed)" />
+                <path d="M0 100H400" stroke="var(--g-joint)" stroke-width="12" />
             </pattern>
-            <radialGradient id="m-water" cx="45%" cy="40%" r="65%">
-                <stop offset="0" stop-color="#86cbe0" /><stop offset=".7" stop-color="#4396b8" /><stop offset="1" stop-color="#2c7495" />
-            </radialGradient>
-            <pattern id="m-roof" width="400" height="200" patternUnits="userSpaceOnUse">
-                <rect width="400" height="200" fill="#a9784f" />
-                <path d="M0 100H400" stroke="#8a5f3e" stroke-width="22" />
-                <path d="M100 0V100M300 100V200" stroke="#94683f" stroke-width="10" />
-            </pattern>
-            <pattern id="m-other" width="400" height="400" patternUnits="userSpaceOnUse">
-                <rect width="400" height="400" fill="#d6d6c8" />
-            </pattern>
-            <filter id="lift" x="-10%" y="-10%" width="120%" height="130%">
-                <feDropShadow dx="0" dy="40" stdDeviation="40" flood-color="#1b2a12" flood-opacity="0.18" />
-            </filter>
         </defs>
     }
 }
 
 fn material(class: &str) -> Option<&'static str> {
     Some(match class {
-        "lawn" => "url(#m-lawn)",
-        "bed" => "url(#m-mulch)",
-        "paving" => "url(#m-stone)",
+        "lawn" => "var(--g-lawn)",
+        "bed" => "url(#m-soil)",
+        "paving" => "url(#m-paving)",
         "gravel" => "url(#m-gravel)",
-        "water" => "url(#m-water)",
-        "structure" => "url(#m-roof)",
-        "area" => "url(#m-other)",
+        "water" => "var(--g-water)",
+        "structure" => "url(#m-shed)",
+        "area" => "var(--g-other)",
         _ => return None,
     })
 }
@@ -226,9 +211,16 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
         RenderShape::Path { d, closed } => match it.stroke_width {
             // paths, fences, walls, hedges: a darker edge under a lighter body
             Some(w) => {
-                let inner = (w - 4.0 * mm_per_px).max(w * 0.5);
+                let inner = (w - 3.0 * mm_per_px).max(w * 0.5);
+                let shadow = (it.class == "hedge").then(|| {
+                    view! {
+                        <path d=d.clone() transform="translate(80 80)" fill="none" class="plan-shadow-line"
+                            stroke-width=w stroke-linecap="round" stroke-linejoin="round" />
+                    }
+                });
                 view! {
                     <g class=class>
+                        {shadow}
                         <path d=d.clone() fill="none" class="edge" stroke-width=w stroke-linecap="round"
                             stroke-linejoin="round" />
                         <path d=d.clone() fill="none" class="body" stroke-width=inner stroke-linecap="round"
@@ -243,17 +235,28 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
                 let paint = material(it.class)
                     .map(str::to_string)
                     .unwrap_or_else(|| css(it.fill));
-                let mow =
-                    (it.class == "lawn").then(|| view! { <path d=d.clone() fill="url(#m-mow)" /> });
-                let lift = matches!(
-                    it.class,
-                    "lawn" | "bed" | "paving" | "gravel" | "structure" | "area"
-                );
+                let shadow = (it.class == "structure").then(|| {
+                    view! { <path d=d.clone() transform="translate(120 120)" class="plan-shadow" /> }
+                });
+                // water: one thin line following the edge, drawn as two wide
+                // strokes of which only the inside shows
+                let shore = (it.class == "water").then(|| {
+                    let id = format!("w-{}", it.id.0);
+                    let inside = format!("url(#{id})");
+                    view! {
+                        <clipPath id=id><path d=d.clone() /></clipPath>
+                        <g clip-path=inside fill="none" stroke-linejoin="round">
+                            <path d=d.clone() stroke="var(--g-water-line)" stroke-width="260" />
+                            <path d=d.clone() stroke="var(--g-water)" stroke-width="220" />
+                        </g>
+                    }
+                });
                 view! {
                     <g class=class>
-                        <path d=d.clone() class="surface" fill=paint filter=lift.then_some("url(#lift)")
+                        {shadow}
+                        <path d=d.clone() class="surface" fill=paint
                             fill-rule=if closed { "nonzero" } else { "evenodd" } />
-                        {mow}
+                        {shore}
                         <path d=d fill="none" class="rim" stroke-width=HAIRLINE_PX vector-effect="non-scaling-stroke"
                             stroke-linejoin="round" />
                     </g>

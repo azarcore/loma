@@ -33,6 +33,9 @@ fn wobble(seed: f64, i: usize) -> f64 {
     x.abs()
 }
 
+/// The widest a touch of flower or fruit gets (radius, mm).
+const FLOWER_MAX: f64 = 24.0;
+
 /// How the outline runs from one notch to the next.
 #[derive(Clone, Copy, PartialEq)]
 enum Edge {
@@ -68,7 +71,10 @@ impl Crown {
     /// The plant's own symbol varies the outline inside its type.
     fn varied(mut self, symbol: PlantSymbol) -> Crown {
         match symbol {
-            PlantSymbol::Leafy => self.lobes = self.lobes.saturating_sub(3).max(5),
+            PlantSymbol::Leafy => {
+                self.lobes = (self.lobes * 2 / 3).max(5);
+                self.edge = Edge::Leaf;
+            }
             PlantSymbol::Spiky => self.edge = Edge::Pointed,
             PlantSymbol::Star => self.inner *= 0.85,
             PlantSymbol::Round | PlantSymbol::Conifer => {}
@@ -78,17 +84,22 @@ impl Crown {
 
     fn path(self, center: Point, r: f64, seed: f64, start: f64) -> String {
         let step = TAU / self.lobes as f64;
+        // lobes of uneven width and depth: grown, not stamped
+        let angle = |i: usize| {
+            let shift = (wobble(seed, 100 + i % self.lobes) - 0.5) * 0.45;
+            start + (i as f64 + shift) * step
+        };
         let notch = |i: usize| {
-            let i = i % self.lobes;
-            let depth = self.inner - self.uneven * wobble(seed, 40 + i);
-            polar(center, r * depth, start + i as f64 * step)
+            let depth = self.inner - self.uneven * wobble(seed, 40 + i % self.lobes);
+            polar(center, r * depth, angle(i))
         };
         let mut d = String::new();
         let p = notch(0);
         let _ = write!(d, "M{:.1} {:.1}", p.x, p.y);
         for i in 0..self.lobes {
-            let mid = start + (i as f64 + 0.5) * step;
-            let reach = 0.96 + 0.08 * wobble(seed, 70 + i);
+            let (from, to) = (angle(i), angle(i + 1));
+            let (mid, step) = ((from + to) / 2.0, to - from);
+            let reach = 1.02 - 0.12 * wobble(seed, 70 + i);
             let p = notch(i + 1);
             match self.edge {
                 Edge::Round => {
@@ -126,7 +137,7 @@ fn line(d: &mut String, a: Point, b: Point) {
     let _ = write!(d, "M{:.1} {:.1}L{:.1} {:.1}", a.x, a.y, b.x, b.y);
 }
 
-/// Straight strokes from the centre, one through the middle of each lobe.
+/// Straight strokes from the centre, one per leaf.
 fn spokes(center: Point, r: f64, n: usize, reach: f64, start: f64) -> String {
     let mut d = String::new();
     for i in 0..n {
@@ -136,33 +147,79 @@ fn spokes(center: Point, r: f64, n: usize, reach: f64, start: f64) -> String {
     d
 }
 
-/// A tree's branches, each forking once.
+/// Foliage: short curved strokes pointing outwards, in rings, as a pen would
+/// hint at leaves.
+fn foliage(center: Point, r: f64, seed: f64, start: f64, rings: &[(usize, f64, f64)]) -> String {
+    let mut d = String::new();
+    let mut k = 200;
+    for &(n, from, to) in rings {
+        for i in 0..n {
+            k += 3;
+            let a = start + (i as f64 + 0.7 * wobble(seed, k)) / n as f64 * TAU + from;
+            let near = from + 0.10 * wobble(seed, k + 1);
+            let far = to - 0.14 * wobble(seed, k + 2);
+            let bend = if (i + n) % 2 == 0 { 0.16 } else { -0.16 };
+            let (p, q) = (polar(center, r * near, a), polar(center, r * far, a));
+            let c = polar(center, r * (near + far) / 2.0, a + bend);
+            let _ = write!(
+                d,
+                "M{:.1} {:.1}Q{:.1} {:.1} {:.1} {:.1}",
+                p.x, p.y, c.x, c.y, q.x, q.y
+            );
+        }
+    }
+    d
+}
+
+/// Clumps inside a shrub: small open bulges, like its edge seen from above.
+fn clumps(center: Point, r: f64, seed: f64, start: f64) -> String {
+    let mut d = String::new();
+    for (n, ring, k) in [(7, 0.62, 300), (4, 0.3, 340)] {
+        for i in 0..n {
+            let a = start + (i as f64 + 0.6 * wobble(seed, k + i)) / n as f64 * TAU;
+            let at = polar(center, r * (ring + 0.08 * wobble(seed, k + 10 + i)), a);
+            let size = r * (0.13 + 0.05 * wobble(seed, k + 20 + i));
+            let (p, q) = (polar(at, size, a - 1.5), polar(at, size, a + 1.5));
+            let c = polar(at, size * 1.7, a);
+            let _ = write!(
+                d,
+                "M{:.1} {:.1}Q{:.1} {:.1} {:.1} {:.1}",
+                p.x, p.y, c.x, c.y, q.x, q.y
+            );
+        }
+    }
+    d
+}
+
+/// A tree's branches: thin limbs from the trunk, each forking twice.
 fn branches(center: Point, r: f64, seed: f64, start: f64) -> String {
-    let n = 7;
+    let n = 8;
     let mut d = String::new();
     for i in 0..n {
-        let a = start + (i as f64 + 0.35 * wobble(seed, 10 + i)) / n as f64 * TAU;
-        let len = r * (0.45 + 0.25 * wobble(seed, 20 + i));
-        let fork = polar(center, len * 0.55, a);
+        let a = start + (i as f64 + 0.4 * wobble(seed, 10 + i)) / n as f64 * TAU;
+        let len = r * (0.68 + 0.2 * wobble(seed, 20 + i));
         line(&mut d, center, polar(center, len, a));
-        let side = if i % 2 == 0 { 0.7 } else { -0.7 };
-        line(&mut d, fork, polar(fork, len * 0.38, a + side));
+        let turn = if i % 2 == 0 { 0.6 } else { -0.6 };
+        for (at, size, side) in [(0.42, 0.36, turn), (0.66, 0.26, -turn)] {
+            let fork = polar(center, len * at, a);
+            line(&mut d, fork, polar(fork, len * size, a + side));
+        }
     }
     d
 }
 
 /// A grass seen from above: curved blades from the centre.
 fn blades(center: Point, r: f64, seed: f64, start: f64) -> String {
-    let n = 18;
+    let n = 30;
     let mut d = String::new();
     for i in 0..n {
         let a = start + (i as f64 + 0.5 * wobble(seed, 10 + i)) / n as f64 * TAU;
         let len = if i % 3 == 0 {
             1.0
         } else {
-            0.7 + 0.25 * wobble(seed, 30 + i)
+            0.6 + 0.35 * wobble(seed, 30 + i)
         };
-        let bend = if i % 2 == 0 { 0.28 } else { -0.28 };
+        let bend = 0.12 + 0.2 * wobble(seed, 80 + i);
         let c = polar(center, r * len * 0.6, a - bend);
         let tip = polar(center, r * len, a);
         let _ = write!(
@@ -196,9 +253,9 @@ pub fn plant_art(center: Point, r: f64, symbol: PlantSymbol, category: PlantCate
     let touches = |n: usize, from: f64, to: f64| -> Vec<Point> {
         (0..n)
             .map(|i| {
-                let share = (i as f64 + 0.5) / n as f64;
-                // the golden angle spreads any number of them evenly
-                let a = start + i as f64 * 2.4;
+                // the golden angle spreads any number of them, a nudge loosens them
+                let share = ((i as f64 + wobble(seed, 400 + i)) / n as f64).sqrt();
+                let a = start + i as f64 * 2.4 + 0.5 * wobble(seed, 430 + i);
                 polar(center, r * (from + (to - from) * share), a)
             })
             .collect()
@@ -208,7 +265,8 @@ pub fn plant_art(center: Point, r: f64, symbol: PlantSymbol, category: PlantCate
         outline,
         marks,
         flowers,
-        flower_r: r * flower_r,
+        // blooms don't grow with the plant: a big rose has more, not bigger
+        flower_r: (r * flower_r).min(FLOWER_MAX),
         centre: center,
         centre_r: r * centre_r,
     };
@@ -217,76 +275,109 @@ pub fn plant_art(center: Point, r: f64, symbol: PlantSymbol, category: PlantCate
         let c = Crown::new(20, 0.86, Edge::Pointed).path(center, r, seed, start);
         return art(c, spokes(center, r, 20, 0.8, start), vec![], 0.0, 0.05);
     }
+    let leafy = symbol == PlantSymbol::Leafy;
+    let leaves = |rings: &[(usize, f64, f64)]| foliage(center, r, seed, start, rings);
     match category {
         C::Tree | C::FruitTree => {
             let fruit = if category == C::FruitTree {
-                touches(5, 0.4, 0.75)
+                touches(14, 0.25, 0.88)
             } else {
                 vec![]
             };
+            let c = Crown {
+                uneven: 0.05,
+                ..Crown::new(22, 0.93, Edge::Round)
+            };
+            // a tree's crown stays rounded whatever its symbol
+            let edge = if leafy {
+                Edge::Round
+            } else {
+                c.varied(symbol).edge
+            };
+            let c = Crown {
+                edge,
+                ..c.varied(symbol)
+            };
             art(
-                crown(Crown::new(16, 0.92, Edge::Round)),
+                c.path(center, r, seed, start),
                 branches(center, r, seed, start),
                 fruit,
-                0.055,
-                0.05,
+                0.03,
+                0.035,
             )
         }
         C::Shrub => art(
-            crown(Crown::new(8, 0.84, Edge::Round)),
-            none(),
-            touches(4, 0.25, 0.7),
-            0.1,
+            crown(Crown {
+                uneven: 0.07,
+                ..Crown::new(14, 0.89, Edge::Round)
+            }),
+            if symbol == PlantSymbol::Spiky {
+                leaves(&[(9, 0.1, 0.5), (15, 0.4, 0.85)])
+            } else {
+                clumps(center, r, seed, start)
+            },
+            touches(18, 0.1, 0.88),
             0.05,
+            0.03,
         ),
         C::Perennial => art(
-            crown(Crown::new(6, 0.8, Edge::Round)),
-            none(),
-            touches(5, 0.3, 0.7),
-            0.12,
-            0.06,
+            crown(Crown {
+                uneven: 0.1,
+                ..Crown::new(13, 0.86, Edge::Round)
+            }),
+            leaves(if leafy {
+                &[(9, 0.12, 0.78)]
+            } else {
+                &[(6, 0.1, 0.45), (11, 0.45, 0.85)]
+            }),
+            touches(12, 0.1, 0.85),
+            0.055,
+            0.0,
         ),
         C::Annual => art(
-            crown(Crown::new(5, 0.55, Edge::Round)),
-            none(),
-            touches(3, 0.3, 0.55),
-            0.14,
-            0.06,
+            crown(Crown {
+                uneven: 0.08,
+                ..Crown::new(9, 0.68, Edge::Leaf)
+            }),
+            leaves(&[(9, 0.15, 0.65)]),
+            touches(8, 0.1, 0.7),
+            0.08,
+            0.0,
         ),
         C::Grass => art(none(), blades(center, r, seed, start), vec![], 0.0, 0.0),
-        C::Climber => {
-            let c = Crown {
+        C::Climber => art(
+            crown(Crown {
                 uneven: 0.25,
-                ..Crown::new(9, 0.85, Edge::Round)
-            };
-            art(
-                crown(c),
-                stem(center, r, start),
-                touches(4, 0.35, 0.7),
-                0.09,
-                0.0,
-            )
-        }
+                ..Crown::new(12, 0.88, Edge::Round)
+            }),
+            stem(center, r, start),
+            touches(9, 0.3, 0.85),
+            0.045,
+            0.0,
+        ),
         C::Vegetable => art(
             crown(Crown::new(6, 0.4, Edge::Leaf)),
             spokes(center, r, 6, 0.7, start),
             vec![],
             0.0,
-            0.06,
+            0.0,
         ),
         C::Herb => art(
             crown(Crown::new(9, 0.5, Edge::Leaf)),
             spokes(center, r, 9, 0.6, start),
             vec![],
             0.0,
-            0.06,
+            0.0,
         ),
         C::Other => art(
-            crown(Crown::new(7, 0.85, Edge::Round)),
+            crown(Crown {
+                uneven: 0.05,
+                ..Crown::new(11, 0.9, Edge::Round)
+            }),
             none(),
             vec![],
             0.0,
-            0.05,
+            0.04,
         ),
     }
 }

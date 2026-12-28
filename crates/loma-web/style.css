@@ -1313,68 +1313,66 @@ button.title-card {
 }
 
 .obj .rim {
-  stroke: rgba(30, 45, 30, 0.22);
-}
-
-.obj.water .rim {
-  stroke: #cfc7b5;
-  stroke-width: 7px;
+  stroke: var(--plan-ink);
+  stroke-width: 1px;
+  stroke-opacity: 0.55;
 }
 
 .obj.structure .rim {
-  stroke: #6d4a30;
-  stroke-width: 2px;
+  stroke-width: 1.6px;
+  stroke-opacity: 1;
 }
 
 /* paths, fences, walls, hedges */
 .obj.path .edge {
-  stroke: #d6c59f;
+  stroke: color-mix(in srgb, var(--plan-ink) 55%, var(--g-path));
 }
 
 .obj.path .body {
-  stroke: #efe4c9;
+  stroke: var(--g-path);
 }
 
 .obj.path .detail,
-.obj.wall .detail {
+.obj.wall .detail,
+.obj.fence .body {
   stroke: none;
 }
 
+/* a fence: a thin line with a post every so often */
 .obj.fence .edge {
-  stroke: #6e4b30;
-}
-
-.obj.fence .body {
-  stroke: #a37a52;
+  stroke: var(--plan-ink);
 }
 
 .obj.fence .detail {
-  stroke: #6e4b30;
+  stroke: var(--plan-ink);
   stroke-dasharray: 2 1200;
-  stroke-width: 160;
+  stroke-width: 100;
+  stroke-linecap: square;
 }
 
-.obj.wall .edge {
-  stroke: #8d877b;
-}
-
+/* solid like the house's walls, but lighter */
+.obj.wall .edge,
 .obj.wall .body {
-  stroke: #bfb9ad;
+  stroke: color-mix(in srgb, var(--house-ink) 60%, var(--plot));
 }
 
 .obj.hedge .edge {
-  stroke: #2f6a3a;
-  filter: drop-shadow(60px 80px 50px rgba(27, 42, 18, 0.3));
+  stroke: var(--plan-ink);
 }
 
 .obj.hedge .body {
-  stroke: #4e8f4c;
+  stroke: var(--p-shrub);
 }
 
 .obj.hedge .detail {
-  stroke: #6fae5f;
+  stroke: var(--plan-ink);
   stroke-dasharray: 1 260;
-  stroke-linecap: round;
+  stroke-width: 50;
+  stroke-opacity: 0.5;
+}
+
+.plan-shadow-line {
+  stroke: var(--plan-shadow);
 }
 
 /* plants: flat colour and one fine outline; trees read first */
@@ -1410,8 +1408,8 @@ button.title-card {
 .marks {
   fill: none;
   stroke: var(--plan-ink);
-  stroke-width: calc(var(--p-line) / 2);
-  opacity: 0.6;
+  stroke-width: max(0.6px, calc(var(--p-line) / 2));
+  opacity: 0.5;
 }
 
 .cat-grass .marks {
@@ -3439,6 +3437,14 @@ svg.plan[data-theme="light"] {
 
 :root[data-theme="dark"] {
   --house-ink: #d4d8cf;
+}
+
+/* the house keeps its own line strengths */
+.obj.room .rim,
+.obj.opening .rim,
+.obj.furniture .rim,
+.obj.furniture-marks .rim {
+  stroke-opacity: 1;
 }
 
 .obj.house-wall .surface {

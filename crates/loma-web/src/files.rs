@@ -136,6 +136,7 @@ pub fn plan_svg(world: kurbo::Rect, size_mm: Option<(f64, f64)>) -> Option<(Stri
         ".snap",
         ".marquee",
         ".selection",
+        ".handles",
         ".trace-photo",
     ] {
         if let Ok(nodes) = svg.query_selector_all(selector) {
