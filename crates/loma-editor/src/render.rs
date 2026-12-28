@@ -152,6 +152,29 @@ pub fn color_css(c: Color) -> String {
     )
 }
 
+/// Give every id in an SVG, and every `url(#…)` that uses one, a suffix. A
+/// printed copy sits in the same page as the live plan: with the same ids it
+/// would borrow the live plan's patterns, and so its dark colours.
+pub fn scope_ids(svg: &str, suffix: &str) -> String {
+    let after = |text: String, start: &str, end: char| {
+        let mut out = String::with_capacity(text.len() + 256);
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(start) {
+            let from = at + start.len();
+            let Some(len) = rest[from..].find(end) else {
+                break;
+            };
+            out.push_str(&rest[..from + len]);
+            out.push_str(suffix);
+            rest = &rest[from + len..];
+        }
+        out.push_str(rest);
+        out
+    };
+    let ids = after(svg.to_string(), " id=\"", '"');
+    after(ids, "url(#", ')')
+}
+
 /// Outline of an object as drawn in move previews.
 pub fn outline(kind: &ObjectKind) -> RenderShape {
     match kind {
@@ -530,6 +553,18 @@ mod tests {
         let it = &scene(&d, &[id])[0];
         assert!(it.selected);
         assert_eq!(it.fill, Some(Color(1, 2, 3, 255)));
+    }
+
+    #[test]
+    fn scope_ids_renames_ids_and_their_uses() {
+        let s = scope_ids(
+            r##"<pattern id="m-soil"/><path fill="url(#m-soil)" class="id"/>"##,
+            "-out",
+        );
+        assert_eq!(
+            s,
+            r##"<pattern id="m-soil-out"/><path fill="url(#m-soil-out)" class="id"/>"##
+        );
     }
 
     #[test]

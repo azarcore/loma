@@ -3,10 +3,11 @@
    else floats above it on white cards. Green marks interface state and
    selection. */
 
-:root {
+:root,
+svg.plan[data-theme="light"] {
   --desk: #eceee7; /* the table the plan sits on */
   --dot: #c9cfc2;
-  --plot: #f7f8f2; /* inside the property boundary */
+  --plot: #fafaf6; /* inside the property boundary */
   --plot-edge: #b6beae;
   --card: #ffffff;
   --card-shadow: 0 1px 2px rgba(20, 32, 22, 0.06), 0 10px 30px rgba(20, 32, 22, 0.1);
@@ -26,7 +27,27 @@
   --error: #b3261e;
   --watch: #d98e04;
   --sick: #c8372d;
-  --plan-filter: none;
+  /* the plan: ink, grounds (g) and plants (p) */
+  --plan-ink: #3f4a42;
+  --plan-shadow: rgba(40, 50, 42, 0.14);
+  --g-soil: #e4dacd;
+  --g-soil-dot: #c4b4a0;
+  --g-lawn: #dce6cc;
+  --g-paving: #ece8e0;
+  --g-joint: #cfc8bb;
+  --g-gravel: #efe9dc;
+  --g-gravel-dot: #cfc5b0;
+  --g-water: #cfe2ea;
+  --g-water-line: #8fb4c4;
+  --g-other: #e6e6dc;
+  --g-shed: #e0d6c8;
+  --g-path: #f1ebdd;
+  --p-tree: #a9c196;
+  --p-conifer: #93af9b;
+  --p-shrub: #b8cca2;
+  --p-small: #c6d6b2;
+  --p-grass: #a79b5e;
+  --p-herb: #c3cdbb;
   --font: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light;
 }
@@ -35,7 +56,7 @@
   :root:not([data-theme="light"]) {
     --desk: #121714;
     --dot: #2a332d;
-    --plot: #1a201c;
+    --plot: #1e2321;
     --plot-edge: #3b463f;
     --card: #1d2420;
     --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -45,7 +66,6 @@
     --muted: #94a298;
     --hover: rgba(230, 236, 228, 0.07);
     --accent: #5cc08a;
-  --guide: #ff7a63;
     --guide: #ff7a63;
     --accent-strong: #7bd3a2;
     --accent-tint: #1f3a2b;
@@ -54,7 +74,26 @@
     --tag: #e6ece4;
     --tag-ink: #121714;
     --error: #ff8a80;
-    --plan-filter: brightness(0.9) saturate(0.95);
+    --plan-ink: #a9b3ab;
+    --plan-shadow: rgba(0, 0, 0, 0.35);
+    --g-soil: #3a342e;
+    --g-soil-dot: #544b42;
+    --g-lawn: #2c3a2c;
+    --g-paving: #383a38;
+    --g-joint: #4c4f4c;
+    --g-gravel: #403c34;
+    --g-gravel-dot: #5a5448;
+    --g-water: #263c47;
+    --g-water-line: #4a6b7a;
+    --g-other: #343834;
+    --g-shed: #45403a;
+    --g-path: #44423c;
+    --p-tree: #4c6a4a;
+    --p-conifer: #3f5f52;
+    --p-shrub: #587553;
+    --p-small: #5f7b57;
+    --p-grass: #b5a96c;
+    --p-herb: #66776a;
     color-scheme: dark;
   }
 }
@@ -62,7 +101,7 @@
 :root[data-theme="dark"] {
   --desk: #121714;
   --dot: #2a332d;
-  --plot: #1a201c;
+  --plot: #1e2321;
   --plot-edge: #3b463f;
   --card: #1d2420;
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -72,6 +111,7 @@
   --muted: #94a298;
   --hover: rgba(230, 236, 228, 0.07);
   --accent: #5cc08a;
+  --guide: #ff7a63;
   --accent-strong: #7bd3a2;
   --accent-tint: #1f3a2b;
   --plant-tint: #2c2540;
@@ -79,7 +119,26 @@
   --tag: #e6ece4;
   --tag-ink: #121714;
   --error: #ff8a80;
-  --plan-filter: brightness(0.9) saturate(0.95);
+  --plan-ink: #a9b3ab;
+  --plan-shadow: rgba(0, 0, 0, 0.35);
+  --g-soil: #3a342e;
+  --g-soil-dot: #544b42;
+  --g-lawn: #2c3a2c;
+  --g-paving: #383a38;
+  --g-joint: #4c4f4c;
+  --g-gravel: #403c34;
+  --g-gravel-dot: #5a5448;
+  --g-water: #263c47;
+  --g-water-line: #4a6b7a;
+  --g-other: #343834;
+  --g-shed: #45403a;
+  --g-path: #44423c;
+  --p-tree: #4c6a4a;
+  --p-conifer: #3f5f52;
+  --p-shrub: #587553;
+  --p-small: #5f7b57;
+  --p-grass: #b5a96c;
+  --p-herb: #66776a;
   color-scheme: dark;
 }
 
@@ -1241,10 +1300,6 @@ button.title-card {
 
 .grid-dot {
   fill: var(--dot);
-}
-
-.plan-content {
-  filter: var(--plan-filter);
 }
 
 /* plot: the sheet of ground inside the boundary */
@@ -3342,7 +3397,8 @@ button.title-card {
 
 /* the house: solid walls, floors tinted by finish, doors, windows, furniture;
    walls and door/window marks use the plan's ink so they read in both themes */
-:root {
+:root,
+svg.plan[data-theme="light"] {
   --house-ink: #3a3c38;
 }
 

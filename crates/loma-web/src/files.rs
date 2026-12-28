@@ -173,7 +173,7 @@ pub fn plan_svg(world: kurbo::Rect, size_mm: Option<(f64, f64)>) -> Option<(Stri
     style.set_text_content(Some(&page_css(&doc)));
     let _ = svg.prepend_with_node_1(&style);
     let text = XmlSerializer::new().ok()?.serialize_to_string(&svg).ok()?;
-    Some((text, w, h))
+    Some((loma_editor::render::scope_ids(&text, "-out"), w, h))
 }
 
 /// Rasterise an SVG string to a PNG `width_px` wide.
