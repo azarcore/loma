@@ -360,6 +360,7 @@ impl EditorState {
         self.editor = Editor::new(doc);
         self.selection.clear();
         self.node = None;
+        self.floor = None;
         self.active = None;
         self.cancel_gesture();
         self.fit_to_content();
@@ -396,9 +397,11 @@ impl EditorState {
         {
             return false;
         }
+        let before = self.before_change();
         let done = self.editor.undo(now_ms);
         if done {
             self.changes += 1;
+            self.go_to_change(&before);
         }
         self.after_history_change();
         done
@@ -410,9 +413,11 @@ impl EditorState {
         {
             return false;
         }
+        let before = self.before_change();
         let done = self.editor.redo(now_ms);
         if done {
             self.changes += 1;
+            self.go_to_change(&before);
         }
         self.after_history_change();
         done
