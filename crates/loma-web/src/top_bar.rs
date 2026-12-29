@@ -11,17 +11,34 @@ use crate::icons::{Icon, icon};
 use crate::library::{DesignsOpen, Library, SaveStatus};
 use crate::more_menu::{MORE_ID, MoreOpen};
 
+/// Where phones have a button of the top bar.
+#[derive(Clone, Copy)]
+pub enum OnPhones {
+    Bar,
+    /// In the ⋯ menu.
+    Menu,
+    /// In the bar in Design, in the ⋯ menu in Care.
+    MenuInCare,
+}
+
 /// A button of the top bar: an icon with its name, which goes where there is
-/// no room. `pressed` is `None` for buttons that aren't switches.
+/// no room. `pressed` is `None` for buttons that aren't switches. `on_phones`
+/// says where phones have it: their bar has room for two of these.
 pub fn bar_button(
+    on_phones: OnPhones,
     symbol: Icon,
     label: &'static str,
     title: &'static str,
     pressed: impl Fn() -> Option<bool> + Send + Sync + 'static,
     run: impl Fn() + 'static,
 ) -> impl IntoView {
+    let class = match on_phones {
+        OnPhones::Bar => "bar-btn",
+        OnPhones::Menu => "bar-btn in-menu",
+        OnPhones::MenuInCare => "bar-btn in-menu-in-care",
+    };
     view! {
-        <button class="bar-btn" aria-label=title data-tip=title
+        <button class=class aria-label=title data-tip=title
             aria-pressed=move || pressed().map(|p| p.to_string()) on:click=move |_| run()>
             {icon(symbol)}<span class="label">{label}</span>
         </button>
@@ -73,7 +90,7 @@ pub fn TopBar() -> impl IntoView {
     let flip = |open: RwSignal<bool>| move || open.update(|o| *o = !*o);
 
     view! {
-        <header class="top-bar" role="toolbar" aria-label=EN.actions_label>
+        <header class="top-bar" class:caring=move || !design.get() role="toolbar" aria-label=EN.actions_label>
             <DesignButton />
             <span class="bar-sep"></span>
             <crate::garden::PartSwitch />
@@ -87,22 +104,22 @@ pub fn TopBar() -> impl IntoView {
                 on:click=move |_| state.update(|s| { s.redo(now()); })>{icon(Icon::Redo)}</button>
             <span class="bar-sep"></span>
             <Show when=move || !design.get()>
-                {bar_button(Icon::Calendar, EN.week_title, EN.week_title,
+                {bar_button(OnPhones::Bar, Icon::Calendar, EN.week_title, EN.week_title,
                     move || Some(care.week_open.get()), flip(care.week_open))}
-                {bar_button(Icon::Bottle, EN.products_button, EN.products_button,
+                {bar_button(OnPhones::Bar, Icon::Bottle, EN.products_button, EN.products_button,
                     move || Some(care.products_open.get()), flip(care.products_open))}
             </Show>
-            {bar_button(Icon::Sun, EN.sun_short, EN.sun_map, move || Some(sun_map.on.get()),
+            {bar_button(OnPhones::Menu, Icon::Sun, EN.sun_short, EN.sun_map, move || Some(sun_map.on.get()),
                 move || crate::sunmap::toggle(sun_map, state, compass_box))}
             <Show when=move || design.get()>
-                {bar_button(Icon::Layers, EN.layers, EN.layers,
+                {bar_button(OnPhones::Menu, Icon::Layers, EN.layers, EN.layers,
                     move || Some(layers_open.get()), flip(layers_open))}
             </Show>
-            {bar_button(Icon::List, EN.list_short, EN.list_title,
+            {bar_button(OnPhones::MenuInCare, Icon::List, EN.list_short, EN.list_title,
                 move || Some(list_open.get()), flip(list_open))}
-            {bar_button(Icon::Printer, EN.print, EN.print,
+            {bar_button(OnPhones::Menu, Icon::Printer, EN.print, EN.print,
                 move || Some(print_open.get()), flip(print_open))}
-            {bar_button(Icon::Cube, EN.view_3d_short, EN.view_3d, || None,
+            {bar_button(OnPhones::MenuInCare, Icon::Cube, EN.view_3d_short, EN.view_3d, || None,
                 move || crate::view3d::open_3d(view3d, state))}
             <button id=MORE_ID class="icon-btn" data-tip=EN.more aria-label=EN.more aria-haspopup="menu"
                 aria-expanded=move || more_open.get().to_string()

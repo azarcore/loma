@@ -16,6 +16,7 @@ mod layers;
 mod library;
 mod list;
 mod more_menu;
+mod phone_bar;
 mod photos;
 mod plan_art;
 mod print;

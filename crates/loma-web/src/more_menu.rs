@@ -34,27 +34,24 @@ fn focus_button() {
 /// Move the keyboard `step` items down the menu, round its ends; from
 /// outside the items, to the first.
 fn move_focus(menu: &web_sys::Element, step: i32) {
-    let Ok(items) = menu.query_selector_all("[role^=menuitem]") else {
+    let Ok(all) = menu.query_selector_all("[role^=menuitem]") else {
         return;
     };
-    let n = items.length() as i32;
+    // only phones show some of them
+    let items: Vec<web_sys::HtmlElement> = (0..all.length())
+        .filter_map(|i| all.item(i)?.dyn_into::<web_sys::HtmlElement>().ok())
+        .filter(|el| el.offset_parent().is_some())
+        .collect();
+    let n = items.len() as i32;
     if n == 0 {
         return;
     }
     let active = document().and_then(|d| d.active_element());
-    let at = (0..n).find(|i| {
-        items
-            .item(*i as u32)
-            .zip(active.as_ref())
-            .is_some_and(|(item, a)| a.is_same_node(Some(&item)))
-    });
-    let next = at.map_or(0, |i| (i + step).rem_euclid(n));
-    if let Some(el) = items
-        .item(next as u32)
-        .and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok())
-    {
-        let _ = el.focus();
-    }
+    let at = items
+        .iter()
+        .position(|el| active.as_ref().is_some_and(|a| a.is_same_node(Some(el))));
+    let next = at.map_or(0, |i| (i as i32 + step).rem_euclid(n));
+    let _ = items[next as usize].focus();
 }
 
 /// One line of the menu. `ticked` is `None` for lines that aren't choices.
@@ -89,6 +86,43 @@ fn Menu() -> impl IntoView {
     let hub = expect_context::<crate::hub::Hub>();
     let workspace = expect_context::<Workspace>();
     let design = move || state.with(|s| s.mode() == Mode::Design);
+    let view = {
+        let layers = expect_context::<crate::layers::LayersOpen>().0;
+        let print = expect_context::<crate::print::PrintOpen>().0;
+        let list = expect_context::<crate::list::ListOpen>().0;
+        let sun = expect_context::<crate::sunmap::SunMap>();
+        let compass = expect_context::<crate::app::CompassBox>();
+        let view3d = expect_context::<crate::view3d::View3d>();
+        let names = expect_context::<crate::layers::PlanNames>().0;
+        let grid = move || Some(state.with(|s| s.snap_grid));
+        let objects = move || Some(state.with(|s| s.snap_objects));
+        // what has no room in a phone's bars
+        view! {
+            <div class="phone-only" role="none">
+                <Show when=move || !design()>
+                    {item(EN.list_title, "menuitem", || None, move || list.set(true))}
+                    {item(EN.view_3d, "menuitem", || None, move || crate::view3d::open_3d(view3d, state))}
+                </Show>
+                <Show when=design>
+                    {item(EN.layers, "menuitem", || None, move || layers.set(true))}
+                </Show>
+                {item(EN.print, "menuitem", || None, move || print.set(true))}
+                {item(EN.fit, "menuitem", || None, move || state.update(|s| s.fit_to_content()))}
+                <hr />
+                {item(EN.sun_map, "menuitemcheckbox", move || Some(sun.on.get()),
+                    move || crate::sunmap::toggle(sun, state, compass))}
+                {item(EN.names_on_plan, "menuitemcheckbox", move || Some(names.get()),
+                    move || crate::layers::set_names(names, !names.get_untracked()))}
+                <Show when=design>
+                    {item(EN.snap_grid, "menuitemcheckbox", grid,
+                        move || state.update(|s| s.snap_grid = !s.snap_grid))}
+                    {item(EN.snap_objects, "menuitemcheckbox", objects,
+                        move || state.update(|s| s.snap_objects = !s.snap_objects))}
+                </Show>
+                <hr />
+            </div>
+        }
+    };
     let units = move || state.with(|s| s.doc().units);
     let choose_units = move |u: UnitSystem| {
         item(
@@ -153,6 +187,7 @@ fn Menu() -> impl IntoView {
     };
     view! {
         <div class="more-menu" role="menu" aria-label=EN.more node_ref=menu on:keydown=on_key>
+            {view}
             <Show when=design>
                 {item(EN.tool_trace, "menuitem", || None, move || trace.open.set(true))}
             </Show>

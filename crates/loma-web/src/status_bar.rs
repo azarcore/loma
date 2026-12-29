@@ -146,6 +146,16 @@ pub fn StatusBar() -> impl IntoView {
         UnitSystem::Metric => EN.units_metric,
         UnitSystem::Imperial => EN.units_imperial,
     };
+    // phones show this bar only while it has something to say
+    let busy = Memo::new(move |_| {
+        state.with(|s| {
+            s.mode() == Mode::Design
+                && (s.points_placed() > 0
+                    || s.pending_scale().is_some()
+                    || s.notice().is_some()
+                    || matches!(s.tool(), ToolKind::SetScale))
+        })
+    });
     let other_units = move |_| {
         let next = match units.get_untracked() {
             UnitSystem::Metric => UnitSystem::Imperial,
@@ -154,7 +164,7 @@ pub fn StatusBar() -> impl IntoView {
         state.update(|s| s.set_units(next, now()));
     };
     view! {
-        <footer class="status-bar">
+        <footer class="status-bar" class:busy=move || busy.get()>
             <Show when=move || design.get()><NextStep /></Show>
             <span class="bar-space"></span>
             <span class="position">{position}</span>

@@ -239,6 +239,7 @@ struct Panels {
     view3d: crate::view3d::View3d,
     chooser: RwSignal<bool>,
     catalog_open: RwSignal<bool>,
+    sheet: RwSignal<Option<loma_editor::tool_list::GroupId>>,
     /// Whether plain letters, 3 and / do anything.
     letter_keys: RwSignal<bool>,
 }
@@ -255,6 +256,7 @@ fn on_key_down(
         view3d,
         chooser,
         catalog_open,
+        sheet,
         letter_keys,
     } = panels;
     // The chooser is a dialog: Escape closes it, other shortcuts wait.
@@ -279,6 +281,11 @@ fn on_key_down(
     let letters = letter_keys.get_untracked();
     // With My designs open, Escape just closes the panel (it must not cancel a drawing).
     if e.key() == "Escape" && designs_open.get_untracked() {
+        return;
+    }
+    if e.key() == "Escape" && sheet.get_untracked().is_some() {
+        e.prevent_default();
+        crate::phone_bar::close_sheet(sheet);
         return;
     }
     if state.with_untracked(|s| s.mode()) == Mode::Garden {
@@ -437,6 +444,8 @@ pub fn App() -> impl IntoView {
     provide_context(crate::layers::LayersOpen(RwSignal::new(false)));
     crate::layers::provide_plan_names();
     provide_context(crate::more_menu::MoreOpen(RwSignal::new(false)));
+    let sheet = RwSignal::new(None);
+    provide_context(crate::phone_bar::ToolSheet(sheet));
     crate::workspace::provide_workspace();
     crate::workspace::one_right_panel_at_a_time();
     let letter_keys = expect_context::<crate::workspace::Workspace>().letter_keys;
@@ -450,6 +459,7 @@ pub fn App() -> impl IntoView {
             view3d,
             chooser,
             catalog_open,
+            sheet,
             letter_keys,
         };
         on_key_down(e, state, space, plant, panels)
@@ -496,6 +506,7 @@ pub fn App() -> impl IntoView {
                     <crate::templates::EmptyPlanPrompt />
                 </main>
                 <StatusBar />
+                <Show when=design><crate::phone_bar::PhoneBar /></Show>
             </div>
             <crate::templates::TemplateChooser />
             <crate::view3d::View3dOverlay />

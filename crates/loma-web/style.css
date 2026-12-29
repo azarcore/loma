@@ -697,7 +697,7 @@ button:disabled {
   position: relative;
   display: grid;
   height: 100%;
-  grid-template: 48px minmax(0, 1fr) 32px / auto minmax(0, 1fr);
+  grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr);
   grid-template-areas:
     "top top"
     "tools plan"
@@ -1076,7 +1076,7 @@ button:disabled {
 
 .more-menu,
 .designs {
-  top: 52px;
+  top: calc(52px + env(safe-area-inset-top));
   z-index: 10;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -4298,4 +4298,274 @@ ul.devices {
 .multi-count {
   margin: 2px 0 10px;
   font-weight: 650;
+}
+
+/* ---------- phones ---------- */
+
+.phone-tools,
+.phone-only {
+  display: none;
+}
+
+/* screens with a notch: keep out of its way */
+.editor {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+}
+
+.top-bar {
+  min-height: 48px;
+}
+
+.status-bar {
+  min-height: calc(32px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@media (max-width: 768px) {
+  .editor {
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .phone-only {
+    display: block;
+  }
+
+  .editor {
+    grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
+    grid-template-areas:
+      "top"
+      "plan"
+      "status"
+      "phone";
+  }
+
+  .tool-panel,
+  .show-tools,
+  .top-bar .bar-sep,
+  .top-bar .in-menu,
+  .top-bar.caring .in-menu-in-care {
+    display: none;
+  }
+
+  /* two rows: the design, undo and ⋯, then what is being worked on */
+  .top-bar {
+    flex-wrap: wrap;
+    gap: 0;
+    padding: 0 8px 4px;
+  }
+
+  .top-bar::after {
+    content: "";
+    order: 1;
+    flex: 0 0 100%;
+  }
+
+  .top-bar > .segmented,
+  .top-bar > .bar-btn {
+    order: 2;
+  }
+
+  .top-bar > .segmented + .segmented {
+    margin: 0 auto 0 4px;
+  }
+
+  .top-bar > .segmented:has(+ .bar-space) {
+    margin-right: auto;
+  }
+
+  .design-btn {
+    flex: 0 1 auto;
+    max-width: calc(100% - 132px);
+    height: 44px;
+  }
+
+  .top-bar .icon-btn,
+  .top-bar .bar-btn {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .top-bar .segmented {
+    padding: 0;
+  }
+
+  .top-bar .segmented button {
+    height: 44px;
+    padding: 0 10px;
+  }
+
+  .more-menu,
+  .designs {
+    top: calc(48px + env(safe-area-inset-top));
+  }
+
+  .more-menu {
+    max-height: calc(100% - 56px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+
+  .designs {
+    right: 8px;
+    width: auto;
+  }
+
+  /* what to do next, only while something is being drawn */
+  .status-bar:not(.busy),
+  .status-bar > :not(.next-step) {
+    display: none;
+  }
+
+  .status-bar {
+    min-height: 0;
+    padding: 4px 8px;
+    white-space: normal;
+  }
+
+  .next-step {
+    flex: 1;
+    flex-wrap: wrap;
+  }
+
+  .hint-text {
+    flex: 1 0 100%;
+    overflow: visible;
+  }
+
+  .hint-btn,
+  .hint-input {
+    height: 44px;
+  }
+
+  /* the tools */
+  .phone-tools {
+    grid-area: phone;
+    display: block;
+    position: relative;
+    z-index: 9;
+  }
+
+  .phone-bar {
+    position: relative;
+    display: flex;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--line);
+    background: var(--card);
+  }
+
+  .phone-bar button {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    height: 56px;
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  .phone-bar .current,
+  .phone-bar [aria-expanded="true"] {
+    color: var(--accent-strong);
+    background: var(--accent-tint);
+    font-weight: 600;
+  }
+
+  .phone-backdrop {
+    position: fixed;
+    inset: 0;
+  }
+
+  .phone-sheet {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    max-height: 60vh;
+    padding: 8px;
+    overflow-y: auto;
+    border-top: 1px solid var(--line);
+    border-radius: 8px 8px 0 0;
+    background: var(--card);
+    box-shadow: var(--card-shadow);
+  }
+
+  .phone-sheet h2 {
+    margin: 4px 8px 8px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .phone-sheet .tool-row {
+    height: 44px;
+  }
+
+  .phone-sheet kbd {
+    display: none;
+  }
+
+  /* panels become sheets over the plan's lower half */
+  .editor .plan-cell:has(> .card) {
+    --left-edge: 0px;
+    --right-edge: 0px;
+  }
+
+  .editor .plan-cell > .card:not(.compass-wrap, .due-banner) {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: auto;
+    max-height: min(50vh, 100%);
+    border: 0;
+    border-top: 1px solid var(--line);
+    border-radius: 8px 8px 0 0;
+  }
+
+  /* nothing below them in Care: keep clear of the screen's own bar */
+  .editor:not(:has(> .phone-tools)) .plan-cell > .card:not(.compass-wrap, .due-banner) {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .plan-cell > .due-banner {
+    left: 8px;
+    transform: none;
+    max-width: calc(100% - 84px);
+  }
+
+  .hero {
+    height: 80px;
+  }
+
+  /* the compass, and its box as a sheet of its own */
+  .plan-cell > .compass-wrap {
+    top: 8px;
+    right: 8px;
+    bottom: auto;
+  }
+
+  .plan-cell > .compass-wrap:has(> .compass-edit) {
+    display: contents;
+  }
+
+  .compass-wrap:has(> .compass-edit) > .compass {
+    position: absolute;
+    top: 13px;
+    right: 13px;
+  }
+
+  .compass-edit {
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 8;
+    width: auto;
+    max-height: 100%;
+    overflow-y: auto;
+    border-radius: 8px 8px 0 0;
+  }
 }

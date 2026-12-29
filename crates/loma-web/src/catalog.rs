@@ -110,6 +110,17 @@ fn reveal_highlight() {
 /// Open the catalog and put the cursor in its search box.
 pub fn focus_search(open: RwSignal<bool>) {
     open.set(true);
+    // on a phone its keyboard would cover the plants
+    let touch = web_sys::window()
+        .and_then(|w| {
+            w.match_media("(max-width: 768px) and (pointer: coarse)")
+                .ok()
+        })
+        .flatten()
+        .is_some_and(|m| m.matches());
+    if touch {
+        return;
+    }
     request_animation_frame(|| {
         if let Some(el) = web_sys::window()
             .and_then(|w| w.document())
