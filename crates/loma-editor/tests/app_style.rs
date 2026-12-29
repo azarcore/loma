@@ -185,3 +185,29 @@ fn edges_show() {
         3.0,
     );
 }
+
+/// The declarations of the rule with exactly this selector.
+fn rule(css: &str, selector: &str) -> Option<String> {
+    let at = css.find(&format!("\n{selector} {{"))?;
+    let open = at + css[at..].find('{')? + 1;
+    let close = open + css[open..].find('}')?;
+    Some(css[open..close].to_string())
+}
+
+#[test]
+fn a_copy_of_the_plan_keeps_the_size_written_on_it() {
+    let css = screen_rules();
+    let sets = |body: &str, name: &str| {
+        body.split(';')
+            .any(|d| d.split_once(':').is_some_and(|(n, _)| n.trim() == name))
+    };
+    let every_plan = rule(&css, ".plan").expect("a rule for the plan");
+    let on_screen = rule(&css, ".plan-cell > .plan").expect("a rule for the plan on screen");
+    for side in ["width", "height"] {
+        assert!(
+            !sets(&every_plan, side),
+            "{side} would stretch printed copies"
+        );
+        assert!(sets(&on_screen, side), "{side} of the plan on screen");
+    }
+}
