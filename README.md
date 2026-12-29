@@ -183,7 +183,7 @@ app itself stays quick to load.
   - a due count on the app icon,
   - a daily notification on Android,
   - **Add to calendar** puts the next 60 days of jobs, with reminders, into your phone's own calendar.
-- **Touch-friendly:** tap to select, drag to pan, and orbit, pan and pinch-zoom in 3D.
+- **Touch-friendly:** named tools along the bottom, tap to select, drag to pan, and orbit, pan and pinch-zoom in 3D.
 - **Quiet updates:** new versions arrive the next time you open the app, never in the middle of what you're doing.
 
 <img src="docs/screenshots/phone-plan.png" width="70%" alt="Health rings and due-job dots on the plan on a phone" />
