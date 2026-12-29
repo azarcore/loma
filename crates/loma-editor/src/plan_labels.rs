@@ -198,30 +198,30 @@ fn plant_label(
     };
     let lines = vec![line];
     let (w, h) = block(&lines, mm_per_px);
-    let at = match group {
-        [one] if plants[*one].r * 2.0 > w => plants[*one].at,
-        _ => {
-            let bounds = group
-                .iter()
-                .map(|&i| {
-                    let p = &plants[i];
-                    Rect::from_center_size(p.at, (2.0 * p.r, 2.0 * p.r))
-                })
-                .reduce(|a, b| a.union(b))
-                .unwrap_or_default();
-            let under = Point::new(bounds.center().x, bounds.y1 + h / 2.0);
-            let above = Point::new(under.x, bounds.y0 - h / 2.0);
-            let clear = |at: Point| {
-                let r = Rect::from_center_size(at, (w, h));
-                !keep_clear.iter().any(|k| touch(*k, r))
-            };
-            if !clear(under) && clear(above) {
-                above
-            } else {
-                under
-            }
-        }
+    let bounds = group
+        .iter()
+        .map(|&i| {
+            let p = &plants[i];
+            Rect::from_center_size(p.at, (2.0 * p.r, 2.0 * p.r))
+        })
+        .reduce(|a, b| a.union(b))
+        .unwrap_or_default();
+    let on_crown = match group {
+        [one] if plants[*one].r * 2.0 > w => Some(plants[*one].at),
+        _ => None,
     };
+    let under = Point::new(bounds.center().x, bounds.y1 + h / 2.0);
+    let above = Point::new(under.x, bounds.y0 - h / 2.0);
+    let clear = |at: &Point| {
+        let r = Rect::from_center_size(*at, (w, h));
+        !keep_clear.iter().any(|k| touch(*k, r))
+    };
+    // the first place no mark is in; if there is none, where it belongs
+    let at = on_crown
+        .into_iter()
+        .chain([under, above])
+        .find(clear)
+        .unwrap_or(on_crown.unwrap_or(under));
     PlanLabel {
         ids: group.iter().map(|&i| plants[i].id).collect(),
         at,
@@ -517,6 +517,18 @@ mod tests {
         let mark = Rect::from_center_size(dot, (140., 140.));
         let l = plan_labels(&d, &[], Part::Garden, 10.0, &[mark]);
         assert_eq!(l[0].at, Point::new(0., 0.));
+    }
+
+    #[test]
+    fn a_name_on_its_crown_steps_out_for_a_mark() {
+        // the crown is just wider than the name, so the dot touches its first letter
+        let d = doc(vec![("Fig", plant_at(0., 0., 300.))]);
+        let place = |marks: &[Rect]| plan_labels(&d, &[], Part::Garden, 10.0, marks)[0].at;
+        assert_eq!(place(&[]), Point::new(0., 0.));
+        let dot = crate::calendar::dot_place(&d.objects[0].kind).unwrap();
+        let mark = Rect::from_center_size(dot, (140., 140.));
+        let at = place(&[mark]);
+        assert!(at.y > 150.0, "under the crown: {at:?}");
     }
 
     #[test]

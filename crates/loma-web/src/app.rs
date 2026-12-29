@@ -179,6 +179,11 @@ pub struct SpaceHeld(pub RwSignal<bool>);
 #[derive(Clone, Copy)]
 pub struct LastPlant(pub RwSignal<PlantDef>);
 
+/// Forms whose own buttons (symbols, jobs, Save, Reset) aren't editor keys. The
+/// rest of the plant card isn't here: it keeps Ctrl+Z, so a health change can
+/// be undone straight away.
+const FORMS: &str = ".plant-form, .compass-edit, .list-card, .log-form, .product-form, .task-form";
+
 /// True when the key went to a text field, so shortcuts must not fire.
 fn typing_in_field(e: &ev::KeyboardEvent) -> bool {
     let Some(el) = e
@@ -189,17 +194,7 @@ fn typing_in_field(e: &ev::KeyboardEvent) -> bool {
     };
     matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA" | "SELECT")
         || el.is_content_editable()
-        // the plant form's own buttons (symbols, Save, Cancel) aren't editor keys
-        || el.closest(".plant-form").ok().flatten().is_some()
-        // nor the compass's bearing box (Reset must take Enter)
-        || el.closest(".compass-edit").ok().flatten().is_some()
-        // nor are the garden list's buttons
-        || el.closest(".list-card").ok().flatten().is_some()
-        // nor the job and product forms' buttons (the rest of the plant card
-        // keeps Ctrl+Z, so a health change can be undone straight away)
-        || el.closest(".log-form").ok().flatten().is_some()
-        || el.closest(".product-form").ok().flatten().is_some()
-        || el.closest(".task-form").ok().flatten().is_some()
+        || el.closest(FORMS).ok().flatten().is_some()
 }
 
 /// True when the key went to a button, which Enter and Space press.
@@ -212,6 +207,7 @@ fn on_button(e: &ev::KeyboardEvent) -> bool {
 
 /// After a mouse click on a button, give the keyboard back to the plan: Enter
 /// then finishes the shape being drawn instead of pressing the button again.
+/// A form keeps it: Delete or Escape there must not reach the plan.
 fn release_clicked_button(e: &ev::MouseEvent) {
     if e.detail() == 0 {
         return; // pressed with the keyboard, which stays on the button
@@ -220,7 +216,8 @@ fn release_clicked_button(e: &ev::MouseEvent) {
         .target()
         .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
         .and_then(|el| el.closest("button").ok().flatten())
-        .filter(|b| !b.matches(".compass").unwrap_or(false));
+        .filter(|b| !b.matches(".compass").unwrap_or(false))
+        .filter(|b| b.closest(FORMS).ok().flatten().is_none());
     let focused = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.active_element());

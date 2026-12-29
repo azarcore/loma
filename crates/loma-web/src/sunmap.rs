@@ -63,6 +63,8 @@ pub fn toggle(map: SunMap, state: RwSignal<EditorState>, compass: CompassBox) {
         return;
     }
     if state.with_untracked(|s| s.doc().location.is_none()) {
+        // Care never changes the design: the place is set in Design
+        crate::garden::set_mode(state, loma_editor::state::Mode::Design);
         compass.at_place.set(true);
         compass.open.set(true);
         return;

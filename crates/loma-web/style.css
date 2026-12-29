@@ -770,9 +770,9 @@ button:disabled {
   overflow: hidden;
 }
 
-/* over the plant's own card */
-.plan-cell > .products-card {
-  z-index: 6;
+/* the plant's own card gives way to a panel opened over it */
+.plan-cell > .plant-card {
+  z-index: 3;
 }
 
 /* the selected thing's panel ends above the compass, which so stays put */
@@ -804,6 +804,7 @@ button:disabled {
 
 .plan-cell > .due-banner {
   top: 12px;
+  z-index: 7;
   bottom: auto;
   left: calc((100% + var(--left-edge) - var(--right-edge)) / 2);
   transform: translateX(-50%);
@@ -839,6 +840,11 @@ button:disabled {
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 50%;
+}
+
+/* its box, over any panel */
+.plan-cell > .compass-wrap:has(> .compass-edit) {
+  z-index: 8;
 }
 
 .show-tools {
@@ -2378,9 +2384,9 @@ button:disabled {
 
 .view3d-bar {
   position: absolute;
-  top: 16px;
-  left: 16px;
-  right: 16px;
+  top: calc(16px + env(safe-area-inset-top));
+  left: calc(16px + env(safe-area-inset-left));
+  right: calc(16px + env(safe-area-inset-right));
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2521,7 +2527,7 @@ button:disabled {
 .sun-panel {
   position: absolute;
   left: 50%;
-  bottom: 18px;
+  bottom: calc(18px + env(safe-area-inset-bottom));
   transform: translateX(-50%);
   width: min(480px, calc(100% - 32px));
   box-sizing: border-box;
@@ -2663,6 +2669,12 @@ button:disabled {
   background: rgba(28, 36, 30, 0.28);
 }
 
+.chooser,
+.empty-card {
+  border-radius: 8px;
+  box-shadow: var(--card-shadow);
+}
+
 .chooser {
   position: fixed;
   top: 50%;
@@ -2701,7 +2713,6 @@ button:disabled {
 .template-tile:hover,
 .template-tile:focus-visible {
   border-color: var(--accent);
-  outline: none;
 }
 
 .template-tile strong {
