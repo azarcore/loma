@@ -502,7 +502,9 @@ impl EditorState {
                 index: top + 1 + i,
             })
             .collect();
-        if self.execute(Command::Batch { commands }, now_ms) {
+        // the copy lies across the original: its walls make and cut no rooms
+        // until they are moved to where they belong
+        if self.run(Command::Batch { commands }, now_ms, false).is_ok() {
             self.selection = ids;
         }
     }
@@ -936,12 +938,20 @@ impl EditorState {
 
     /// The single path every document change goes through (keeps `changes` honest).
     pub(crate) fn try_execute(&mut self, cmd: Command, now_ms: i64) -> Result<(), CommandError> {
+        self.run(cmd, now_ms, true)
+    }
+
+    /// As `try_execute`; without `rooms_follow`, wall changes leave rooms alone.
+    fn run(&mut self, cmd: Command, now_ms: i64, rooms_follow: bool) -> Result<(), CommandError> {
         if self.mode == Mode::Garden && !cmd.is_layout_free() {
             return Err(CommandError::LayoutLocked);
         }
-        let cmd = self.with_house_follow_ups(cmd, now_ms)?;
+        let (cmd, merged) = self.with_house_follow_ups(cmd, now_ms, rooms_follow)?;
         self.editor.execute(cmd, now_ms)?;
         self.changes += 1;
+        if merged {
+            self.notice = Some(crate::strings::EN.rooms_merged);
+        }
         Ok(())
     }
 
@@ -1183,9 +1193,15 @@ impl EditorState {
     }
 
     /// A command that changes house walls or openings, plus what must follow
-    /// in the same undo step (openings kept on their walls, rooms refilled).
+    /// in the same undo step (openings kept on their walls, rooms following
+    /// theirs), and whether two rooms became one.
     /// Refused if a door or window it adds or changes can't fit its wall.
-    fn with_house_follow_ups(&self, cmd: Command, now_ms: i64) -> Result<Command, CommandError> {
+    fn with_house_follow_ups(
+        &self,
+        cmd: Command,
+        now_ms: i64,
+        rooms_follow: bool,
+    ) -> Result<(Command, bool), CommandError> {
         fn touches(doc: &Document, cmd: &Command) -> bool {
             let house =
                 |k: &ObjectKind| matches!(k, ObjectKind::Wall { .. } | ObjectKind::Opening { .. });
@@ -1200,19 +1216,26 @@ impl EditorState {
         }
         let before = self.doc();
         if !touches(before, &cmd) {
-            return Ok(cmd);
+            return Ok((cmd, false));
         }
         let mut after = before.clone();
         after.apply(cmd.clone(), now_ms)?;
         let mut extra =
             crate::house::check_openings(before, &after).ok_or(CommandError::InvalidValue)?;
         extra.extend(crate::house::follow_ups(before, &after));
+        let rooms = if rooms_follow {
+            crate::rooms::follow(before, &after)
+        } else {
+            Default::default()
+        };
+        let merged = rooms.merged;
+        extra.extend(rooms.commands);
         if extra.is_empty() {
-            return Ok(cmd);
+            return Ok((cmd, false));
         }
         let mut commands = vec![cmd];
         commands.extend(extra);
-        Ok(Command::Batch { commands })
+        Ok((Command::Batch { commands }, merged))
     }
 
     /// `o` moved by `delta`: a door or window whose wall isn't moving with it

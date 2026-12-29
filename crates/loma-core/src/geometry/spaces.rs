@@ -92,8 +92,27 @@ impl Space {
         xs.as_chunks::<2>().0.iter().map(|c| (c[0], c[1])).collect()
     }
 
+    /// True when the boxes round the two overlap.
+    fn near(&self, other: &Space) -> bool {
+        let span = |s: &Space, of: fn(&Point) -> f64| {
+            s.outer
+                .iter()
+                .map(of)
+                .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
+        };
+        [(|p: &Point| p.x) as fn(&Point) -> f64, |p| p.y]
+            .into_iter()
+            .all(|of| {
+                let (a, b) = (span(self, of), span(other, of));
+                a.0 < b.1 && b.0 < a.1
+            })
+    }
+
     /// The area (mm²) shared with `other`.
     pub fn overlap(&self, other: &Space) -> f64 {
+        if !self.near(other) {
+            return 0.0;
+        }
         // between two heights where nothing starts, ends or crosses, the
         // shared width changes evenly: its middle gives the area
         let mut ys: Vec<f64> = self.edges().chain(other.edges()).map(|e| e.0.y).collect();

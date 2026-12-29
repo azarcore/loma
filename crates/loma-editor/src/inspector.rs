@@ -404,7 +404,7 @@ pub fn flipped(object: &Object, side: bool) -> Object {
 
 /// True for a room that follows its walls but they no longer enclose it.
 pub fn room_open(doc: &Document, object: &Object) -> bool {
-    matches!(&object.kind, ObjectKind::Room { seed: Some(p), .. } if crate::house::fill_room(doc, *p).is_none())
+    matches!(&object.kind, ObjectKind::Room { seed: Some(p), .. } if crate::rooms::space_at(doc, *p).is_none())
 }
 
 #[cfg(test)]

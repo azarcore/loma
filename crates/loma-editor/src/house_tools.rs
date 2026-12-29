@@ -4,16 +4,15 @@
 use kurbo::Vec2;
 use loma_core::command::Command;
 use loma_core::geometry::Point;
-use loma_core::model::{
-    FloorFinish, HOUSE_LAYER, Layer, LayerId, Object, ObjectId, ObjectKind, OpeningKind,
-};
+use loma_core::model::{HOUSE_LAYER, Layer, LayerId, Object, ObjectId, ObjectKind, OpeningKind};
 use loma_core::query::opening_span;
 
 use crate::catalog::FurnitureDef;
 use crate::draw::snapped;
 use crate::handles::{Corner, Handle, HandleKind};
-use crate::house::{default_room_height, fill_room, place_on_wall};
+use crate::house::place_on_wall;
 use crate::render::{RenderShape, outline};
+use crate::rooms::{room_in, room_kind, space_at};
 use crate::state::EditorState;
 use crate::strings::EN;
 use crate::tools::{Input, Preview};
@@ -155,16 +154,13 @@ pub(crate) fn opening_tool(
 /// Fill-room tool: a click inside walls makes a room that follows them.
 pub(crate) fn fill_tool(s: &mut EditorState, input: Input, now_ms: i64) {
     if let Input::Up(p, _) = input {
-        match fill_room(s.doc(), p) {
-            Some(shape) => {
-                let kind = ObjectKind::Room {
-                    height: default_room_height(s.doc(), &shape),
-                    shape,
-                    holes: vec![],
-                    floor: FloorFinish::Wood,
-                    seed: Some(p),
-                };
-                if let Some(id) = insert_house(s, kind, EN.kind_room, now_ms) {
+        match space_at(s.doc(), p) {
+            Some(space) => {
+                let id = room_in(s.doc(), &space).or_else(|| {
+                    let kind = room_kind(s.doc(), &space, Some(p));
+                    insert_house(s, kind, EN.kind_room, now_ms)
+                });
+                if let Some(id) = id {
                     s.selection = vec![id];
                 }
             }
@@ -384,7 +380,7 @@ mod tests {
         for p in [(0., 0.), (4000., 0.), (4000., 3000.), (0., 3000.), (0., 0.)] {
             click(&mut s, Point::new(p.0, p.1), NO);
         }
-        let ends: Vec<_> = kinds(&s, |_| true)
+        let ends: Vec<_> = kinds(&s, |k| matches!(k, ObjectKind::Wall { .. }))
             .into_iter()
             .map(|k| match k {
                 ObjectKind::Wall { start, end, .. } => (*start, *end),
