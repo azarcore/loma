@@ -5,7 +5,11 @@ use crate::plan_art::PlanStyle;
 use js_sys::{Array, Promise};
 use leptos::prelude::*;
 use loma_editor::line_style::line_defs;
-use loma_editor::plan_labels::{CopyTo, PICTURE_PX, copy_scale, labels_svg, plan_labels};
+use loma_editor::part::Part;
+use loma_editor::plan_labels::{
+    CopyTo, PICTURE_PX, code_labels, copy_scale, labels_svg, plan_labels,
+};
+use loma_editor::plant_key::key_rows;
 use loma_editor::state::EditorState;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -191,16 +195,16 @@ pub fn plan_svg(
     }
     if let Ok(Some(g)) = svg.query_selector(".plan-labels") {
         let on = g.get_attribute("data-names").as_deref() == Some("on");
-        let names = if on {
-            state.with_untracked(|s| {
-                labels_svg(
-                    &plan_labels(s.doc(), &[], s.part(), mm_per_px, &[]),
-                    mm_per_px,
-                )
-            })
-        } else {
-            String::new()
-        };
+        let names = state.with_untracked(|s| {
+            let labels = if style.key && s.part() == Part::Garden {
+                code_labels(s.doc(), &key_rows(s.doc()), on, mm_per_px)
+            } else if on {
+                plan_labels(s.doc(), &[], s.part(), mm_per_px, &[])
+            } else {
+                Vec::new()
+            };
+            labels_svg(&labels, mm_per_px)
+        });
         g.set_inner_html(&names);
     }
     let (w, h) = (PICTURE_PX, PICTURE_PX * world.height() / world.width());

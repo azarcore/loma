@@ -5,12 +5,13 @@ use std::fmt::Write as _;
 
 use kurbo::Rect;
 use loma_core::geometry::{Point, Shape};
-use loma_core::model::{Document, ObjectId, ObjectKind, PlantCategory};
+use loma_core::model::{Document, Object, ObjectId, ObjectKind, PlantCategory};
 use loma_core::query::dimension_line;
 use loma_core::units::{format_area, format_length};
 
 use crate::house_plan::{centroid, room_texts};
 use crate::part::Part;
+use crate::plant_key::KeyRow;
 
 /// Text size on screen (px).
 pub const LABEL_PX: f64 = 11.0;
@@ -184,6 +185,41 @@ fn groups(plants: &[Plant]) -> Vec<Vec<usize>> {
     out
 }
 
+impl Plant {
+    fn of(o: &Object) -> Option<Plant> {
+        match &o.kind {
+            ObjectKind::Plant {
+                position, spread, ..
+            } if position.is_finite() && spread.is_finite() => Some(Plant {
+                id: o.id,
+                at: *position,
+                r: spread.max(0.0) / 2.0,
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// "Lavender × 5", or only the name for one plant.
+fn counted(name: &str, plants: usize) -> String {
+    if plants > 1 {
+        format!("{name} × {plants}")
+    } else {
+        name.to_string()
+    }
+}
+
+fn bounds_of(plants: &[Plant], group: &[usize]) -> Rect {
+    group
+        .iter()
+        .map(|&i| {
+            let p = &plants[i];
+            Rect::from_center_size(p.at, (2.0 * p.r, 2.0 * p.r))
+        })
+        .reduce(|a, b| a.union(b))
+        .unwrap_or_default()
+}
+
 fn plant_label(
     name: &str,
     plants: &[Plant],
@@ -191,21 +227,9 @@ fn plant_label(
     mm_per_px: f64,
     keep_clear: &[Rect],
 ) -> PlanLabel {
-    let line = if group.len() > 1 {
-        format!("{name} × {}", group.len())
-    } else {
-        name.to_string()
-    };
-    let lines = vec![line];
+    let lines = vec![counted(name, group.len())];
     let (w, h) = block(&lines, mm_per_px);
-    let bounds = group
-        .iter()
-        .map(|&i| {
-            let p = &plants[i];
-            Rect::from_center_size(p.at, (2.0 * p.r, 2.0 * p.r))
-        })
-        .reduce(|a, b| a.union(b))
-        .unwrap_or_default();
+    let bounds = bounds_of(plants, group);
     let on_crown = match group {
         [one] if plants[*one].r * 2.0 > w => Some(plants[*one].at),
         _ => None,
@@ -229,30 +253,15 @@ fn plant_label(
     }
 }
 
-/// The names to show at this zoom, the most important first. They never
-/// overlap each other, a room's name, a text label, a dimension's number or
-/// anything in `keep_clear` (world mm);
-/// what is selected always has its name.
-pub fn plan_labels(
+/// The boxes of texts that are always on the plan (room names, labels,
+/// dimensions), and the outlines of areas, structures and rooms.
+fn on_plan(
     doc: &Document,
-    selection: &[ObjectId],
-    part: Part,
+    visible: &[&Object],
     mm_per_px: f64,
-    keep_clear: &[Rect],
-) -> Vec<PlanLabel> {
-    // every name here belongs to the garden; rooms carry their own
-    if part == Part::House || !(mm_per_px.is_finite() && mm_per_px > 0.0) {
-        return Vec::new();
-    }
-    let visible: Vec<_> = doc
-        .objects
-        .iter()
-        .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
-        .collect();
-    let mut taken: Vec<Rect> = keep_clear.to_vec();
+) -> (Vec<Rect>, Vec<(usize, Outline)>) {
+    let mut taken: Vec<Rect> = Vec::new();
     let mut surfaces: Vec<(usize, Outline)> = Vec::new();
-    let mut kinds: Vec<((&str, PlantCategory), Vec<Plant>)> = Vec::new();
-    let mut kind_of: HashMap<(&str, u8), usize> = HashMap::new();
     let text_box = |at: Point, text: &str, size: f64| {
         Rect::from_center_size(at, (text_width(text, size), size * 1.3))
     };
@@ -282,54 +291,32 @@ pub fn plan_labels(
                 let text = format_length(from.distance(*to), doc.units);
                 taken.push(text_box(a.midpoint(b), &text, default_size));
             }
-            ObjectKind::Plant {
-                position,
-                spread,
-                category,
-                ..
-            } => {
-                let name = o.name.trim();
-                if name.is_empty() || !position.is_finite() || !spread.is_finite() {
-                    continue;
-                }
-                let kind = (name, *category);
-                let at = *kind_of.entry((name, *category as u8)).or_insert_with(|| {
-                    kinds.push((kind, Vec::new()));
-                    kinds.len() - 1
-                });
-                kinds[at].1.push(Plant {
-                    id: o.id,
-                    at: *position,
-                    r: spread.max(0.0) / 2.0,
-                });
-            }
             _ => {}
         }
     }
+    (taken, surfaces)
+}
 
-    let mut found: Vec<Candidate> = Vec::new();
-    for ((name, _), plants) in &kinds {
-        for group in groups(plants) {
-            let label = plant_label(name, plants, &group, mm_per_px, keep_clear);
-            found.push(Candidate {
-                selected: label.ids.iter().any(|id| selection.contains(id)),
-                ground: group
-                    .iter()
-                    .map(|&i| std::f64::consts::PI * plants[i].r.powi(2))
-                    .sum(),
-                label,
-            });
-        }
-    }
-    // an area's name gives way to the names of its plants
-    let plant_names: Vec<Rect> = found
+fn ground_of(plants: &[Plant], group: &[usize]) -> f64 {
+    group
         .iter()
-        .map(|c| Rect::from_center_size(c.label.at, block(&c.label.lines, mm_per_px)))
-        .collect();
-    let crowns: Vec<(Point, f64)> = kinds
-        .iter()
-        .flat_map(|(_, plants)| plants.iter().map(|p| (p.at, p.r)))
-        .collect();
+        .map(|&i| std::f64::consts::PI * plants[i].r.powi(2))
+        .sum()
+}
+
+/// The names of areas and structures, on open ground where there is any.
+#[allow(clippy::too_many_arguments)]
+fn area_names(
+    doc: &Document,
+    visible: &[&Object],
+    surfaces: &[(usize, Outline)],
+    crowns: &[(Point, f64)],
+    plant_names: &[Rect],
+    selection: &[ObjectId],
+    mm_per_px: f64,
+    keep_clear: &[Rect],
+) -> Vec<Candidate> {
+    let mut found = Vec::new();
     for (n, (i, outline)) in surfaces.iter().enumerate() {
         let o = visible[*i];
         let mut lines = vec![o.name.trim().to_string()];
@@ -392,6 +379,11 @@ pub fn plan_labels(
             });
         }
     }
+    found
+}
+
+/// The most important names first, leaving out what would cover another.
+fn settle(mut found: Vec<Candidate>, mut taken: Vec<Rect>, mm_per_px: f64) -> Vec<PlanLabel> {
     found.sort_by(|a, b| {
         b.selected
             .cmp(&a.selected)
@@ -408,6 +400,155 @@ pub fn plan_labels(
             Some(c.label)
         })
         .collect()
+}
+
+/// The names to show at this zoom, the most important first. They never
+/// overlap each other, a room's name, a text label, a dimension's number or
+/// anything in `keep_clear` (world mm);
+/// what is selected always has its name.
+pub fn plan_labels(
+    doc: &Document,
+    selection: &[ObjectId],
+    part: Part,
+    mm_per_px: f64,
+    keep_clear: &[Rect],
+) -> Vec<PlanLabel> {
+    // every name here belongs to the garden; rooms carry their own
+    if part == Part::House || !(mm_per_px.is_finite() && mm_per_px > 0.0) {
+        return Vec::new();
+    }
+    let visible: Vec<_> = doc
+        .objects
+        .iter()
+        .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
+        .collect();
+    let (mut taken, surfaces) = on_plan(doc, &visible, mm_per_px);
+    taken.extend_from_slice(keep_clear);
+    let mut kinds: Vec<((&str, PlantCategory), Vec<Plant>)> = Vec::new();
+    let mut kind_of: HashMap<(&str, u8), usize> = HashMap::new();
+    for o in &visible {
+        let (Some(plant), ObjectKind::Plant { category, .. }) = (Plant::of(o), &o.kind) else {
+            continue;
+        };
+        let name = o.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let at = *kind_of.entry((name, *category as u8)).or_insert_with(|| {
+            kinds.push(((name, *category), Vec::new()));
+            kinds.len() - 1
+        });
+        kinds[at].1.push(plant);
+    }
+
+    let mut found: Vec<Candidate> = Vec::new();
+    for ((name, _), plants) in &kinds {
+        for group in groups(plants) {
+            let label = plant_label(name, plants, &group, mm_per_px, keep_clear);
+            found.push(Candidate {
+                selected: label.ids.iter().any(|id| selection.contains(id)),
+                ground: ground_of(plants, &group),
+                label,
+            });
+        }
+    }
+    // an area's name gives way to the names of its plants
+    let plant_names: Vec<Rect> = found
+        .iter()
+        .map(|c| Rect::from_center_size(c.label.at, block(&c.label.lines, mm_per_px)))
+        .collect();
+    let crowns: Vec<(Point, f64)> = kinds
+        .iter()
+        .flat_map(|(_, plants)| plants.iter().map(|p| (p.at, p.r)))
+        .collect();
+    found.extend(area_names(
+        doc,
+        &visible,
+        &surfaces,
+        &crowns,
+        &plant_names,
+        selection,
+        mm_per_px,
+        keep_clear,
+    ));
+    settle(found, taken, mm_per_px)
+}
+
+/// The codes of a plant key on the plan. Every plant of `rows` is covered by
+/// one, on a plant of its group if there is room, so each can be looked up.
+/// With `names`, areas and structures are named around them.
+pub fn code_labels(doc: &Document, rows: &[KeyRow], names: bool, mm_per_px: f64) -> Vec<PlanLabel> {
+    if !(mm_per_px.is_finite() && mm_per_px > 0.0) {
+        return Vec::new();
+    }
+    let visible: Vec<_> = doc
+        .objects
+        .iter()
+        .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
+        .collect();
+    let (mut taken, surfaces) = on_plan(doc, &visible, mm_per_px);
+    let by_id: HashMap<ObjectId, &Object> = visible.iter().map(|o| (o.id, *o)).collect();
+    let kinds: Vec<Vec<Plant>> = rows
+        .iter()
+        .map(|r| {
+            r.ids
+                .iter()
+                .filter_map(|id| Plant::of(by_id.get(id)?))
+                .collect()
+        })
+        .collect();
+    let mut found: Vec<(f64, usize, Vec<usize>)> = Vec::new();
+    for (k, plants) in kinds.iter().enumerate() {
+        for group in groups(plants) {
+            found.push((ground_of(plants, &group), k, group));
+        }
+    }
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut out: Vec<PlanLabel> = Vec::new();
+    let mut boxes: Vec<Rect> = Vec::new();
+    for (_, k, group) in found {
+        let plants = &kinds[k];
+        let lines = vec![counted(&rows[k].code, group.len())];
+        let size = block(&lines, mm_per_px);
+        let bounds = bounds_of(plants, &group);
+        let middle = bounds.center();
+        let mut spots: Vec<Point> = group.iter().map(|&i| plants[i].at).collect();
+        spots.sort_by(|p, q| p.distance(middle).total_cmp(&q.distance(middle)));
+        spots.extend([
+            Point::new(middle.x, bounds.y1 + size.1 / 2.0),
+            Point::new(middle.x, bounds.y0 - size.1 / 2.0),
+            Point::new(bounds.x1 + size.0 / 2.0, middle.y),
+            Point::new(bounds.x0 - size.0 / 2.0, middle.y),
+        ]);
+        let free = |at: &&Point| {
+            let r = Rect::from_center_size(**at, size);
+            !taken.iter().any(|t| touch(*t, r))
+        };
+        let at = *spots.iter().find(free).unwrap_or(&spots[0]);
+        let r = Rect::from_center_size(at, size);
+        taken.push(r);
+        boxes.push(r);
+        out.push(PlanLabel {
+            ids: group.iter().map(|&i| plants[i].id).collect(),
+            at,
+            lines,
+        });
+    }
+    if names {
+        let crowns: Vec<(Point, f64)> = kinds.iter().flatten().map(|p| (p.at, p.r)).collect();
+        let areas = area_names(
+            doc,
+            &visible,
+            &surfaces,
+            &crowns,
+            &boxes,
+            &[],
+            mm_per_px,
+            &boxes,
+        );
+        out.extend(settle(areas, taken, mm_per_px));
+    }
+    out
 }
 
 /// Where a copy of the plan goes.
@@ -799,5 +940,80 @@ mod tests {
         assert!(svg.contains("font-size=\"220\""), "{svg}");
         assert!(svg.contains("class=\"plan-label"), "{svg}");
         assert!(svg.contains("Lawn") && svg.contains("12.0 m²"));
+    }
+
+    fn codes(d: &Document, names: bool, mm: f64) -> Vec<PlanLabel> {
+        code_labels(d, &crate::plant_key::key_rows(d), names, mm)
+    }
+
+    #[test]
+    fn every_plant_is_covered_by_exactly_one_code() {
+        let names = ["Lavender", "Hosta", "", "Rose", "Fern", "Laurel", "Sage"];
+        let items = (0..500)
+            .map(|i| {
+                let (x, y) = ((i % 25) as f64 * 450., (i / 25) as f64 * 450.);
+                (
+                    names[i * 7 % 11 % 7],
+                    plant_at(x, y, 300. + (i % 5) as f64 * 200.),
+                )
+            })
+            .collect();
+        let d = doc(items);
+        let mut got: Vec<_> = codes(&d, true, 9.0)
+            .into_iter()
+            .flat_map(|l| l.ids)
+            .map(|id| id.0)
+            .collect();
+        let mut want: Vec<_> = d.objects.iter().map(|o| o.id.0).collect();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn a_group_shows_its_code_and_count_on_one_of_its_plants() {
+        let d = doc((0..5)
+            .map(|i| ("Lavender", plant_at(i as f64 * 700., 0., 400.)))
+            .collect());
+        let l = codes(&d, false, 5.0);
+        assert_eq!(lines(&l), vec![vec!["La × 5"]]);
+        assert_eq!(l[0].at, Point::new(1400., 0.));
+    }
+
+    #[test]
+    fn codes_keep_apart_when_there_is_room() {
+        let d = doc(vec![
+            ("Lavender", plant_at(0., 0., 300.)),
+            ("Sage", plant_at(120., 0., 300.)),
+            ("Rose", plant_at(60., 60., 300.)),
+        ]);
+        let l = codes(&d, false, 8.0);
+        assert_eq!(l.len(), 3);
+        for i in 0..3 {
+            for j in 0..i {
+                assert!(!touch(space(&l[i], 8.0), space(&l[j], 8.0)), "{i} {j}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_plant_with_no_room_still_has_its_code() {
+        let names = [
+            "Ash", "Box", "Cedar", "Dill", "Elm", "Fern", "Gorse", "Holly",
+        ];
+        let d = doc(names.map(|n| (n, plant_at(0., 0., 100.))).to_vec());
+        assert_eq!(codes(&d, false, 50.0).len(), names.len());
+    }
+
+    #[test]
+    fn areas_follow_the_names_switch_and_codes_do_not() {
+        let d = doc(vec![
+            ("Lawn", lawn_rect()),
+            ("Oak", plant_at(2000., 1500., 600.)),
+        ]);
+        assert_eq!(lines(&codes(&d, false, 10.0)), vec![vec!["Oa"]]);
+        let l = codes(&d, true, 10.0);
+        assert_eq!(lines(&l), vec![vec!["Oa"], vec!["Lawn", "12.0 m²"]]);
+        assert!(!touch(space(&l[0], 10.0), space(&l[1], 10.0)));
     }
 }
