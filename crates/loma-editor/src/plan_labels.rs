@@ -16,8 +16,8 @@ use crate::part::Part;
 pub const LABEL_PX: f64 = 11.0;
 /// Text size on paper (mm): 6 point.
 const PAPER_MM: f64 = 2.1;
-/// A picture's names are sized as if it were shown this wide (px).
-const PICTURE_PX: f64 = 1400.0;
+/// How wide a picture of the plan is (px).
+pub const PICTURE_PX: f64 = 1400.0;
 const LINE_PX: f64 = 14.0;
 /// Average width of a letter, as a part of the text size.
 const LETTER: f64 = 0.56;

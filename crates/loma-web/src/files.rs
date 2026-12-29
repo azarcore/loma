@@ -3,7 +3,7 @@
 
 use js_sys::{Array, Promise};
 use leptos::prelude::*;
-use loma_editor::plan_labels::{CopyTo, copy_scale, labels_svg, plan_labels};
+use loma_editor::plan_labels::{CopyTo, PICTURE_PX, copy_scale, labels_svg, plan_labels};
 use loma_editor::state::EditorState;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -125,7 +125,7 @@ fn page_css(doc: &web_sys::Document) -> String {
 }
 
 /// A standalone SVG of the plan: no grid, previews or selection, light colours,
-/// framed on `world` (mm) at 1 px = 20 mm.
+/// framed on `world` (mm), as a picture [`PICTURE_PX`] wide.
 /// With `size_mm`, the SVG is sized in millimetres (for printing at scale).
 pub fn plan_svg(
     state: RwSignal<EditorState>,
@@ -157,13 +157,23 @@ pub fn plan_svg(
     if let Ok(Some(g)) = svg.query_selector("g[transform]") {
         let _ = g.remove_attribute("transform");
     }
-    // names again, sized for this copy instead of the screen's zoom
+    // the plan again, with details and text for this copy instead of the
+    // screen's zoom
+    let to = match size_mm {
+        Some((width_mm, _)) => CopyTo::Paper { width_mm },
+        None => CopyTo::Picture,
+    };
+    let mm_per_px = copy_scale(world.width(), to);
+    let mut drawn = None; // dropping it takes the drawing away again
+    if let Ok(Some(g)) = svg.query_selector(".plan-content") {
+        g.set_inner_html("");
+        drawn = Some(crate::canvas::draw_copy(
+            state,
+            g.unchecked_into(),
+            mm_per_px,
+        ));
+    }
     if let Ok(Some(g)) = svg.query_selector(".plan-labels") {
-        let to = match size_mm {
-            Some((width_mm, _)) => CopyTo::Paper { width_mm },
-            None => CopyTo::Picture,
-        };
-        let mm_per_px = copy_scale(world.width(), to);
         let on = g.get_attribute("data-names").as_deref() == Some("on");
         let names = if on {
             state.with_untracked(|s| {
@@ -174,7 +184,7 @@ pub fn plan_svg(
         };
         g.set_inner_html(&names);
     }
-    let (w, h) = (world.width() / 20.0, world.height() / 20.0);
+    let (w, h) = (PICTURE_PX, PICTURE_PX * world.height() / world.width());
     let _ = svg.set_attribute("xmlns", SVG_NS);
     let _ = svg.set_attribute(
         "viewBox",
@@ -198,6 +208,7 @@ pub fn plan_svg(
     style.set_text_content(Some(&page_css(&doc)));
     let _ = svg.prepend_with_node_1(&style);
     let text = XmlSerializer::new().ok()?.serialize_to_string(&svg).ok()?;
+    drop(drawn);
     Some((loma_editor::render::scope_ids(&text, "-out"), w, h))
 }
 
