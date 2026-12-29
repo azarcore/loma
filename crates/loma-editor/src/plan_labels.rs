@@ -14,6 +14,10 @@ use crate::part::Part;
 
 /// Text size on screen (px).
 pub const LABEL_PX: f64 = 11.0;
+/// Text size on paper (mm): 6 point.
+const PAPER_MM: f64 = 2.1;
+/// A picture's names are sized as if it were shown this wide (px).
+const PICTURE_PX: f64 = 1400.0;
 const LINE_PX: f64 = 14.0;
 /// Average width of a letter, as a part of the text size.
 const LETTER: f64 = 0.56;
@@ -381,6 +385,25 @@ pub fn plan_labels(
         .collect()
 }
 
+/// Where a copy of the plan goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CopyTo {
+    Picture,
+    /// A plan drawn this wide on paper.
+    Paper {
+        width_mm: f64,
+    },
+}
+
+/// The `mm_per_px` that gives a copy, `world_width` mm of garden wide,
+/// names of a readable size.
+pub fn copy_scale(world_width: f64, to: CopyTo) -> f64 {
+    match to {
+        CopyTo::Picture => world_width / PICTURE_PX,
+        CopyTo::Paper { width_mm } => world_width / width_mm * PAPER_MM / LABEL_PX,
+    }
+}
+
 /// The names as SVG, in world mm.
 pub fn labels_svg(labels: &[PlanLabel], mm_per_px: f64) -> String {
     let size = LABEL_PX * mm_per_px;
@@ -651,6 +674,17 @@ mod tests {
         let l = garden(&d, 5.0);
         assert!(!l.is_empty());
         assert!(start.elapsed().as_millis() < 50, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn names_in_copies_are_sized_for_the_copy() {
+        // on paper 2.1 mm high: at 1:100, a page 120 mm wide shows 12 m
+        let mm = copy_scale(12_000., CopyTo::Paper { width_mm: 120. });
+        assert!((mm * LABEL_PX - 210.).abs() < 1e-6);
+        // a picture has room for the same names whatever the garden's size
+        for w in [6000., 60_000.] {
+            assert!((w / copy_scale(w, CopyTo::Picture) - 1400.).abs() < 1e-6);
+        }
     }
 
     #[test]

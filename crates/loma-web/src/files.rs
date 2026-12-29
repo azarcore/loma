@@ -3,7 +3,7 @@
 
 use js_sys::{Array, Promise};
 use leptos::prelude::*;
-use loma_editor::plan_labels::{labels_svg, plan_labels};
+use loma_editor::plan_labels::{CopyTo, copy_scale, labels_svg, plan_labels};
 use loma_editor::state::EditorState;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -159,10 +159,11 @@ pub fn plan_svg(
     }
     // names again, sized for this copy instead of the screen's zoom
     if let Ok(Some(g)) = svg.query_selector(".plan-labels") {
-        let mm_per_px = match size_mm {
-            Some((mw, _)) => world.width() / (mw / 25.4 * 96.0),
-            None => 20.0,
+        let to = match size_mm {
+            Some((width_mm, _)) => CopyTo::Paper { width_mm },
+            None => CopyTo::Picture,
         };
+        let mm_per_px = copy_scale(world.width(), to);
         let on = g.get_attribute("data-names").as_deref() == Some("on");
         let names = if on {
             state.with_untracked(|s| {
