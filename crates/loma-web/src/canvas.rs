@@ -14,6 +14,7 @@ use loma_editor::handles::{Corner, HandleKind};
 
 use crate::app::{Cursor, SpaceHeld, now};
 use crate::plan_art::{defs, item_view, preview_view};
+use loma_editor::plan_labels::{labels_svg, plan_labels};
 
 /// Blur a focused inspector field so its edit is committed before a press on
 /// the plan changes the selection (which replaces the inspector panel).
@@ -781,6 +782,24 @@ pub fn Canvas() -> impl IntoView {
                 .collect_view()
         })
     };
+    let crate::layers::PlanNames(names) = expect_context::<crate::layers::PlanNames>();
+    let labels = Memo::new(move |_| {
+        if !names.get() {
+            return String::new();
+        }
+        state.with(|s| {
+            if !s.preview().shapes.is_empty() {
+                return String::new(); // hide while dragging
+            }
+            let mm = s.viewport.px_to_mm(1.0);
+            let mut labels = plan_labels(s.doc(), &s.selection, s.part(), mm);
+            // a single selected object has its name in the tag
+            if s.selection.len() == 1 {
+                labels.retain(|l| l.ids != s.selection);
+            }
+            labels_svg(&labels, mm)
+        })
+    });
     let preview =
         move || state.with(|s| preview_view(s.preview().clone(), s.viewport.px_to_mm(1.0)));
     let transform = move || state.with(|s| s.viewport.svg_transform());
@@ -807,6 +826,8 @@ pub fn Canvas() -> impl IntoView {
                 {grid}
                 {photo}
                 <g class="plan-content">{content}</g>
+                <g class="plan-labels" data-names=move || if names.get() { "on" } else { "off" }
+                    inner_html=move || labels.get()></g>
                 {crate::sunmap::layer(expect_context::<crate::sunmap::SunMap>())}
                 {crate::garden::marks_view(state)}
                 {preview}

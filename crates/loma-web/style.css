@@ -1450,6 +1450,24 @@ button.title-card {
   stroke-width: 2.5;
 }
 
+/* names on the plan */
+.plan-label {
+  font-family: var(--font);
+  font-weight: 600;
+  fill: var(--plan-ink);
+  paint-order: stroke;
+  stroke: var(--plot);
+  stroke-opacity: 0.8;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.plan-label-size {
+  font-weight: 450;
+}
+
 .tag rect {
   fill: var(--tag);
 }
@@ -2012,6 +2030,13 @@ button.title-card {
   width: 320px;
   padding: 12px 14px 14px;
   z-index: 5;
+}
+.names-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 4px 10px;
+  font-size: 13px;
 }
 .layer-list {
   list-style: none;

@@ -73,7 +73,7 @@ fn print_now(state: RwSignal<EditorState>, paper: Paper, layout: Layout) {
         return;
     };
     let Some((svg, _, _)) =
-        crate::files::plan_svg(bounds, Some((layout.width_mm, layout.height_mm)))
+        crate::files::plan_svg(state, bounds, Some((layout.width_mm, layout.height_mm)))
     else {
         return;
     };
@@ -105,7 +105,7 @@ fn print_tiled(state: RwSignal<EditorState>, paper: Paper, tiling: &Tiling, over
     if overview {
         let fit = fit_in(bounds, paper, tiling.landscape);
         if let Some((svg, _, _)) =
-            crate::files::plan_svg(bounds, Some((fit.width_mm, fit.height_mm)))
+            crate::files::plan_svg(state, bounds, Some((fit.width_mm, fit.height_mm)))
         {
             // the page grid over the plan, in world units (fit.scale world mm per paper mm)
             let k = fit.scale;
@@ -142,7 +142,7 @@ fn print_tiled(state: RwSignal<EditorState>, paper: Paper, tiling: &Tiling, over
     }
     let (pw, ph) = tiling.page_mm;
     for (i, t) in tiling.tiles.iter().enumerate() {
-        let Some((svg, _, _)) = crate::files::plan_svg(t.world, Some((pw, ph))) else {
+        let Some((svg, _, _)) = crate::files::plan_svg(state, t.world, Some((pw, ph))) else {
             continue;
         };
         let [left, right, up, down] = neighbours(t, tiling);

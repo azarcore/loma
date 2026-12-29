@@ -2,6 +2,9 @@
 //! as SVG or PNG.
 
 use js_sys::{Array, Promise};
+use leptos::prelude::*;
+use loma_editor::plan_labels::{labels_svg, plan_labels};
+use loma_editor::state::EditorState;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -124,7 +127,11 @@ fn page_css(doc: &web_sys::Document) -> String {
 /// A standalone SVG of the plan: no grid, previews or selection, light colours,
 /// framed on `world` (mm) at 1 px = 20 mm.
 /// With `size_mm`, the SVG is sized in millimetres (for printing at scale).
-pub fn plan_svg(world: kurbo::Rect, size_mm: Option<(f64, f64)>) -> Option<(String, f64, f64)> {
+pub fn plan_svg(
+    state: RwSignal<EditorState>,
+    world: kurbo::Rect,
+    size_mm: Option<(f64, f64)>,
+) -> Option<(String, f64, f64)> {
     let doc = document()?;
     let live = doc.query_selector("svg.plan").ok()??;
     let svg: Element = live.clone_node_with_deep(true).ok()?.unchecked_into();
@@ -149,6 +156,22 @@ pub fn plan_svg(world: kurbo::Rect, size_mm: Option<(f64, f64)>) -> Option<(Stri
     }
     if let Ok(Some(g)) = svg.query_selector("g[transform]") {
         let _ = g.remove_attribute("transform");
+    }
+    // names again, sized for this copy instead of the screen's zoom
+    if let Ok(Some(g)) = svg.query_selector(".plan-labels") {
+        let mm_per_px = match size_mm {
+            Some((mw, _)) => world.width() / (mw / 25.4 * 96.0),
+            None => 20.0,
+        };
+        let on = g.get_attribute("data-names").as_deref() == Some("on");
+        let names = if on {
+            state.with_untracked(|s| {
+                labels_svg(&plan_labels(s.doc(), &[], s.part(), mm_per_px), mm_per_px)
+            })
+        } else {
+            String::new()
+        };
+        g.set_inner_html(&names);
     }
     let (w, h) = (world.width() / 20.0, world.height() / 20.0);
     let _ = svg.set_attribute("xmlns", SVG_NS);
