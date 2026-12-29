@@ -37,7 +37,7 @@ pub struct PlanLabel {
     pub lines: Vec<String>,
 }
 
-pub(crate) fn text_width(text: &str, size: f64) -> f64 {
+fn text_width(text: &str, size: f64) -> f64 {
     text.chars().count() as f64 * LETTER * size
 }
 
@@ -55,6 +55,22 @@ fn block(lines: &[String], mm_per_px: f64) -> (f64, f64) {
 
 fn touch(a: Rect, b: Rect) -> bool {
     a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
+}
+
+/// `at`, moved so that a box of `size` around it lies inside `frame`; in the
+/// middle of a frame that is too small for it.
+fn inside(frame: Rect, at: Point, size: (f64, f64)) -> Point {
+    let fit = |v: f64, from: f64, to: f64, half: f64| {
+        if to - from < 2.0 * half {
+            (from + to) / 2.0
+        } else {
+            v.clamp(from + half, to - half)
+        }
+    };
+    Point::new(
+        fit(at.x, frame.x0, frame.x1, size.0 / 2.0),
+        fit(at.y, frame.y0, frame.y1, size.1 / 2.0),
+    )
 }
 
 /// How far `p` is from `r` (0 inside).
@@ -476,8 +492,15 @@ pub fn plan_labels(
 
 /// The codes of a plant key on the plan. Every plant of `rows` is covered by
 /// one, on a plant of its group if there is room, so each can be looked up.
+/// Codes stay inside `frame`, the edges of the paper or picture.
 /// With `names`, areas and structures are named around them.
-pub fn code_labels(doc: &Document, rows: &[KeyRow], names: bool, mm_per_px: f64) -> Vec<PlanLabel> {
+pub fn code_labels(
+    doc: &Document,
+    rows: &[KeyRow],
+    names: bool,
+    mm_per_px: f64,
+    frame: Rect,
+) -> Vec<PlanLabel> {
     if !(mm_per_px.is_finite() && mm_per_px > 0.0) {
         return Vec::new();
     }
@@ -520,11 +543,28 @@ pub fn code_labels(doc: &Document, rows: &[KeyRow], names: bool, mm_per_px: f64)
             Point::new(bounds.x1 + size.0 / 2.0, middle.y),
             Point::new(bounds.x0 - size.0 / 2.0, middle.y),
         ]);
-        let free = |at: &&Point| {
-            let r = Rect::from_center_size(**at, size);
-            !taken.iter().any(|t| touch(*t, r))
+        let (w, h) = (bounds.width() + size.0, bounds.height() + size.1);
+        spots.extend(
+            [(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)]
+                .map(|(x, y)| Point::new(middle.x + x * w / 2.0, middle.y + y * h / 2.0)),
+        );
+        // inside the page, and as little as possible under what is there
+        let covered = |at: Point| -> f64 {
+            let r = Rect::from_center_size(at, size);
+            taken.iter().map(|t| t.intersect(r).area()).sum()
         };
-        let at = *spots.iter().find(free).unwrap_or(&spots[0]);
+        let mut at = spots[0];
+        let mut least = f64::INFINITY;
+        for spot in spots {
+            let spot = inside(frame, spot, size);
+            let over = covered(spot);
+            if over < least {
+                (at, least) = (spot, over);
+            }
+            if least <= 0.0 {
+                break;
+            }
+        }
         let r = Rect::from_center_size(at, size);
         taken.push(r);
         boxes.push(r);
@@ -948,7 +988,8 @@ mod tests {
     }
 
     fn codes(d: &Document, names: bool, mm: f64) -> Vec<PlanLabel> {
-        code_labels(d, &crate::plant_key::key_rows(d), names, mm)
+        let all = Rect::new(-1e6, -1e6, 1e6, 1e6);
+        code_labels(d, &crate::plant_key::key_rows(d), names, mm, all)
     }
 
     #[test]
@@ -1020,5 +1061,54 @@ mod tests {
         let l = codes(&d, true, 10.0);
         assert_eq!(lines(&l), vec![vec!["Oa"], vec!["Lawn", "12.0 m²"]]);
         assert!(!touch(space(&l[0], 10.0), space(&l[1], 10.0)));
+    }
+
+    /// World mm of one label px at 1:`scale` on paper.
+    fn at_scale(scale: f64) -> f64 {
+        scale * PAPER_MM / LABEL_PX
+    }
+
+    #[test]
+    fn codes_stay_inside_the_page() {
+        let row = |name, y| (0..70).map(move |i| (name, plant_at(i as f64 * 400., y, 300.)));
+        let d = doc(row("Lavender", 0.).chain(row("Hosta", 900.)).collect());
+        let mm = at_scale(500.);
+        let frame = Rect::new(-650., -650., 28_250., 1_550.);
+        let l = code_labels(&d, &crate::plant_key::key_rows(&d), false, mm, frame);
+        assert_eq!(l.len(), 2);
+        for label in &l {
+            let r = space(label, mm);
+            assert_eq!(r.union(frame), frame, "{:?}", label.lines);
+        }
+    }
+
+    #[test]
+    fn crowded_codes_hide_each_other_as_little_as_they_can() {
+        let names = [
+            "Ash", "Box", "Cedar", "Dill", "Elm", "Fern", "Gorse", "Hosta", "Iris", "Jasmine",
+            "Kale",
+        ];
+        let d = doc((0..500)
+            .map(|i| {
+                let at = (
+                    (i % 25) as f64 * 800. + (i * 37 % 11) as f64 * 60.,
+                    (i / 25) as f64 * 800. + (i * 53 % 13) as f64 * 50.,
+                );
+                (
+                    names[((i * 2_654_435_761) >> 7) % 11],
+                    plant_at(at.0, at.1, 500.),
+                )
+            })
+            .collect());
+        let mm = at_scale(250.);
+        let boxes: Vec<Rect> = codes(&d, false, mm).iter().map(|l| space(l, mm)).collect();
+        // codes of which more than half lies under another code
+        let hidden = (0..boxes.len())
+            .filter(|&i| {
+                (0..boxes.len())
+                    .any(|j| i != j && boxes[i].intersect(boxes[j]).area() > boxes[i].area() / 2.)
+            })
+            .count();
+        assert!(hidden * 10 < boxes.len(), "{hidden} of {}", boxes.len());
     }
 }

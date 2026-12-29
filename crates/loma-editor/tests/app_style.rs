@@ -218,3 +218,12 @@ fn a_dimension_has_a_line() {
     let line = rule(&screen_rules(), "line.obj.dimension").expect("a rule for it");
     assert!(line.contains("stroke:"));
 }
+
+#[test]
+fn paper_stays_white_in_a_dark_app() {
+    // the page margins follow the colour scheme, not our backgrounds
+    let css = include_str!("../../loma-web/style.css");
+    let print = &css[css.find("@media print {").expect("print rules")..];
+    let root = rule(&print.replace("\n  ", "\n"), ":root").expect("a rule for the page");
+    assert!(root.contains("color-scheme: light !important"));
+}

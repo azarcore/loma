@@ -491,6 +491,11 @@ button:disabled {
 }
 
 @media print {
+  /* the page margins follow the colour scheme: keep them white */
+  :root {
+    color-scheme: light !important;
+  }
+
   body > *:not(#print-root) {
     display: none !important;
   }

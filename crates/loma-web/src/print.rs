@@ -4,6 +4,7 @@ use crate::plan_art::PlanStyle;
 use crate::print_look::{LookControls, PrintLook};
 use leptos::prelude::*;
 use loma_core::units::{UnitSystem, format_length};
+use loma_editor::line_style::INK;
 use loma_editor::plant_key::{KeyLayout, KeyRow, key_pages, key_rows, key_svg, key_under};
 use loma_editor::print::{
     KEY_GAP_MM, Layout, Paper, STANDARD_SCALES, Tiling, best_standard_scale, cut_lines, fit_in,
@@ -24,7 +25,7 @@ enum Choice {
 }
 
 /// Everything drawn, framed with a little room around it.
-fn plan_bounds(state: RwSignal<EditorState>) -> Option<kurbo::Rect> {
+pub(crate) fn plan_bounds(state: RwSignal<EditorState>) -> Option<kurbo::Rect> {
     state.with_untracked(|s| {
         s.doc()
             .objects
@@ -194,13 +195,14 @@ fn print_tiled(
         {
             // the page grid over the plan, in world units (fit.scale world mm per paper mm)
             let k = fit.scale;
+            let mark = if style.line { INK } else { "#c0392b" };
             let grid: String = tiling
                 .tiles
                 .iter()
                 .map(|t| {
                     let w = t.world;
                     format!(
-                        r##"<rect x="{x}" y="{y}" width="{wd}" height="{ht}" fill="none" stroke="#c0392b" stroke-width="{sw}"/><text x="{tx}" y="{ty}" font-size="{fs}" fill="#c0392b" font-weight="700">{label}</text>"##,
+                        r##"<rect x="{x}" y="{y}" width="{wd}" height="{ht}" fill="none" stroke="{mark}" stroke-width="{sw}"/><text x="{tx}" y="{ty}" font-size="{fs}" fill="{mark}" font-weight="700">{label}</text>"##,
                         x = w.x0, y = w.y0, wd = w.width(), ht = w.height(), sw = 0.4 * k,
                         tx = w.x0 + 2.0 * k, ty = w.y0 + 6.0 * k, fs = 5.0 * k, label = t.label,
                     )
@@ -422,20 +424,29 @@ pub fn PrintCard() -> impl IntoView {
             format_length(l.height_mm, units)
         ))
     };
-    // where the plant key goes, if there is one
+    // the pages besides the plan's own, or that the key is under the plan
     let key_summary = move || -> Option<String> {
-        let kinds = state.with(|s| look.now(s).key.then(|| key_rows(s.doc()).len()))?;
-        let own = if let Some(l) = layout() {
-            let page = page_mm(paper.get(), l.landscape);
-            if key_under(kinds, page.0, room_under(&l, paper.get())).is_some() {
-                return Some(format!(", {}", EN.key_is_under));
-            }
-            key_pages(kinds, page).len()
-        } else {
-            key_pages(kinds, tiling()?.page_mm).len()
-        };
-        let pages = if own == 1 { EN.key_page } else { EN.key_pages };
-        Some(format!(", {} {own} {pages}", EN.key_plus))
+        let mut extra = Vec::new();
+        if tiling().is_some() && overview.get() {
+            extra.push(EN.plus_overview.to_string());
+        }
+        if let Some(kinds) = state.with(|s| look.now(s).key.then(|| key_rows(s.doc()).len())) {
+            let own = if let Some(l) = layout() {
+                let page = page_mm(paper.get(), l.landscape);
+                if key_under(kinds, page.0, room_under(&l, paper.get())).is_some() {
+                    return Some(format!(", {}", EN.key_is_under));
+                }
+                key_pages(kinds, page).len()
+            } else {
+                key_pages(kinds, tiling()?.page_mm).len()
+            };
+            let pages = if own == 1 { EN.key_page } else { EN.key_pages };
+            extra.push(format!("{own} {pages}"));
+        }
+        (!extra.is_empty()).then(|| {
+            let list = extra.join(&format!(" {} ", EN.key_and));
+            format!(", {} {list}", EN.key_plus)
+        })
     };
     let too_big = move || -> Option<String> {
         let bounds = plan_bounds(state)?;

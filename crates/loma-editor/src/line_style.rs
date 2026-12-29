@@ -65,13 +65,24 @@ const PATTERNS: [(&str, u32, u32, &str, &str); 7] = [
     ),
 ];
 
-/// The patterns, as SVG `<pattern>` elements.
-pub fn line_defs() -> String {
+/// The smallest scale (1:100) at which the patterns are drawn in their true
+/// size: smaller ones would fade away on paper.
+const TRUE_TO: f64 = 100.0;
+
+/// The patterns, as SVG `<pattern>` elements, for a copy where one mm of paper
+/// stands for `world_per_paper` mm.
+pub fn line_defs(world_per_paper: f64) -> String {
     let mut out = String::new();
+    let grow = world_per_paper / TRUE_TO;
+    let grow = if grow.is_finite() && grow > 1.0 {
+        format!(r#" patternTransform="scale({grow})""#)
+    } else {
+        String::new()
+    };
     for (id, w, h, lines, dots) in PATTERNS {
         let _ = write!(
             out,
-            r#"<pattern id="{id}" width="{w}" height="{h}" patternUnits="userSpaceOnUse"><rect width="{w}" height="{h}" fill="{PAPER}"/>"#
+            r#"<pattern id="{id}" width="{w}" height="{h}" patternUnits="userSpaceOnUse"{grow}><rect width="{w}" height="{h}" fill="{PAPER}"/>"#
         );
         for (d, width) in [(lines, 7), (dots, 22)] {
             if !d.is_empty() {
@@ -118,7 +129,7 @@ mod tests {
     fn pattern(class: &str) -> (String, String) {
         let fill = line_material(class).unwrap();
         let id = fill.trim_start_matches("url(#").trim_end_matches(')');
-        let defs = line_defs();
+        let defs = line_defs(100.0);
         let at = defs.find(&format!("id=\"{id}\"")).expect(id);
         let end = at + defs[at..].find("</pattern>").unwrap();
         (id.to_string(), defs[at..end].to_string())
@@ -140,7 +151,7 @@ mod tests {
 
     #[test]
     fn patterns_use_only_ink_and_paper() {
-        let defs = line_defs();
+        let defs = line_defs(100.0);
         let mut rest = defs.as_str();
         while let Some(at) = rest.find("\"#") {
             let colour = &rest[at + 1..at + 8];
@@ -156,11 +167,20 @@ mod tests {
             .iter()
             .map(|c| format!("<path fill=\"{}\"/>", line_material(c).unwrap()))
             .collect();
-        let copy = crate::render::scope_ids(&format!("{}{uses}", line_defs()), "-out");
+        let copy = crate::render::scope_ids(&format!("{}{uses}", line_defs(100.0)), "-out");
         for part in copy.split("url(#").skip(1) {
             let id = part.split(')').next().unwrap();
             assert!(id.ends_with("-out"));
             assert!(copy.contains(&format!("id=\"{id}\"")), "{id}");
         }
+    }
+
+    #[test]
+    fn patterns_stay_visible_at_small_scales() {
+        assert!(!line_defs(50.0).contains("patternTransform"));
+        assert!(!line_defs(f64::NAN).contains("patternTransform"));
+        // at 1:500 a line is as wide on paper as at 1:100
+        let defs = line_defs(500.0);
+        assert_eq!(defs.matches(r#"patternTransform="scale(5)""#).count(), 7);
     }
 }

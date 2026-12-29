@@ -10,7 +10,6 @@ use loma_core::model::{Color, Document, ObjectId, ObjectKind, PlantCategory, Pla
 use loma_core::units::{UnitSystem, format_length};
 
 use crate::list::escape;
-use crate::plan_labels::text_width;
 use crate::render::color_css;
 use crate::strings::{EN, category_label};
 use crate::symbols::{plant_art, plant_class};
@@ -152,13 +151,35 @@ pub fn key_pages(rows: usize, page: (f64, f64)) -> Vec<KeyLayout> {
         .collect()
 }
 
+/// The widest a letter gets in the fonts a key may be shown in, in ems.
+/// Cautious: a name that is cut early still reads, one that runs into the
+/// next column hides another plant's code.
+fn letter_width(c: char) -> f64 {
+    match c {
+        'W' | 'M' | 'm' | '…' | '@' | '%' | '—' => 1.05,
+        'w' => 0.85,
+        // emoji, then the wide scripts of East Asia
+        '\u{1f000}'.. | '\u{2600}'..='\u{27bf}' => 1.4,
+        '\u{1100}'.. => 1.05,
+        c if c.is_uppercase() => 0.8,
+        _ => 0.6,
+    }
+}
+
 /// `text`, cut to `width` with "…" if it is longer.
 fn fitted(text: &str, size: f64, width: f64) -> String {
-    if text_width(text, size) <= width {
+    let ems = width / size;
+    if text.chars().map(letter_width).sum::<f64>() <= ems {
         return text.to_string();
     }
-    let room = (width / text_width("m", size)) as usize;
-    let cut: String = text.chars().take(room.saturating_sub(1)).collect();
+    let mut used = letter_width('…');
+    let cut: String = text
+        .chars()
+        .take_while(|&c| {
+            used += letter_width(c);
+            used <= ems
+        })
+        .collect();
     format!("{}…", cut.trim_end())
 }
 
@@ -445,5 +466,25 @@ mod tests {
         assert!(svg_of(&rows, false).contains("rgba("));
         let line = svg_of(&rows, true);
         assert!(!line.contains("rgb") && !line.contains('#') && line.contains("bloom"));
+    }
+
+    #[test]
+    fn wide_letters_are_cut_sooner() {
+        let room = 40.0;
+        // the widest each may be in a bold system font, in ems
+        for (letter, em) in [
+            ('W', 1.0),
+            ('H', 0.76),
+            ('m', 0.9),
+            ('花', 1.0),
+            ('🌷', 1.3),
+        ] {
+            let cut = fitted(&letter.to_string().repeat(60), NAME_TEXT, room);
+            let letters = cut.chars().count() - 1;
+            assert!(cut.ends_with('…') && letters > 5, "{cut}");
+            assert!((letters as f64 * em + 1.0) * NAME_TEXT <= room, "{cut}");
+        }
+        assert_eq!(fitted("Hardy Geranium", NAME_TEXT, room), "Hardy Geranium");
+        assert_eq!(fitted("あじさい", NAME_TEXT, room), "あじさい");
     }
 }

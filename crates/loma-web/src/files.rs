@@ -164,6 +164,11 @@ pub fn plan_svg(
             }
         }
     }
+    let to = match size_mm {
+        Some((width_mm, _)) => CopyTo::Paper { width_mm },
+        None => CopyTo::Picture,
+    };
+    let mm_per_px = copy_scale(world.width(), to);
     if style.line {
         // colour laid over the plan has no place in black and white
         for selector in [".sun-map-layer", ".garden-marks"] {
@@ -172,7 +177,7 @@ pub fn plan_svg(
             }
         }
         if let Ok(Some(defs)) = svg.query_selector("defs") {
-            defs.set_inner_html(&line_defs());
+            defs.set_inner_html(&line_defs(world_per_paper_mm(mm_per_px)));
         }
         let _ = svg.set_attribute("data-style", "line");
     }
@@ -181,11 +186,6 @@ pub fn plan_svg(
     }
     // the plan again, with details and text for this copy instead of the
     // screen's zoom
-    let to = match size_mm {
-        Some((width_mm, _)) => CopyTo::Paper { width_mm },
-        None => CopyTo::Picture,
-    };
-    let mm_per_px = copy_scale(world.width(), to);
     let mut drawn = None; // dropping it takes the drawing away again
     if let Ok(Some(g)) = svg.query_selector(".plan-content") {
         g.set_inner_html("");
@@ -198,9 +198,12 @@ pub fn plan_svg(
     }
     if let Ok(Some(g)) = svg.query_selector(".plan-labels") {
         let on = g.get_attribute("data-names").as_deref() == Some("on");
+        // the whole plan, also for one sheet of it: codes are in the same
+        // place on every sheet
+        let frame = crate::print::plan_bounds(state).unwrap_or(world);
         let names = state.with_untracked(|s| {
             let labels = if style.key {
-                code_labels(s.doc(), &key_rows(s.doc()), on, mm_per_px)
+                code_labels(s.doc(), &key_rows(s.doc()), on, mm_per_px, frame)
             } else if on {
                 plan_labels(s.doc(), &[], s.part(), mm_per_px, &[])
             } else {
