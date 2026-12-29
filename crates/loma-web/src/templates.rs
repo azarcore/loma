@@ -27,7 +27,7 @@ fn thumbnail(t: &Template) -> impl IntoView + use<> {
     let mm_per_px = (w + 2.0 * margin) / THUMB_PX;
     let items = scene(&doc, &[])
         .into_iter()
-        .map(|it| item_view(it, mm_per_px))
+        .map(|it| item_view(it, mm_per_px, false))
         .collect_view();
     view! {
         <svg class="template-thumb plan-thumb" aria-hidden="true" preserveAspectRatio="xMidYMid meet"

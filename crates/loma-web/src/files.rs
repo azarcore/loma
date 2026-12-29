@@ -1,9 +1,14 @@
 //! Files in and out: download, pick a file to import, and export the plan
 //! as SVG or PNG.
 
+use crate::plan_art::PlanStyle;
 use js_sys::{Array, Promise};
 use leptos::prelude::*;
-use loma_editor::plan_labels::{CopyTo, PICTURE_PX, copy_scale, labels_svg, plan_labels};
+use loma_editor::line_style::line_defs;
+use loma_editor::plan_labels::{
+    CopyTo, PICTURE_PX, code_labels, copy_scale, labels_svg, plan_labels, world_per_paper_mm,
+};
+use loma_editor::plant_key::{key_rows, key_svg, key_under};
 use loma_editor::state::EditorState;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -12,6 +17,9 @@ use web_sys::{
     Blob, BlobPropertyBag, CanvasRenderingContext2d, CssStyleSheet, Element, HtmlAnchorElement,
     HtmlCanvasElement, HtmlImageElement, HtmlInputElement, Url, XmlSerializer,
 };
+
+/// Blank space beside and below the key of a picture (paper mm).
+const KEY_EDGE_MM: f64 = 5.0;
 
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
@@ -107,7 +115,7 @@ fn page_css(doc: &web_sys::Document) -> String {
         let copied = sheet
             .owner_node()
             .and_then(|n| n.dyn_into::<Element>().ok())
-            .is_some_and(|el| matches!(el.closest("#print-root, svg"), Ok(Some(_))));
+            .is_some_and(|el| matches!(el.closest("#print-root, #print-page, svg"), Ok(Some(_))));
         if copied {
             continue;
         }
@@ -126,11 +134,13 @@ fn page_css(doc: &web_sys::Document) -> String {
 
 /// A standalone SVG of the plan: no grid, previews or selection, light colours,
 /// framed on `world` (mm), as a picture [`PICTURE_PX`] wide.
-/// With `size_mm`, the SVG is sized in millimetres (for printing at scale).
+/// With `size_mm`, the SVG is sized in millimetres (for printing at scale), and
+/// a key is left to the page around it.
 pub fn plan_svg(
     state: RwSignal<EditorState>,
     world: kurbo::Rect,
     size_mm: Option<(f64, f64)>,
+    style: PlanStyle,
 ) -> Option<(String, f64, f64)> {
     let doc = document()?;
     let live = doc.query_selector("svg.plan").ok()??;
@@ -154,16 +164,28 @@ pub fn plan_svg(
             }
         }
     }
-    if let Ok(Some(g)) = svg.query_selector("g[transform]") {
-        let _ = g.remove_attribute("transform");
-    }
-    // the plan again, with details and text for this copy instead of the
-    // screen's zoom
     let to = match size_mm {
         Some((width_mm, _)) => CopyTo::Paper { width_mm },
         None => CopyTo::Picture,
     };
     let mm_per_px = copy_scale(world.width(), to);
+    if style.line {
+        // colour laid over the plan has no place in black and white
+        for selector in [".sun-map-layer", ".garden-marks"] {
+            if let Ok(Some(n)) = svg.query_selector(selector) {
+                n.remove();
+            }
+        }
+        if let Ok(Some(defs)) = svg.query_selector("defs") {
+            defs.set_inner_html(&line_defs(world_per_paper_mm(mm_per_px)));
+        }
+        let _ = svg.set_attribute("data-style", "line");
+    }
+    if let Ok(Some(g)) = svg.query_selector("g[transform]") {
+        let _ = g.remove_attribute("transform");
+    }
+    // the plan again, with details and text for this copy instead of the
+    // screen's zoom
     let mut drawn = None; // dropping it takes the drawing away again
     if let Ok(Some(g)) = svg.query_selector(".plan-content") {
         g.set_inner_html("");
@@ -171,33 +193,51 @@ pub fn plan_svg(
             state,
             g.unchecked_into(),
             mm_per_px,
+            style.line,
         ));
     }
     if let Ok(Some(g)) = svg.query_selector(".plan-labels") {
         let on = g.get_attribute("data-names").as_deref() == Some("on");
-        let names = if on {
-            state.with_untracked(|s| {
-                labels_svg(
-                    &plan_labels(s.doc(), &[], s.part(), mm_per_px, &[]),
-                    mm_per_px,
-                )
-            })
-        } else {
-            String::new()
-        };
+        // the whole plan, also for one sheet of it: codes are in the same
+        // place on every sheet
+        let frame = crate::print::plan_bounds(state).unwrap_or(world);
+        let names = state.with_untracked(|s| {
+            let labels = if style.key {
+                code_labels(s.doc(), &key_rows(s.doc()), on, mm_per_px, frame)
+            } else if on {
+                plan_labels(s.doc(), &[], s.part(), mm_per_px, &[])
+            } else {
+                Vec::new()
+            };
+            labels_svg(&labels, mm_per_px)
+        });
         g.set_inner_html(&names);
     }
-    let (w, h) = (PICTURE_PX, PICTURE_PX * world.height() / world.width());
+    // a picture has its key below the plan, in lettering of the same size
+    let mut height = world.height();
+    let mut key = String::new();
+    if style.key && size_mm.is_none() {
+        let k = world_per_paper_mm(mm_per_px);
+        let width = world.width() / k - 2.0 * KEY_EDGE_MM;
+        state.with_untracked(|s| {
+            let rows = key_rows(s.doc());
+            if let Some(layout) = key_under(rows.len(), width, f64::INFINITY) {
+                let edge = KEY_EDGE_MM * k;
+                key = format!(
+                    r#"<g transform="translate({:.1} {:.1}) scale({k})">{}</g>"#,
+                    world.x0 + edge,
+                    world.y1,
+                    key_svg(&rows, &layout, s.doc().units, style.line)
+                );
+                height += layout.height * k + edge;
+            }
+        });
+    }
+    let (w, h) = (PICTURE_PX, PICTURE_PX * height / world.width());
     let _ = svg.set_attribute("xmlns", SVG_NS);
     let _ = svg.set_attribute(
         "viewBox",
-        &format!(
-            "{} {} {} {}",
-            world.x0,
-            world.y0,
-            world.width(),
-            world.height()
-        ),
+        &format!("{} {} {} {}", world.x0, world.y0, world.width(), height),
     );
     let (width, height) = match size_mm {
         Some((mw, mh)) => (format!("{mw:.2}mm"), format!("{mh:.2}mm")),
@@ -207,10 +247,13 @@ pub fn plan_svg(
     let _ = svg.set_attribute("height", &height);
     let _ = svg.set_attribute("data-theme", "light");
     let _ = svg.set_attribute("style", "background:#ffffff");
-    let style = doc.create_element_ns(Some(SVG_NS), "style").ok()?;
-    style.set_text_content(Some(&page_css(&doc)));
-    let _ = svg.prepend_with_node_1(&style);
-    let text = XmlSerializer::new().ok()?.serialize_to_string(&svg).ok()?;
+    let sheet = doc.create_element_ns(Some(SVG_NS), "style").ok()?;
+    sheet.set_text_content(Some(&page_css(&doc)));
+    let _ = svg.prepend_with_node_1(&sheet);
+    let mut text = XmlSerializer::new().ok()?.serialize_to_string(&svg).ok()?;
+    if let Some(end) = text.rfind("</svg>") {
+        text.insert_str(end, &key);
+    }
     drop(drawn);
     Some((loma_editor::render::scope_ids(&text, "-out"), w, h))
 }

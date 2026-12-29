@@ -393,25 +393,28 @@ fn content_view(
     s: &EditorState,
     selection: &[loma_core::model::ObjectId],
     mm_per_px: f64,
+    line: bool,
 ) -> impl IntoView + use<> {
     loma_editor::render::scene_in(s.doc(), selection, Some(s.part()))
         .into_iter()
-        .map(|it| item_view(it, mm_per_px))
+        .map(|it| item_view(it, mm_per_px, line))
         .collect_view()
 }
 
 /// Draw the plan again inside `into`, nothing selected, with details and text
-/// for `mm_per_px` instead of the screen's zoom. It stays until the handle is
+/// for `mm_per_px` instead of the screen's zoom, as a black-line plan if
+/// `line`. It stays until the handle is
 /// dropped.
 pub fn draw_copy(
     state: RwSignal<EditorState>,
     into: web_sys::HtmlElement,
     mm_per_px: f64,
+    line: bool,
 ) -> impl Sized {
     let owner = PLAN_OWNER.with(|o| o.borrow().clone()).unwrap_or_default();
     owner.with(|| {
         leptos::mount::mount_to(into, move || {
-            state.with_untracked(|s| content_view(s, &[], mm_per_px))
+            state.with_untracked(|s| content_view(s, &[], mm_per_px, line))
         })
     })
 }
@@ -763,7 +766,8 @@ pub fn Canvas() -> impl IntoView {
         })
     };
     let handles = move || state.with(handles_view);
-    let content = move || state.with(|s| content_view(s, &s.selection, s.viewport.px_to_mm(1.0)));
+    let content =
+        move || state.with(|s| content_view(s, &s.selection, s.viewport.px_to_mm(1.0), false));
     PLAN_OWNER.with(|o| *o.borrow_mut() = Owner::current());
     let crate::layers::PlanNames(names) = expect_context::<crate::layers::PlanNames>();
     let labels = Memo::new(move |_| {

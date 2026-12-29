@@ -20,6 +20,7 @@ mod phone_bar;
 mod photos;
 mod plan_art;
 mod print;
+mod print_look;
 mod pwa;
 mod reminders;
 mod size_box;

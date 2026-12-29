@@ -382,6 +382,31 @@ pub fn plant_art(center: Point, r: f64, symbol: PlantSymbol, category: PlantCate
     }
 }
 
+/// The classes that colour a plant's symbol.
+pub fn plant_class(symbol: PlantSymbol, category: PlantCategory) -> String {
+    let conifer = if symbol == PlantSymbol::Conifer {
+        " sym-conifer"
+    } else {
+        ""
+    };
+    format!("cat-{}{conifer}", category_key(category))
+}
+
+fn category_key(c: PlantCategory) -> &'static str {
+    match c {
+        PlantCategory::Tree => "tree",
+        PlantCategory::FruitTree => "fruit-tree",
+        PlantCategory::Shrub => "shrub",
+        PlantCategory::Perennial => "perennial",
+        PlantCategory::Annual => "annual",
+        PlantCategory::Grass => "grass",
+        PlantCategory::Climber => "climber",
+        PlantCategory::Vegetable => "vegetable",
+        PlantCategory::Herb => "herb",
+        PlantCategory::Other => "other",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

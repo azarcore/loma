@@ -458,6 +458,7 @@ pub fn App() -> impl IntoView {
     crate::hub::provide_hub();
     provide_context(crate::layers::LayersOpen(RwSignal::new(false)));
     crate::layers::provide_plan_names();
+    crate::print_look::provide_print_look();
     provide_context(crate::more_menu::MoreOpen(RwSignal::new(false)));
     let sheet = RwSignal::new(None);
     provide_context(crate::phone_bar::ToolSheet(sheet));

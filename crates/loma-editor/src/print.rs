@@ -43,6 +43,19 @@ fn printable(paper: Paper, landscape: bool) -> (f64, f64) {
     )
 }
 
+/// The part of a page a plan or a key may fill (width, height).
+pub fn page_mm(paper: Paper, landscape: bool) -> (f64, f64) {
+    printable(paper, landscape)
+}
+
+/// Blank space between the plan and a key under it.
+pub const KEY_GAP_MM: f64 = 4.0;
+
+/// The free height under a one-page plan, for a key.
+pub fn room_under(layout: &Layout, paper: Paper) -> f64 {
+    printable(paper, layout.landscape).1 - layout.height_mm - KEY_GAP_MM
+}
+
 /// Lay out `world` (mm) at 1:`scale` on `paper` inside the margins, picking the
 /// orientation that fits (if both fit, landscape for plans wider than tall).
 pub fn layout_at(world: kurbo::Rect, paper: Paper, scale: u32) -> Option<Layout> {
@@ -417,5 +430,12 @@ mod tests {
         assert!(l.landscape);
         let (aw, ah) = printable(Paper::A4, true);
         assert!(l.width_mm <= aw + 1e-9 && (l.height_mm - ah).abs() < 1e-6);
+    }
+
+    #[test]
+    fn room_under_is_what_the_page_leaves() {
+        let l = layout_at(kurbo::Rect::new(0., 0., 13_000., 9_000.), Paper::A4, 100).unwrap();
+        assert!(l.landscape);
+        assert!((room_under(&l, Paper::A4) - 72.).abs() < 1e-9);
     }
 }

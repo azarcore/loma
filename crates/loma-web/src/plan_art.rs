@@ -5,9 +5,20 @@
 use leptos::prelude::*;
 use loma_core::geometry::Point;
 use loma_core::model::{Color, PlantCategory, PlantSymbol};
+use loma_editor::line_style::{PAPER, line_material};
 use loma_editor::render::{RenderItem, RenderShape, color_css};
-use loma_editor::symbols::{PlantArt, plant_art};
+use loma_editor::symbols::{PlantArt, plant_art, plant_class};
 use loma_editor::tools::Preview;
+
+/// How a print or picture draws the plan. The plan on screen is always the
+/// default: in colour, with names.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PlanStyle {
+    /// Black lines and patterns on white, no colour.
+    pub line: bool,
+    /// Short codes on the plants, and a key that explains them.
+    pub key: bool,
+}
 
 const HAIRLINE_PX: f64 = 1.25;
 const LABEL_PX: f64 = 12.0;
@@ -67,8 +78,9 @@ fn material(class: &str) -> Option<&'static str> {
 }
 
 /// The strokes and fills of a plant's symbol; colours come from the
-/// `cat-…` / `sym-conifer` class around it. Without `detailed`, only its shape.
-fn plant_body(art: PlantArt, flower: Option<Color>, detailed: bool) -> impl IntoView {
+/// `cat-…` / `sym-conifer` class around it. Without `detailed`, only its shape;
+/// as `line` drawing, flowers are open circles.
+fn plant_body(art: PlantArt, flower: Option<Color>, detailed: bool, line: bool) -> impl IntoView {
     let blades_only = art.outline.is_empty();
     let outline = (!blades_only).then(|| {
         view! {
@@ -83,7 +95,16 @@ fn plant_body(art: PlantArt, flower: Option<Color>, detailed: bool) -> impl Into
     let flowers = flower.filter(|_| detailed).map(|c| {
         art.flowers
             .into_iter()
-            .map(|p| view! { <circle cx=p.x cy=p.y r=art.flower_r fill=color_css(c) /> })
+            .map(|p| {
+                if line {
+                    view! {
+                        <circle cx=p.x cy=p.y r=art.flower_r class="bloom" vector-effect="non-scaling-stroke" />
+                    }
+                    .into_any()
+                } else {
+                    view! { <circle cx=p.x cy=p.y r=art.flower_r fill=color_css(c) /> }.into_any()
+                }
+            })
             .collect_view()
     });
     let centre = (detailed && art.centre_r > 0.0).then(
@@ -92,8 +113,9 @@ fn plant_body(art: PlantArt, flower: Option<Color>, detailed: bool) -> impl Into
     view! { {outline}{marks}{flowers}{centre} }
 }
 
-/// One drawn object. `mm_per_px` converts screen sizes to world sizes.
-pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
+/// One drawn object. `mm_per_px` converts screen sizes to world sizes; `line`
+/// draws it for the black-line plan.
+pub fn item_view(it: RenderItem, mm_per_px: f64, line: bool) -> AnyView {
     let class = if it.faded {
         format!("obj {} faded", it.class)
     } else {
@@ -109,7 +131,7 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
             // paths, fences, walls, hedges: a darker edge under a lighter body
             Some(w) => {
                 let inner = (w - 3.0 * mm_per_px).max(w * 0.5);
-                let shadow = (it.class == "hedge").then(|| {
+                let shadow = (it.class == "hedge" && !line).then(|| {
                     view! {
                         <path d=d.clone() transform="translate(80 80)" fill="none" class="plan-shadow-line"
                             stroke-width=w stroke-linecap="round" stroke-linejoin="round" />
@@ -129,15 +151,19 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
                 .into_any()
             }
             None => {
-                let paint = material(it.class)
-                    .map(str::to_string)
-                    .unwrap_or_else(|| css(it.fill));
-                let shadow = (it.class == "structure").then(|| {
+                let paint = if line {
+                    line_material(it.class).unwrap_or(PAPER).to_string()
+                } else {
+                    material(it.class)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| css(it.fill))
+                };
+                let shadow = (it.class == "structure" && !line).then(|| {
                     view! { <path d=d.clone() transform="translate(120 120)" class="plan-shadow" /> }
                 });
                 // water: one thin line following the edge, drawn as two wide
                 // strokes of which only the inside shows
-                let shore = (it.class == "water").then(|| {
+                let shore = (it.class == "water" && !line).then(|| {
                     let id = format!("w-{}", it.id.0);
                     let inside = format!("url(#{id})");
                     view! {
@@ -172,13 +198,14 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
             let conifer = symbol == PlantSymbol::Conifer;
             let tall =
                 conifer || matches!(category, PlantCategory::Tree | PlantCategory::FruitTree);
-            let shadow = tall.then(|| {
+            let shadow = (tall && !line).then(|| {
                 let shift = format!("translate({:.1} {:.1})", r * 0.10, r * 0.12);
                 view! { <path d=art.outline.clone() transform=shift class="plan-shadow" /> }
             });
             let detailed = 2.0 * r / mm_per_px >= DETAIL_PX;
             let class = format!("{class} {}", plant_class(symbol, category));
-            view! { <g class=class>{shadow}{plant_body(art, flower, detailed)}</g> }.into_any()
+            view! { <g class=class>{shadow}{plant_body(art, flower, detailed, line)}</g> }
+                .into_any()
         }
         RenderShape::Line { from, to } => view! {
             <line x1=from.x y1=from.y x2=to.x y2=to.y class=class stroke-width=HAIRLINE_PX
@@ -203,16 +230,6 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
     }
     let highlight = highlight_view(&it.shape, mm_per_px, "selection");
     view! { <g>{main}{highlight}</g> }.into_any()
-}
-
-/// The classes that colour a plant's symbol.
-fn plant_class(symbol: PlantSymbol, category: PlantCategory) -> String {
-    let conifer = if symbol == PlantSymbol::Conifer {
-        " sym-conifer"
-    } else {
-        ""
-    };
-    format!("cat-{}{conifer}", category_key(category))
 }
 
 /// Outline used for selection highlights and drawing previews.
@@ -434,7 +451,7 @@ pub fn plant_swatch(
     let class = format!("swatch {}", plant_class(symbol, category));
     view! {
         <svg viewBox="-240 -240 480 480" class=class aria-hidden="true">
-            {plant_body(art, flower, true)}
+            {plant_body(art, flower, true, false)}
         </svg>
     }
 }
@@ -451,20 +468,5 @@ pub fn furniture_swatch(f: loma_editor::catalog::FurnitureDef) -> impl IntoView 
             <rect x=-w / 2.0 y=-d / 2.0 width=w height=d class="swatch-fill" />
             <path d=marks transform=scale class="swatch-marks" vector-effect="non-scaling-stroke" />
         </svg>
-    }
-}
-
-pub fn category_key(c: PlantCategory) -> &'static str {
-    match c {
-        PlantCategory::Tree => "tree",
-        PlantCategory::FruitTree => "fruit-tree",
-        PlantCategory::Shrub => "shrub",
-        PlantCategory::Perennial => "perennial",
-        PlantCategory::Annual => "annual",
-        PlantCategory::Grass => "grass",
-        PlantCategory::Climber => "climber",
-        PlantCategory::Vegetable => "vegetable",
-        PlantCategory::Herb => "herb",
-        PlantCategory::Other => "other",
     }
 }
