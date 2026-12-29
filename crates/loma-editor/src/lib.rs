@@ -135,4 +135,6 @@ pub mod sunmap;
 pub mod symbols;
 pub mod templates;
 pub mod timezones;
+pub mod tool_list;
 pub mod tools;
+pub mod workspace;
