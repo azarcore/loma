@@ -16,7 +16,7 @@ pub use house::{
     wall_lines,
 };
 pub use snap::{SnapKind, SnapResult, SnapSettings, snap, snap_angle};
-pub use stairs::{climb, stairs_of};
+pub use stairs::{climb, room_floor, stairs_of, stairwells};
 
 #[cfg(test)]
 pub(crate) mod test_util {

@@ -1,13 +1,14 @@
 //! Stairs: their steps, their file, and the opening they cut in the floor above.
 
 use loma_core::command::Command;
-use loma_core::geometry::{Point, StairPlan, stair_plan};
+use loma_core::geometry::{Point, Shape, Space, StairPlan, stair_plan};
 use loma_core::io::{from_json, to_json};
 use loma_core::model::{
-    Document, Object, ObjectId, ObjectKind, StairStyle, Storey, StoreyId, TurnSide,
+    Document, FloorFinish, Object, ObjectId, ObjectKind, StairStyle, Storey, StoreyId, TurnSide,
 };
 use loma_core::query::{
-    SnapKind, SnapSettings, climb, floor_view, hit_test, snap, stairs_of, up_to,
+    SnapKind, SnapSettings, climb, floor_view, hit_test, room_floor, snap, stairs_of, stairwells,
+    up_to,
 };
 
 const V5: &str = include_str!("fixtures/house_v5.loma.json");
@@ -372,4 +373,187 @@ fn picked_by_its_outline() {
         (e.kind, e.point),
         (SnapKind::Edge, Point::new(-450., -1000.))
     );
+}
+
+fn rect(x: f64, y: f64, w: f64, h: f64) -> Vec<Point> {
+    [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+        .map(Point::from)
+        .to_vec()
+}
+
+fn room() -> Space {
+    Space {
+        outer: rect(0., 0., 5000., 4000.),
+        holes: Vec::new(),
+    }
+}
+
+fn whole(spaces: &[Space]) -> f64 {
+    spaces.iter().map(Space::area).sum()
+}
+
+#[test]
+fn a_cut_inside_is_a_hole() {
+    let left = room().without(&[rect(1000., 300., 900., 3500.)]);
+    assert_eq!((left.len(), left[0].holes.len()), (1, 1));
+    assert!((left[0].area() - 16_850_000.).abs() < 1.);
+}
+
+#[test]
+fn a_cut_at_the_edge_is_a_notch() {
+    // exactly on the edge, over it, and too close to see a gap
+    for x in [0., -200., 0.4] {
+        let w = if x == -200. { 1100. } else { 900. };
+        let left = room().without(&[rect(x, 300., w, 3500.)]);
+        assert_eq!((left.len(), left[0].holes.len()), (1, 0), "{x}");
+        assert!(
+            (left[0].area() - 16_850_000.).abs() < 1500.,
+            "{x}: {}",
+            left[0].area()
+        );
+    }
+    // in the corner
+    let left = room().without(&[rect(0., 500., 900., 3500.)]);
+    assert_eq!((left.len(), left[0].outer.len()), (1, 6));
+    assert!((left[0].area() - 16_850_000.).abs() < 1.);
+}
+
+#[test]
+fn a_cut_across_makes_two() {
+    let left = room().without(&[rect(1000., -100., 900., 4300.)]);
+    assert_eq!(left.len(), 2);
+    assert!((whole(&left) - 4100. * 4000.).abs() < 1.);
+    assert!(left[0].area() > left[1].area());
+}
+
+#[test]
+fn a_cut_over_everything_leaves_nothing() {
+    assert!(room().without(&[rect(-10., -10., 5020., 4020.)]).is_empty());
+    assert!(room().without(&[rect(0., 0., 5000., 4000.)]).is_empty());
+}
+
+#[test]
+fn a_cut_beside_changes_nothing() {
+    for cut in [rect(5000., 0., 900., 3500.), rect(9000., 0., 900., 3500.)] {
+        assert_eq!(room().without(&[cut]), [room()]);
+    }
+    assert_eq!(room().without(&[]), [room()]);
+}
+
+#[test]
+fn cuts_that_overlap_count_once() {
+    let left = room().without(&[
+        rect(1000., 500., 900., 2000.),
+        rect(1500., 500., 900., 2000.),
+    ]);
+    assert!((whole(&left) - (20e6 - 1400. * 2000.)).abs() < 1.);
+}
+
+#[test]
+fn a_cut_over_a_hole() {
+    let mut r = room();
+    r.holes.push(rect(1000., 1000., 1000., 1000.));
+    let left = r.without(&[rect(1500., 1000., 1000., 1000.)]);
+    assert!((whole(&left) - (20e6 - 1500. * 1000.)).abs() < 1.);
+    // a turned one
+    let turned = with(straight(), |f, r, _, _, _| {
+        *f = Point::new(3000., 3800.);
+        *r = 20.;
+    });
+    let left = r.without(&[plan(&turned).outline]);
+    assert!(
+        (whole(&left) - (19e6 - 900. * 3500.)).abs() < 1.,
+        "{}",
+        whole(&left)
+    );
+}
+
+#[test]
+fn wells_come_from_the_floor_below() {
+    let mut d = house(Some(2500.), &[2500., 2500.]);
+    let (first, second) = (d.storeys[0].id, d.storeys[1].id);
+    add(&mut d, None, straight());
+    let up = add(&mut d, Some(first), stairs(StairStyle::U, TurnSide::Left));
+    // hidden or not, there's a hole in the floor
+    d.layers[0].visible = false;
+    assert!(stairwells(&d, None).is_empty());
+    let wells = stairwells(&d, Some(first));
+    assert_eq!(wells.len(), 1);
+    same_box(&wells[0], (-450., -3500., 900., 3500.));
+    let wells = stairwells(&d, Some(second));
+    assert_eq!(
+        wells,
+        [stairs_of(&d, d.object(up).unwrap()).unwrap().outline]
+    );
+}
+
+#[test]
+fn a_room_without_its_stairwell() {
+    let kind = ObjectKind::Room {
+        shape: Shape::rect(Point::ZERO, 5000., 4000.),
+        holes: vec![Shape::rect(Point::new(4000., 1000.), 500., 500.)],
+        floor: FloorFinish::Wood,
+        height: 2500.,
+        seed: None,
+    };
+    let left = room_floor(&kind, &[rect(0., 0., 900., 3500.)]).unwrap();
+    assert!((whole(&left) - 16_600_000.).abs() < 1.);
+    // untouched, it stays exactly what it is
+    assert_eq!(room_floor(&kind, &[]), None);
+    assert_eq!(room_floor(&kind, &[rect(9000., 0., 900., 3500.)]), None);
+    assert_eq!(room_floor(&wall(2500.), &[rect(0., 0., 900., 3500.)]), None);
+}
+
+#[test]
+fn what_is_left_and_what_is_cut_make_the_room() {
+    // the same made-up numbers every time
+    let mut seed = 7u64;
+    let mut next = |lo: f64, hi: f64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        lo + (seed >> 33) as f64 / (1u64 << 31) as f64 * (hi - lo)
+    };
+    let styles = [StairStyle::Straight, StairStyle::L, StairStyle::U];
+    for i in 0..3000 {
+        // an L-shaped room round a chimney
+        let (w, d) = (next(3000., 7000.), next(3000., 7000.));
+        let (x, y) = (next(1500., w - 500.), next(1500., d - 500.));
+        let outer = [(0., 0.), (w, 0.), (w, y), (x, y), (x, d), (0., d)].map(Point::from);
+        let room = Space {
+            outer: outer.to_vec(),
+            holes: vec![rect(500., 500., 600., 400.)],
+        };
+        // round numbers half of the time, so edges fall on edges
+        let turned = next(0., 1.) < 0.5;
+        let snap = |v: f64| if turned { v } else { (v / 100.).round() * 100. };
+        let foot = Point::new(snap(next(-500., w)), snap(next(0., d + 500.)));
+        let deg = if turned {
+            next(0., 360.)
+        } else {
+            snap(next(0., 4.) * 9000. / 100.) * 0.9
+        };
+        let kind = with(stairs(styles[i % 3], TurnSide::Left), |f, r, _, _, _| {
+            *f = foot;
+            *r = deg;
+        });
+        let cut = plan(&kind).outline;
+        let shared = room.overlap(&Space {
+            outer: cut.clone(),
+            holes: Vec::new(),
+        });
+        let left = room.without(&[cut]);
+        // leftovers under 100 × 100 mm are let go
+        let lost = room.area() - shared - whole(&left);
+        assert!(
+            (-10_050.0..40_000.).contains(&lost),
+            "{i}: {lost} mm² off, {w} {d} {x} {y} {foot:?} {deg}"
+        );
+        for s in &left {
+            assert!(
+                room.overlap(s) > s.area() - 20_000.,
+                "{i}: outside the room"
+            );
+        }
+    }
 }

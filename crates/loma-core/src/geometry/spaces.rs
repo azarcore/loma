@@ -137,6 +137,37 @@ impl Space {
             .sum()
     }
 
+    /// What is left of it without `cuts`, largest first: itself when none
+    /// reaches it. Leftovers too small to be a space are dropped.
+    pub fn without(&self, cuts: &[Vec<Point>]) -> Vec<Space> {
+        let cuts: Vec<Space> = cuts
+            .iter()
+            .filter(|c| c.len() > 2)
+            .map(|c| Space {
+                outer: c.clone(),
+                holes: Vec::new(),
+            })
+            .filter(|c| self.overlap(c) >= SMALLEST)
+            .collect();
+        if cuts.is_empty() {
+            return vec![self.clone()];
+        }
+        // everything but what is left counts as wall
+        let taken = self.holes.iter().filter(|h| h.len() > 2);
+        let mut solids: Vec<Solid> = taken
+            .chain(cuts.iter().map(|c| &c.outer))
+            .map(|r| Solid::new(r.clone()))
+            .collect();
+        let edge = solids.len();
+        solids.push(Solid::new(self.outer.clone()));
+        let gaps = hair_gaps(&solids);
+        solids.extend(gaps);
+        trace(&solids, |p| {
+            !solids[edge].contains(p)
+                || (solids.iter().enumerate()).any(|(i, s)| i != edge && s.contains(p))
+        })
+    }
+
     /// A point well inside: the middle if that is inside, else the middle of
     /// a roomy part.
     pub fn inside_point(&self) -> Point {
@@ -421,13 +452,16 @@ pub fn spaces(outlines: &[WallOutline]) -> Vec<Space> {
         .collect();
     let gaps = hair_gaps(&solids);
     solids.extend(gaps);
-    let wall = |p: Point| solids.iter().any(|s| s.contains(p));
+    trace(&solids, |p| solids.iter().any(|s| s.contains(p)))
+}
 
+/// The spaces between `solids` where `wall` says there is none, largest first.
+fn trace(solids: &[Solid], wall: impl Fn(Point) -> bool) -> Vec<Space> {
     // the pieces between wall and free space, free space on the side reached
     // by turning from x towards y
     let mut points = Points::default();
     let mut next: Vec<Vec<usize>> = Vec::new();
-    for (a, b) in cut_edges(&solids) {
+    for (a, b) in cut_edges(solids) {
         let v = b - a;
         if v.hypot() <= SAME {
             continue;
