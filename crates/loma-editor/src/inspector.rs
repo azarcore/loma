@@ -141,10 +141,10 @@ pub fn measures(doc: &Document, object: &Object, units: UnitSystem) -> Vec<(&'st
             vec![(EN.measure_in_plan, count.to_string())]
         }
         ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => Vec::new(),
-        ObjectKind::Room { shape, .. } => {
+        ObjectKind::Room { shape, holes, .. } => {
             vec![(
                 EN.measure_area,
-                format_area(crate::house::room_area(shape), units),
+                format_area(crate::house::room_area(shape, holes), units),
             )]
         }
         // a wall's length is a field of its own
@@ -404,7 +404,7 @@ pub fn flipped(object: &Object, side: bool) -> Object {
 
 /// True for a room that follows its walls but they no longer enclose it.
 pub fn room_open(doc: &Document, object: &Object) -> bool {
-    matches!(&object.kind, ObjectKind::Room { seed: Some(p), .. } if crate::house::fill_room(doc, *p).is_none())
+    matches!(&object.kind, ObjectKind::Room { seed: Some(p), .. } if crate::rooms::space_at(doc, *p).is_none())
 }
 
 #[cfg(test)]
@@ -547,6 +547,7 @@ mod house_tests {
         ));
         let room = obj(ObjectKind::Room {
             shape: Shape::rect(Point::ZERO, 1000., 1000.),
+            holes: vec![],
             floor: FloorFinish::Wood,
             height: 2500.,
             seed: Some(Point::new(500., 500.)),
@@ -565,6 +566,37 @@ mod house_tests {
             m,
             vec![(EN.measure_area, format_area(1_000_000., UnitSystem::Metric))]
         );
+    }
+
+    /// A 4 × 3 m room with a 1 × 0.5 m hole in the middle.
+    fn holed() -> ObjectKind {
+        ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            holes: vec![Shape::rect(Point::new(1500., 1250.), 1000., 500.)],
+            floor: FloorFinish::Tile,
+            height: 2500.,
+            seed: Some(Point::new(500., 500.)),
+        }
+    }
+
+    #[test]
+    fn a_rooms_area_leaves_its_holes_out() {
+        let m = measures(&Document::new("g", 0), &obj(holed()), UnitSystem::Metric);
+        assert_eq!(m, vec![(EN.measure_area, "11.5 m²".to_string())]);
+    }
+
+    #[test]
+    fn a_rooms_holes_move_with_it_and_go_when_its_outline_is_edited() {
+        let d = kurbo::Vec2::new(100., 200.);
+        let ObjectKind::Room { holes, .. } = crate::objects::translate_kind(&holed(), d) else {
+            unreachable!()
+        };
+        assert_eq!(holes[0].bounding_box().origin(), Point::new(1600., 1450.));
+        let new = Shape::rect(Point::ZERO, 500., 500.);
+        assert!(matches!(
+            crate::objects::with_shape(&holed(), new),
+            ObjectKind::Room { holes, seed: None, .. } if holes.is_empty()
+        ));
     }
 }
 

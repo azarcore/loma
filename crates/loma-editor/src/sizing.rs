@@ -726,15 +726,15 @@ mod typing_tests {
         for (length, angle) in [("4", ""), ("3", "90"), ("4", "90"), ("3", "90")] {
             enter(&mut s, length, angle);
         }
-        assert_eq!(s.doc().objects.len(), 4);
+        assert_eq!(s.doc().objects.len(), 5, "four walls and their room");
         assert_eq!(s.tool(), &ToolKind::Select);
         let ends: Vec<_> = s
             .doc()
             .objects
             .iter()
-            .map(|o| match &o.kind {
-                ObjectKind::Wall { start, end, .. } => (*start, *end),
-                other => panic!("{other:?}"),
+            .filter_map(|o| match &o.kind {
+                ObjectKind::Wall { start, end, .. } => Some((*start, *end)),
+                _ => None,
             })
             .collect();
         for i in 0..4 {

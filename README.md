@@ -61,7 +61,7 @@ Log every job, track plant health, follow spray labels, get reminded when things
 2. **Draw.** Press <kbd>B</kbd> for a bed, <kbd>/</kbd> to find a plant, then click to place it. Everything snaps and
    measures as you go.
 3. Press <kbd>3</kbd> to see it in **3D**.
-4. Switch to **House** in the top bar to draw walls, doors and windows, fill rooms with a click and furnish them.
+4. Switch to **House** in the top bar to draw walls and watch the rooms appear, add doors and windows, and furnish them.
 5. Switch back to **Garden**, then **Care**, tap a plant and **log a job**, or set up one that repeats.
 6. On your phone, choose **Add to Home Screen** (iPhone) or **Install** (Android) to keep it with you in the garden.
 
@@ -107,8 +107,9 @@ house and garden always line up and share the same sun.
   wall or a corner and the walls it meets follow, or double-click a wall to pick every wall joined to it.
 - **Doors and windows** that sit in a wall and slide along it: single, double or sliding doors with their swing shown,
   windows with sill and head heights. In 3D they're real openings.
-- **Rooms in one click:** click inside the walls and Loma fills the room to the inside faces, with its name and floor
-  area. Move a wall and the rooms beside it follow. Pick a floor finish for each.
+- **Rooms made from walls:** close a loop of walls and the room is there, filled to the inside faces with its name and
+  floor area. Add an inner wall and it becomes two; take the wall away and they are one again. Move a wall and its rooms
+  and the inner walls that end on it follow. Pick a floor finish for each, or click inside the walls to fill an empty one.
 - **Furniture at real sizes** — beds, sofas, tables, chairs, wardrobes, kitchen units, bath, shower and more — each with
   a plan symbol you can recognise, to place, resize and rotate.
 - The **garden list** gains a house section: room areas, flooring by finish, wall lengths, doors, windows and furniture.

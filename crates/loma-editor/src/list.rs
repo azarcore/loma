@@ -123,8 +123,13 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             }
             ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
             }
-            ObjectKind::Room { shape, floor, .. } => {
-                let a = pos(crate::house::room_area(shape));
+            ObjectKind::Room {
+                shape,
+                holes,
+                floor,
+                ..
+            } => {
+                let a = pos(crate::house::room_area(shape, holes));
                 rooms.push((format!("room:{}", o.id.0), o.name.clone(), a, *floor));
                 let i = FloorFinish::ALL
                     .iter()
@@ -1077,13 +1082,18 @@ mod tests {
         let mut d = Document::new("g", 0);
         let room = |x: f64, floor| ObjectKind::Room {
             shape: Shape::rect(Point::new(x, 0.), 4000., 3000.),
+            holes: vec![],
             floor,
             height: 2500.,
             seed: None,
         };
         add(&mut d, "Kitchen", room(0., FloorFinish::Tile));
         add(&mut d, "Hall", room(4000., FloorFinish::Tile));
-        add(&mut d, "Den", room(8000., FloorFinish::Wood));
+        let mut den = room(8000., FloorFinish::Wood);
+        if let ObjectKind::Room { holes, .. } = &mut den {
+            holes.push(Shape::rect(Point::new(9000., 1000.), 1000., 500.));
+        }
+        add(&mut d, "Den", den);
         add(
             &mut d,
             "Wall",
@@ -1138,7 +1148,7 @@ mod tests {
             .filter(|r| r.0.starts_with("room:"))
             .map(|r| (r.1.as_str(), r.2))
             .collect();
-        assert_eq!(rooms, vec![("Kitchen", 12.), ("Hall", 12.), ("Den", 12.)]);
+        assert_eq!(rooms, vec![("Kitchen", 12.), ("Hall", 12.), ("Den", 11.5)]);
         let find = |k: &str| {
             rows.iter()
                 .find(|r| r.0 == k)
@@ -1148,7 +1158,7 @@ mod tests {
         assert_eq!(find("floor:tile").2, 24.);
         assert_eq!(find("floor:tile").3, Unit::SquareMetre);
         assert!(find("floor:tile").4);
-        assert_eq!(find("floor:wood").2, 12.);
+        assert_eq!(find("floor:wood").2, 11.5);
         assert_eq!(find("wall:300").2, 12.);
         assert_eq!(find("wall:300").3, Unit::Metre);
         assert_eq!(find("door").2, 1.);

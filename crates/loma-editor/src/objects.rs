@@ -11,11 +11,13 @@ use crate::strings::{EN, kind_label};
 pub fn translate_kind(kind: &ObjectKind, d: Vec2) -> ObjectKind {
     let mut k = kind.clone();
     // a filled room is filled again from where it was filled: that moves too
-    if let ObjectKind::Room {
-        seed: Some(seed), ..
-    } = &mut k
-    {
-        *seed += d;
+    if let ObjectKind::Room { seed, holes, .. } = &mut k {
+        if let Some(seed) = seed {
+            *seed += d;
+        }
+        for h in holes {
+            *h = h.translated(d);
+        }
     }
     match &mut k {
         ObjectKind::PlotBoundary { shape }
@@ -159,8 +161,11 @@ pub fn with_shape(kind: &ObjectKind, new: Shape) -> ObjectKind {
             footprint: shape, ..
         } => *shape = new,
         // a room whose outline is edited by hand no longer follows its walls
-        ObjectKind::Room { shape, seed, .. } => {
+        ObjectKind::Room {
+            shape, holes, seed, ..
+        } => {
             *shape = new;
+            holes.clear();
             *seed = None;
         }
         _ => {}

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use kurbo::Vec2;
 use loma_core::command::Command;
-use loma_core::geometry::{Point, Shape};
+use loma_core::geometry::{Point, Shape, Space};
 use loma_core::model::{Color, Document, FloorFinish, ObjectId, ObjectKind, WallAnchor};
 use loma_core::query::{clamp_at, house_outlines, wall_frame};
 
@@ -82,9 +82,26 @@ pub fn floor_color(f: FloorFinish) -> Color {
     }
 }
 
-/// Floor area of a room outline (mm²).
-pub fn room_area(shape: &Shape) -> f64 {
-    shape.area().abs()
+/// Floor area of a room (mm²), without its holes.
+pub fn room_area(shape: &Shape, holes: &[Shape]) -> f64 {
+    shape.area().abs() - holes.iter().map(|h| h.area().abs()).sum::<f64>()
+}
+
+/// The space a room's floor covers; None for other kinds.
+pub fn room_space(kind: &ObjectKind) -> Option<Space> {
+    let ObjectKind::Room { shape, holes, .. } = kind else {
+        return None;
+    };
+    Some(Space {
+        outer: shape.flatten(10.0),
+        holes: holes.iter().map(|h| h.flatten(10.0)).collect(),
+    })
+}
+
+/// A space as a room's outline and holes.
+pub fn space_shapes(space: &Space) -> (Shape, Vec<Shape>) {
+    let ring = |r: &Vec<Point>| Shape::polyline(r, true);
+    (ring(&space.outer), space.holes.iter().map(ring).collect())
 }
 
 /// The tallest house wall touching the room's outline, else the default.
@@ -101,284 +118,17 @@ pub fn default_room_height(doc: &Document, room: &Shape) -> f64 {
         .unwrap_or(DEFAULT_ROOM_HEIGHT)
 }
 
-/// One wall as a solid: the centreline from `a` to `b` widened to
-/// `half` each side and extended by `half` past both ends (so corners close).
-#[derive(Clone, Copy, Debug)]
-struct Slab {
-    a: Point,
-    dir: Vec2,
-    len: f64,
-    half: f64,
-}
-
-impl Slab {
-    fn new(a: Point, b: Point, half: f64) -> Option<Slab> {
-        let len = a.distance(b);
-        (len > 1e-6 && half > 0.0).then(|| Slab {
-            a,
-            dir: (b - a) / len,
-            len,
-            half,
-        })
+/// How far `p` is from a wall's face (0 inside it); None for other kinds.
+pub(crate) fn wall_distance(kind: &ObjectKind, p: Point) -> Option<f64> {
+    match *kind {
+        ObjectKind::Wall {
+            start,
+            end,
+            thickness,
+            ..
+        } => Some((nearest_on(start, end, p).0 - thickness / 2.0).max(0.0)),
+        _ => None,
     }
-
-    fn contains(&self, p: Point, grow: f64) -> bool {
-        let v = p - self.a;
-        let along = v.dot(self.dir);
-        let across = v.cross(self.dir).abs();
-        let h = self.half + grow;
-        across <= h && along >= -h && along <= self.len + h
-    }
-
-    /// The two long faces as (point, unit direction).
-    fn faces(&self) -> [(Point, Vec2); 2] {
-        let n = Vec2::new(-self.dir.y, self.dir.x) * self.half;
-        [(self.a + n, self.dir), (self.a - n, self.dir)]
-    }
-
-    fn bounds(&self) -> kurbo::Rect {
-        let b = self.a + self.dir * self.len;
-        kurbo::Rect::from_points(self.a, b).inflate(self.half * 2.0, self.half * 2.0)
-    }
-}
-
-/// Raster cell for finding rooms (mm); larger on very big houses.
-const FILL_CELL: f64 = 25.0;
-const MAX_FILL_CELLS: f64 = 2000.0;
-
-/// The floor enclosed by house walls around `seed`, as a closed polygon on the
-/// walls' inside faces; None if `seed` is inside a wall or not enclosed.
-pub fn fill_room(doc: &Document, seed: Point) -> Option<Shape> {
-    let slabs: Vec<Slab> = walls(doc)
-        .filter_map(|(a, b, t, _)| Slab::new(a, b, t / 2.0))
-        .collect();
-    if slabs.is_empty() || slabs.iter().any(|s| s.contains(seed, 0.0)) {
-        return None;
-    }
-    let bounds = slabs.iter().map(Slab::bounds).reduce(|a, b| a.union(b))?;
-    if !bounds.contains(seed) {
-        return None;
-    }
-    let cell = FILL_CELL.max(bounds.width().max(bounds.height()) / MAX_FILL_CELLS);
-    let cols = (bounds.width() / cell).ceil() as usize + 2;
-    let rows = (bounds.height() / cell).ceil() as usize + 2;
-    let origin = Point::new(bounds.x0 - cell, bounds.y0 - cell);
-    let centre = |c: usize, r: usize| {
-        Point::new(
-            origin.x + (c as f64 + 0.5) * cell,
-            origin.y + (r as f64 + 0.5) * cell,
-        )
-    };
-    // a wall at least a cell thick on the raster, so thin walls never leak
-    let grow = (cell * 0.75 - slabs.iter().map(|s| s.half).fold(f64::MAX, f64::min))
-        .max(0.0)
-        .min(cell);
-    // each wall marks only the cells under it
-    let mut blocked = vec![false; rows * cols];
-    for s in &slabs {
-        let b = s.bounds().inflate(grow, grow);
-        let c0 = (((b.x0 - origin.x) / cell).floor().max(0.0) as usize).min(cols - 1);
-        let c1 = (((b.x1 - origin.x) / cell).ceil().max(0.0) as usize).min(cols - 1);
-        let r0 = (((b.y0 - origin.y) / cell).floor().max(0.0) as usize).min(rows - 1);
-        let r1 = (((b.y1 - origin.y) / cell).ceil().max(0.0) as usize).min(rows - 1);
-        for r in r0..=r1 {
-            for c in c0..=c1 {
-                if !blocked[r * cols + c] && s.contains(centre(c, r), grow) {
-                    blocked[r * cols + c] = true;
-                }
-            }
-        }
-    }
-    let sc = ((seed.x - origin.x) / cell) as usize;
-    let sr = ((seed.y - origin.y) / cell) as usize;
-    if sc >= cols || sr >= rows || blocked[sr * cols + sc] {
-        return None;
-    }
-    let mut filled = vec![false; rows * cols];
-    let mut stack = vec![(sc, sr)];
-    filled[sr * cols + sc] = true;
-    while let Some((c, r)) = stack.pop() {
-        if c == 0 || r == 0 || c + 1 == cols || r + 1 == rows {
-            return None; // reached the edge: not enclosed
-        }
-        for (nc, nr) in [(c - 1, r), (c + 1, r), (c, r - 1), (c, r + 1)] {
-            let i = nr * cols + nc;
-            if !filled[i] && !blocked[i] {
-                filled[i] = true;
-                stack.push((nc, nr));
-            }
-        }
-    }
-    let contour = trace(&filled, cols, rows);
-    let pts: Vec<Point> = contour
-        .into_iter()
-        .map(|(c, r)| Point::new(origin.x + c as f64 * cell, origin.y + r as f64 * cell))
-        .collect();
-    let rough = simplify_closed(&pts, cell * 1.6);
-    let faces: Vec<(Point, Vec2)> = slabs.iter().flat_map(Slab::faces).collect();
-    let snapped = snap_to_faces(&rough, &faces, cell * 2.5);
-    (snapped.len() >= 3).then(|| Shape::polyline(&snapped, true))
-}
-
-/// The outer boundary of the filled cells as grid corner points, in order.
-fn trace(filled: &[bool], cols: usize, rows: usize) -> Vec<(usize, usize)> {
-    let at = |c: isize, r: isize| {
-        c >= 0
-            && r >= 0
-            && (c as usize) < cols
-            && (r as usize) < rows
-            && filled[r as usize * cols + c as usize]
-    };
-    // directed boundary edges with the filled cell on the left (y down):
-    // from each grid corner, the next corner
-    let mut next: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
-    for r in 0..rows {
-        for c in 0..cols {
-            if !filled[r * cols + c] {
-                continue;
-            }
-            let (ci, ri) = (c as isize, r as isize);
-            if !at(ci, ri - 1) {
-                next.entry((c + 1, r)).or_default().push((c, r));
-            }
-            if !at(ci, ri + 1) {
-                next.entry((c, r + 1)).or_default().push((c + 1, r + 1));
-            }
-            if !at(ci - 1, ri) {
-                next.entry((c, r)).or_default().push((c, r + 1));
-            }
-            if !at(ci + 1, ri) {
-                next.entry((c + 1, r + 1)).or_default().push((c + 1, r));
-            }
-        }
-    }
-    // loops; keep the one enclosing the most area (the outer boundary)
-    let mut best: Vec<(usize, usize)> = Vec::new();
-    let mut best_area = 0.0;
-    let mut keys: Vec<_> = next.keys().copied().collect();
-    keys.sort_unstable();
-    for start in keys {
-        if next.get(&start).is_none_or(Vec::is_empty) {
-            continue;
-        }
-        let mut lp = vec![start];
-        let mut cur = start;
-        while let Some(n) = next.get_mut(&cur).and_then(Vec::pop) {
-            if n == start {
-                break;
-            }
-            lp.push(n);
-            cur = n;
-        }
-        let area = lp
-            .iter()
-            .zip(lp.iter().cycle().skip(1))
-            .map(|(a, b)| a.0 as f64 * b.1 as f64 - b.0 as f64 * a.1 as f64)
-            .sum::<f64>()
-            .abs()
-            / 2.0;
-        if area > best_area {
-            best_area = area;
-            best = lp;
-        }
-    }
-    best
-}
-
-fn line_distance(a: Point, b: Point, p: Point) -> f64 {
-    nearest_on(a, b, p).0
-}
-
-/// Douglas–Peucker on a closed ring.
-fn simplify_closed(pts: &[Point], tol: f64) -> Vec<Point> {
-    if pts.len() < 4 {
-        return pts.to_vec();
-    }
-    // split at the point farthest from the first
-    let far = (0..pts.len())
-        .max_by(|&i, &j| pts[0].distance(pts[i]).total_cmp(&pts[0].distance(pts[j])))
-        .unwrap_or(0);
-    let mut ring: Vec<Point> = pts.to_vec();
-    ring.push(pts[0]);
-    let mut out = dp(&ring[..=far], tol);
-    out.pop();
-    out.extend(dp(&ring[far..], tol));
-    out.pop();
-    out
-}
-
-fn dp(pts: &[Point], tol: f64) -> Vec<Point> {
-    if pts.len() < 3 {
-        return pts.to_vec();
-    }
-    let (a, b) = (pts[0], pts[pts.len() - 1]);
-    let (i, d) = pts[1..pts.len() - 1]
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (i + 1, line_distance(a, b, *p)))
-        .fold((0, -1.0), |m, x| if x.1 > m.1 { x } else { m });
-    if d <= tol {
-        return vec![a, b];
-    }
-    let mut left = dp(&pts[..=i], tol);
-    left.pop();
-    left.extend(dp(&pts[i..], tol));
-    left
-}
-
-/// Replace each rough edge with the wall face it runs along (if any), then
-/// take corners where consecutive faces meet.
-fn snap_to_faces(rough: &[Point], faces: &[(Point, Vec2)], reach: f64) -> Vec<Point> {
-    let n = rough.len();
-    if n < 3 {
-        return rough.to_vec();
-    }
-    // a line (point, unit dir) for each edge
-    let lines: Vec<(Point, Vec2)> = (0..n)
-        .map(|i| {
-            let (a, b) = (rough[i], rough[(i + 1) % n]);
-            let d = b - a;
-            let len = d.hypot().max(1e-9);
-            let dir = d / len;
-            let mid = a.midpoint(b);
-            faces
-                .iter()
-                .filter(|(_, fd)| fd.cross(dir).abs() < 0.17) // within ~10°
-                .map(|(fp, fd)| ((mid - *fp).cross(*fd).abs(), (*fp, *fd)))
-                .filter(|(dist, _)| *dist <= reach)
-                .min_by(|x, y| x.0.total_cmp(&y.0))
-                .map_or((a, dir), |(_, f)| f)
-        })
-        .collect();
-    // merge neighbours that are the same line
-    let same = |x: &(Point, Vec2), y: &(Point, Vec2)| {
-        x.1.cross(y.1).abs() < 1e-6 && (y.0 - x.0).cross(x.1).abs() < 1.0
-    };
-    let mut merged: Vec<(Point, Vec2)> = Vec::new();
-    for l in lines {
-        if merged.last().is_none_or(|m| !same(m, &l)) {
-            merged.push(l);
-        }
-    }
-    while merged.len() > 1 && same(&merged[0], &merged[merged.len() - 1]) {
-        merged.pop();
-    }
-    let m = merged.len();
-    if m < 3 {
-        return Vec::new();
-    }
-    (0..m)
-        .filter_map(|i| {
-            let (p1, d1) = merged[(i + m - 1) % m];
-            let (p2, d2) = merged[i];
-            let den = d1.cross(d2);
-            if den.abs() < 1e-9 {
-                return None;
-            }
-            let t = (p2 - p1).cross(d2) / den;
-            Some(p1 + d1 * t)
-        })
-        .collect()
 }
 
 /// An opening slid along its wall by the along-wall part of `delta` (kept
@@ -422,11 +172,8 @@ pub fn check_openings(before: &Document, after: &Document) -> Option<Vec<Command
     Some(out)
 }
 
-/// The commands that must follow a change from `before` to `after` so the
-/// house stays consistent: openings pushed back inside (or removed from) their
-/// walls, and rooms that follow their walls filled again. Empty when no
-/// house wall changed.
-pub fn follow_ups(before: &Document, after: &Document) -> Vec<Command> {
+/// True when no house wall was added, changed or removed.
+pub(crate) fn same_walls(before: &Document, after: &Document) -> bool {
     fn wall_map(d: &Document) -> HashMap<ObjectId, &ObjectKind> {
         d.objects
             .iter()
@@ -434,40 +181,31 @@ pub fn follow_ups(before: &Document, after: &Document) -> Vec<Command> {
             .map(|o| (o.id, &o.kind))
             .collect()
     }
-    if wall_map(before) == wall_map(after) {
+    wall_map(before) == wall_map(after)
+}
+
+/// The commands that must follow a change from `before` to `after` so the
+/// house stays consistent: openings pushed back inside (or removed from) their
+/// walls. Empty when no house wall changed. (Rooms: see `rooms::follow`.)
+pub fn follow_ups(before: &Document, after: &Document) -> Vec<Command> {
+    if same_walls(before, after) {
         return Vec::new();
     }
     let mut out = Vec::new();
     for o in &after.objects {
-        match &o.kind {
-            ObjectKind::Opening { on, width, .. } => {
-                let fit = wall_frame(after, on.wall).and_then(|w| clamp_at(w.len, on.at, *width));
-                match fit {
-                    None => out.push(Command::Delete { id: o.id }),
-                    Some(new_at) if new_at != on.at => {
-                        let mut moved = o.clone();
-                        if let ObjectKind::Opening { on, .. } = &mut moved.kind {
-                            on.at = new_at;
-                        }
-                        out.push(Command::Replace { object: moved });
-                    }
-                    Some(_) => {}
+        let ObjectKind::Opening { on, width, .. } = &o.kind else {
+            continue;
+        };
+        match wall_frame(after, on.wall).and_then(|w| clamp_at(w.len, on.at, *width)) {
+            None => out.push(Command::Delete { id: o.id }),
+            Some(new_at) if new_at != on.at => {
+                let mut moved = o.clone();
+                if let ObjectKind::Opening { on, .. } = &mut moved.kind {
+                    on.at = new_at;
                 }
+                out.push(Command::Replace { object: moved });
             }
-            ObjectKind::Room {
-                shape,
-                seed: Some(seed),
-                ..
-            } => {
-                if let Some(new) = fill_room(after, *seed).filter(|n| n != shape) {
-                    let mut refilled = o.clone();
-                    if let ObjectKind::Room { shape, .. } = &mut refilled.kind {
-                        *shape = new;
-                    }
-                    out.push(Command::Replace { object: refilled });
-                }
-            }
-            _ => {}
+            Some(_) => {}
         }
     }
     out
@@ -522,6 +260,11 @@ mod tests {
         wall((x, 150.), (x, 3850.), 100.)
     }
 
+    /// The outline of the space at `p`.
+    fn filled(d: &Document, p: Point) -> Option<Shape> {
+        crate::rooms::space_at(d, p).map(|s| space_shapes(&s).0)
+    }
+
     fn near(a: f64, b: f64, tol: f64) -> bool {
         (a - b).abs() <= tol
     }
@@ -531,16 +274,16 @@ mod tests {
         assert_eq!(v.len(), 4, "{v:?}");
         for p in v {
             assert!(
-                (near(p.x, x0, 10.) || near(p.x, x1, 10.))
-                    && (near(p.y, y0, 10.) || near(p.y, y1, 10.)),
+                (near(p.x, x0, 0.1) || near(p.x, x1, 0.1))
+                    && (near(p.y, y0, 0.1) || near(p.y, y1, 0.1)),
                 "{p:?} not a corner of ({x0},{y0})-({x1},{y1})"
             );
         }
         let want = (x1 - x0) * (y1 - y0);
         assert!(
-            near(room_area(shape), want, want * 0.005),
+            near(room_area(shape, &[]), want, 100.),
             "{} vs {want}",
-            room_area(shape)
+            room_area(shape, &[])
         );
     }
 
@@ -548,7 +291,7 @@ mod tests {
     fn fills_a_room_to_the_inside_faces() {
         let mut d = Document::new("g", 0);
         add_all(&mut d, outer());
-        let r = fill_room(&d, Point::new(2500., 2000.)).unwrap();
+        let r = filled(&d, Point::new(2500., 2000.)).unwrap();
         assert!(r.closed);
         assert_rect(&r, 150., 150., 4850., 3850.);
     }
@@ -559,14 +302,14 @@ mod tests {
         add_all(&mut d, outer());
         add(&mut d, interior(2500.));
         assert_rect(
-            &fill_room(&d, Point::new(1000., 2000.)).unwrap(),
+            &filled(&d, Point::new(1000., 2000.)).unwrap(),
             150.,
             150.,
             2450.,
             3850.,
         );
         assert_rect(
-            &fill_room(&d, Point::new(4000., 2000.)).unwrap(),
+            &filled(&d, Point::new(4000., 2000.)).unwrap(),
             2550.,
             150.,
             4850.,
@@ -581,21 +324,21 @@ mod tests {
         add(&mut d, wall((2000., 0.), (2000., 4000.), 100.));
         add(&mut d, wall((2050., 2000.), (5000., 2000.), 100.));
         assert_rect(
-            &fill_room(&d, Point::new(1000., 2000.)).unwrap(),
+            &filled(&d, Point::new(1000., 2000.)).unwrap(),
             150.,
             150.,
             1950.,
             3850.,
         );
         assert_rect(
-            &fill_room(&d, Point::new(3000., 1000.)).unwrap(),
+            &filled(&d, Point::new(3000., 1000.)).unwrap(),
             2050.,
             150.,
             4850.,
             1950.,
         );
         assert_rect(
-            &fill_room(&d, Point::new(3000., 3000.)).unwrap(),
+            &filled(&d, Point::new(3000., 3000.)).unwrap(),
             2050.,
             2050.,
             4850.,
@@ -614,12 +357,12 @@ mod tests {
                 300.,
             ),
         );
-        assert_eq!(fill_room(&d, Point::new(2500., 2000.)), None);
-        assert_eq!(fill_room(&Document::new("g", 0), Point::ZERO), None);
+        assert_eq!(filled(&d, Point::new(2500., 2000.)), None);
+        assert_eq!(filled(&Document::new("g", 0), Point::ZERO), None);
         // inside the wall itself
         let mut d = Document::new("g", 0);
         add_all(&mut d, outer());
-        assert_eq!(fill_room(&d, Point::new(0., 2000.)), None);
+        assert_eq!(filled(&d, Point::new(0., 2000.)), None);
     }
 
     #[test]
@@ -630,15 +373,15 @@ mod tests {
             &mut d,
             run_of(&[(0., 0.), (6000., 0.), (0., 6000.)], true, 200.),
         );
-        let r = fill_room(&d, Point::new(1500., 1500.)).unwrap();
+        let r = filled(&d, Point::new(1500., 1500.)).unwrap();
         assert_eq!(r.vertices().len(), 3, "{:?}", r.vertices());
         // inner triangle: legs offset by 100, hypotenuse by 100
         let leg = 6000. - 100. - 100. - 100. * std::f64::consts::SQRT_2;
         let want = leg * leg / 2.0;
         assert!(
-            near(room_area(&r), want, want * 0.005),
+            near(room_area(&r, &[]), want, 100.),
             "{} vs {want}",
-            room_area(&r)
+            room_area(&r, &[])
         );
     }
 
@@ -668,7 +411,8 @@ mod tests {
 
     fn room(d: &Document, seed: Option<Point>, at: Point) -> ObjectKind {
         ObjectKind::Room {
-            shape: fill_room(d, at).unwrap(),
+            shape: filled(d, at).unwrap(),
+            holes: vec![],
             floor: FloorFinish::Wood,
             height: 2500.,
             seed,
@@ -701,15 +445,16 @@ mod tests {
         let mut moved = d.objects.iter().find(|o| o.id == iw).unwrap().clone();
         moved.kind = interior(3000.);
         d.apply(Command::Replace { object: moved }, 0).unwrap();
-        let ups = follow_ups(&before, &d);
+        let mut ups = follow_ups(&before, &d);
+        ups.extend(crate::rooms::follow(&before, &d).commands);
         run(&mut d, ups);
         let area = |id| match kind_of(&d, id) {
-            ObjectKind::Room { shape, .. } => room_area(shape),
+            ObjectKind::Room { shape, holes, .. } => room_area(shape, holes),
             _ => unreachable!(),
         };
-        assert!(near(area(left), 2800. * 3700., 2800. * 3700. * 0.005));
-        assert!(near(area(right), 1800. * 3700., 1800. * 3700. * 0.005));
-        assert!(near(area(fixed), 2300. * 3700., 2300. * 3700. * 0.005));
+        assert!(near(area(left), 2800. * 3700., 100.));
+        assert!(near(area(right), 1800. * 3700., 100.));
+        assert!(near(area(fixed), 2300. * 3700., 100.));
         assert!(matches!(kind_of(&d, dr), ObjectKind::Opening { on, .. } if on.at == 1000.));
         // nothing changed → nothing follows
         assert!(follow_ups(&d, &d.clone()).is_empty());
@@ -746,7 +491,7 @@ mod tests {
     #[test]
     fn room_height_comes_from_its_walls() {
         let mut d = Document::new("g", 0);
-        let r = fill_room(
+        let r = filled(
             &{
                 let mut t = Document::new("g", 0);
                 add_all(&mut t, outer());
@@ -796,7 +541,7 @@ mod tests {
             add(&mut d, wall((x, 20_000.), (x, 21_000.), 100.));
         }
         let t = std::time::Instant::now();
-        assert!(fill_room(&d, Point::new(2500., 2000.)).is_some());
+        assert!(filled(&d, Point::new(2500., 2000.)).is_some());
         let ms = t.elapsed().as_millis();
         assert!(ms < 1500, "took {ms} ms");
     }

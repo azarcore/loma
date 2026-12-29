@@ -130,6 +130,7 @@ pub mod plan_labels;
 pub mod plant_key;
 pub mod print;
 pub mod reminders;
+pub mod rooms;
 pub mod search;
 pub mod sensors;
 pub mod sizing;

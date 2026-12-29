@@ -304,7 +304,12 @@ pub fn build(doc: &Document) -> Scene {
                 }
                 Some((SurfaceKind::HouseWall, own_color(o, house::WALL_COLOR)))
             }
-            ObjectKind::Room { shape, floor, .. } => house::add_floor(&mut mb, shape).map(|_| {
+            ObjectKind::Room {
+                shape,
+                holes,
+                floor,
+                ..
+            } => house::add_floor(&mut mb, shape, holes).map(|_| {
                 (
                     SurfaceKind::Floor,
                     own_color(o, loma_editor::house::floor_color(*floor)),

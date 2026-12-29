@@ -420,6 +420,28 @@ pub fn wall_corners(walls: &[WallLine]) -> Vec<Vec<(ObjectId, usize)>> {
         .collect()
 }
 
+/// The wall ends that stop at another wall's body: (wall, 0 for its start or 1
+/// for its end, the wall it ends on), sorted.
+pub fn wall_tees(walls: &[WallLine]) -> Vec<(ObjectId, usize, ObjectId)> {
+    let ids: Vec<ObjectId> = walls.iter().map(|w| w.id).collect();
+    let bodies: Vec<Body> = (0..walls.len())
+        .filter_map(|i| Body::new(i, &walls[i]))
+        .collect();
+    let id = |b: usize| ids[bodies[b].wall];
+    let mut out: Vec<_> = corners(&bodies, &ids)
+        .iter()
+        .flat_map(|c| {
+            c.ends
+                .iter()
+                .flat_map(|&(b, e)| c.hosts.iter().map(move |&(h, _)| (b, e, h)))
+                .map(|(b, e, h)| (id(b), e, id(h)))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// The walls joined to `id`, end to end or by a T, however many in between;
 /// itself included, sorted. Empty when there's no such wall.
 pub fn connected_run(walls: &[WallLine], id: ObjectId) -> Vec<ObjectId> {

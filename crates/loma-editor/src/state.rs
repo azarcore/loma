@@ -1,16 +1,17 @@
 //! The editor as the UI sees it: document + history, view, selection and the active tool.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kurbo::{Rect, Vec2};
 use loma_core::command::{Command, CommandError};
 use loma_core::editor::Editor;
-use loma_core::geometry::{Point, wall_corners};
+use loma_core::geometry::{Point, spaces, wall_corners, wall_outlines, wall_tees};
 use loma_core::model::{
     BackgroundImage, CalibrationError, Document, LayerId, Object, ObjectId, ObjectKind,
 };
 use loma_core::query::{
-    SnapKind, SnapResult, SnapSettings, hit_test_selectable_where, snap, wall_frame, wall_lines,
+    SnapKind, SnapResult, SnapSettings, clamp_at, hit_test_selectable_where, snap, wall_frame,
+    wall_lines,
 };
 use loma_core::units::{UnitSystem, parse_length};
 
@@ -26,8 +27,12 @@ const DRAG_THRESHOLD_PX: f64 = 3.0;
 const MIN_FIT_MM: f64 = 10_000.0;
 /// Wall ends this close (mm) share a corner, as the joins see it.
 const SAME_CORNER_MM: f64 = 1.0;
+/// A wall following the wall it ends on is never left shorter than this (mm).
+const SHORTEST_FOLLOWER: f64 = 100.0;
 /// Offset of duplicated objects.
 const DUPLICATE_OFFSET: Vec2 = Vec2::new(500.0, 500.0);
+/// A copied house stands at least this far from the original (mm).
+const CLEAR_OF_HOUSE: f64 = 1000.0;
 
 /// Why a typed scale distance couldn't be applied.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -358,6 +363,8 @@ impl EditorState {
     }
 
     pub fn undo(&mut self, now_ms: i64) -> bool {
+        // "Undo brings it back" is said and done
+        self.notice = None;
         if let Gesture::Poly { points, .. } = &mut self.gesture
             && points.pop().is_some()
         {
@@ -452,7 +459,39 @@ impl EditorState {
         self.selection.clear();
     }
 
-    /// Copy the selection, offset by half a metre, and select the copies.
+    /// How far copies of `originals` land from them: half a metre, but walls
+    /// that close off rooms go beside every wall already there, since a house
+    /// lying across another would cut up its rooms.
+    fn copy_offset(&self, originals: &[Object]) -> Vec2 {
+        let copied = |id: ObjectId| originals.iter().any(|o| o.id == id);
+        let lines = wall_lines(self.doc());
+        let outlines = wall_outlines(&lines);
+        let boxes = |of_copy: bool| {
+            (lines.iter().zip(&outlines))
+                .filter(move |(l, _)| copied(l.id) == of_copy)
+                .filter_map(|(_, w)| {
+                    let ring = w.polygon();
+                    let first = Rect::from_points(*ring.first()?, *ring.first()?);
+                    Some(ring.iter().fold(first, |b, p| b.union_pt(*p)))
+                })
+        };
+        let own: Vec<_> = (lines.iter().filter(|l| copied(l.id)).copied()).collect();
+        if spaces(&wall_outlines(&own)).is_empty() {
+            return DUPLICATE_OFFSET;
+        }
+        let Some(house) = boxes(true).reduce(|a, b| a.union(b)) else {
+            return DUPLICATE_OFFSET;
+        };
+        let step = ((house.width() + CLEAR_OF_HOUSE) / 500.0).ceil() * 500.0;
+        let others: Vec<Rect> = boxes(false).collect();
+        let mut off = Vec2::new(step, 0.0);
+        while others.iter().any(|o| (house + off).overlaps(*o)) {
+            off.x += step;
+        }
+        off
+    }
+
+    /// Copy the selection beside it (`copy_offset`) and select the copies.
     pub fn duplicate_selection(&mut self, now_ms: i64) {
         let doc = self.doc();
         let originals: Vec<Object> = doc
@@ -464,6 +503,7 @@ impl EditorState {
         let Some(top) = originals.iter().filter_map(|o| doc.index_of(o.id)).max() else {
             return;
         };
+        let offset = self.copy_offset(&originals);
         let new_ids: std::collections::HashMap<ObjectId, ObjectId> =
             originals.iter().map(|o| (o.id, ObjectId::new())).collect();
         let copies: Vec<Object> = originals
@@ -482,7 +522,7 @@ impl EditorState {
                         }
                         None => crate::house::slide_opening(doc, &o.kind, DUPLICATE_OFFSET),
                     },
-                    k => translate_kind(k, DUPLICATE_OFFSET),
+                    k => translate_kind(k, offset),
                 };
                 Object {
                     id: new_ids[&o.id],
@@ -502,8 +542,13 @@ impl EditorState {
                 index: top + 1 + i,
             })
             .collect();
-        if self.execute(Command::Batch { commands }, now_ms) {
+        // a copy brings its own rooms: its walls make and cut none until they
+        // are moved to where they belong
+        if self.run(Command::Batch { commands }, now_ms, false).is_ok() {
             self.selection = ids;
+            if offset != DUPLICATE_OFFSET {
+                self.notice = Some(crate::strings::EN.copy_beside);
+            }
         }
     }
 
@@ -521,8 +566,68 @@ impl EditorState {
         self.try_execute(Command::Batch { commands }, now_ms)
     }
 
+    /// Walls that end on a wall in `changed` or `walls` get longer or shorter
+    /// along their own line to end on it still, and join `walls`. One that
+    /// can't (`follow_host`) stays.
+    fn stretch_to_hosts(
+        &self,
+        changed: &[(ObjectId, ObjectKind)],
+        walls: &mut Vec<Object>,
+        free: impl Fn(&Object) -> bool,
+    ) {
+        let doc = self.doc();
+        let lines = wall_lines(doc);
+        let tees = wall_tees(&lines);
+        if tees.is_empty() {
+            return;
+        }
+        let corners = wall_corners(&lines);
+        let mut done: HashSet<(ObjectId, usize)> = HashSet::new();
+        // a wall that follows may turn, and take along walls ending on it
+        while let Some((stem, end, to)) = tees.iter().find_map(|&(stem, end, host)| {
+            let now = |id: ObjectId| {
+                (changed.iter().find(|(c, _)| *c == id).map(|(_, k)| k))
+                    .or_else(|| walls.iter().find(|w| w.id == id).map(|w| &w.kind))
+            };
+            let was = |id| doc.object(id).map(|o| &o.kind);
+            let new_host = now(host).filter(|k| was(host) != Some(k))?;
+            if done.contains(&(stem, end)) || !doc.object(stem).is_some_and(&free) {
+                return None;
+            }
+            let to = follow_host(
+                was(stem)?,
+                now(stem).or(was(stem))?,
+                end,
+                was(host)?,
+                new_host,
+            )?;
+            Some((stem, end, to))
+        }) {
+            // walls sharing the end go with it
+            let alone = vec![(stem, end)];
+            let corner = corners.iter().find(|c| c.contains(&(stem, end)));
+            for &(id, e) in corner.unwrap_or(&alone) {
+                done.insert((id, e));
+                let at = match walls.iter().position(|w| w.id == id) {
+                    Some(i) => i,
+                    None => {
+                        let Some(o) = doc.object(id).filter(|o| free(o)) else {
+                            continue;
+                        };
+                        walls.push(o.clone());
+                        walls.len() - 1
+                    }
+                };
+                if let ObjectKind::Wall { start, end, .. } = &mut walls[at].kind {
+                    *(if e == 0 { start } else { end }) = to;
+                }
+            }
+        }
+    }
+
     /// What else changes when the objects in `changed` become these: walls
-    /// ending at a corner that moves stretch to it, so a house stays closed,
+    /// ending at a corner that moves stretch to it, and walls ending on a wall
+    /// that moves reach for it, so a house stays closed,
     /// and doors and windows on a stretched wall stay where they are.
     pub(crate) fn carried_along(&self, changed: &[(ObjectId, ObjectKind)]) -> Vec<Object> {
         fn ends(k: &ObjectKind) -> Option<[Point; 2]> {
@@ -572,11 +677,12 @@ impl EditorState {
                 }
             }
         }
+        self.stretch_to_hosts(changed, &mut walls, free);
         walls.retain(|w| ends(&w.kind).is_some_and(|[a, b]| a.distance(b) > SAME_CORNER_MM));
 
         let mut doors = Vec::new();
         for o in &doc.objects {
-            let ObjectKind::Opening { on, .. } = o.kind else {
+            let ObjectKind::Opening { on, width, .. } = o.kind else {
                 continue;
             };
             let new = walls
@@ -595,6 +701,10 @@ impl EditorState {
                 || (along - old.dir * old.len).hypot() < 1e-6
                 || along.hypot() < 1e-6
             {
+                continue;
+            }
+            // one that no longer fits is left for `follow_ups` to remove
+            if clamp_at(along.hypot(), on.at, width).is_none() {
                 continue;
             }
             let was = old.start + old.dir * on.at;
@@ -936,12 +1046,20 @@ impl EditorState {
 
     /// The single path every document change goes through (keeps `changes` honest).
     pub(crate) fn try_execute(&mut self, cmd: Command, now_ms: i64) -> Result<(), CommandError> {
+        self.run(cmd, now_ms, true)
+    }
+
+    /// As `try_execute`; without `rooms_follow`, wall changes leave rooms alone.
+    fn run(&mut self, cmd: Command, now_ms: i64, rooms_follow: bool) -> Result<(), CommandError> {
         if self.mode == Mode::Garden && !cmd.is_layout_free() {
             return Err(CommandError::LayoutLocked);
         }
-        let cmd = self.with_house_follow_ups(cmd, now_ms)?;
+        let (cmd, notice) = self.with_house_follow_ups(cmd, now_ms, rooms_follow)?;
         self.editor.execute(cmd, now_ms)?;
         self.changes += 1;
+        if notice.is_some() {
+            self.notice = notice;
+        }
         Ok(())
     }
 
@@ -1183,9 +1301,15 @@ impl EditorState {
     }
 
     /// A command that changes house walls or openings, plus what must follow
-    /// in the same undo step (openings kept on their walls, rooms refilled).
+    /// in the same undo step (openings kept on their walls, rooms following
+    /// theirs), and what to tell about it.
     /// Refused if a door or window it adds or changes can't fit its wall.
-    fn with_house_follow_ups(&self, cmd: Command, now_ms: i64) -> Result<Command, CommandError> {
+    fn with_house_follow_ups(
+        &self,
+        cmd: Command,
+        now_ms: i64,
+        rooms_follow: bool,
+    ) -> Result<(Command, Option<&'static str>), CommandError> {
         fn touches(doc: &Document, cmd: &Command) -> bool {
             let house =
                 |k: &ObjectKind| matches!(k, ObjectKind::Wall { .. } | ObjectKind::Opening { .. });
@@ -1200,19 +1324,39 @@ impl EditorState {
         }
         let before = self.doc();
         if !touches(before, &cmd) {
-            return Ok(cmd);
+            return Ok((cmd, None));
         }
         let mut after = before.clone();
         after.apply(cmd.clone(), now_ms)?;
         let mut extra =
             crate::house::check_openings(before, &after).ok_or(CommandError::InvalidValue)?;
-        extra.extend(crate::house::follow_ups(before, &after));
+        let openings = crate::house::follow_ups(before, &after);
+        // taken out though their wall is still there
+        let gone = openings.iter().any(|c| match c {
+            Command::Delete { id } => after.object(*id).is_some_and(|o| match &o.kind {
+                ObjectKind::Opening { on, .. } => after.object(on.wall).is_some(),
+                _ => false,
+            }),
+            _ => false,
+        });
+        extra.extend(openings);
+        let rooms = if rooms_follow {
+            crate::rooms::follow(before, &after)
+        } else {
+            Default::default()
+        };
+        let notice = if gone {
+            Some(crate::strings::EN.opening_gone)
+        } else {
+            rooms.merged.then_some(crate::strings::EN.rooms_merged)
+        };
+        extra.extend(rooms.commands);
         if extra.is_empty() {
-            return Ok(cmd);
+            return Ok((cmd, None));
         }
         let mut commands = vec![cmd];
         commands.extend(extra);
-        Ok(Command::Batch { commands })
+        Ok((Command::Batch { commands }, notice))
     }
 
     /// `o` moved by `delta`: a door or window whose wall isn't moving with it
@@ -1230,6 +1374,49 @@ impl EditorState {
     fn handle_draw(&mut self, input: Input, now_ms: i64) {
         crate::draw::handle(self, input, now_ms);
     }
+}
+
+/// Where end `end` of a wall goes when the wall it ends on turns from
+/// `host_was` into `host`: along its own line, stopping as far short of the
+/// host's line as it did. None when the two are nearly in line, the spot is
+/// off the host, or too little of the wall would be left.
+fn follow_host(
+    was: &ObjectKind,
+    stem: &ObjectKind,
+    end: usize,
+    host_was: &ObjectKind,
+    host: &ObjectKind,
+) -> Option<Point> {
+    // (its far end, the way to the end that follows, how long)
+    let line = |k: &ObjectKind| match *k {
+        ObjectKind::Wall {
+            start, end: stop, ..
+        } => {
+            let (from, to) = if end == 0 {
+                (stop, start)
+            } else {
+                (start, stop)
+            };
+            let v = to - from;
+            (v.hypot() > 1e-6).then(|| (from, v / v.hypot(), v.hypot()))
+        }
+        _ => None,
+    };
+    // how far along the wall's line it meets the host's, and along the host
+    let meet = |s: (Point, Vec2, f64), h: (Point, Vec2, f64)| {
+        let den = s.1.cross(h.1);
+        // under 10 degrees apart
+        (den.abs() >= 0.1736).then(|| {
+            let gap = h.0 - s.0;
+            (gap.cross(h.1) / den, gap.cross(s.1) / den)
+        })
+    };
+    let (old, new, target) = (line(was)?, line(stem)?, line(host)?);
+    let short = meet(old, line(host_was)?)?.0 - old.2;
+    let (along, on_host) = meet(new, target)?;
+    let len = along - short;
+    let on_it = (-SAME_CORNER_MM..=target.2 + SAME_CORNER_MM).contains(&on_host);
+    (on_it && len >= SHORTEST_FOLLOWER).then(|| new.0 + new.1 * len)
 }
 
 #[cfg(test)]

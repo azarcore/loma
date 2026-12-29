@@ -37,7 +37,7 @@ pub struct PlanLabel {
     pub lines: Vec<String>,
 }
 
-fn text_width(text: &str, size: f64) -> f64 {
+pub(crate) fn text_width(text: &str, size: f64) -> f64 {
     text.chars().count() as f64 * LETTER * size
 }
 
@@ -288,9 +288,9 @@ fn on_plan(
             | ObjectKind::Structure {
                 footprint: shape, ..
             } => surfaces.push((i, Outline::new(shape))),
-            ObjectKind::Room { shape, .. } => {
+            ObjectKind::Room { shape, holes, .. } => {
                 surfaces.push((i, Outline::new(shape)));
-                for (at, text, size) in room_texts(doc, &o.name, shape) {
+                for (at, text, size) in room_texts(doc, &o.name, shape, holes) {
                     taken.push(text_box(at, &text, size));
                 }
             }
@@ -910,6 +910,7 @@ mod tests {
     fn labels_keep_clear_of_room_names() {
         let room = ObjectKind::Room {
             shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            holes: vec![],
             floor: FloorFinish::Wood,
             height: 2500.,
             seed: None,

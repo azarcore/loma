@@ -4,16 +4,15 @@
 use kurbo::Vec2;
 use loma_core::command::Command;
 use loma_core::geometry::Point;
-use loma_core::model::{
-    FloorFinish, HOUSE_LAYER, Layer, LayerId, Object, ObjectId, ObjectKind, OpeningKind,
-};
+use loma_core::model::{HOUSE_LAYER, Layer, LayerId, Object, ObjectId, ObjectKind, OpeningKind};
 use loma_core::query::opening_span;
 
 use crate::catalog::FurnitureDef;
 use crate::draw::snapped;
 use crate::handles::{Corner, Handle, HandleKind};
-use crate::house::{default_room_height, fill_room, place_on_wall};
+use crate::house::place_on_wall;
 use crate::render::{RenderShape, outline};
+use crate::rooms::{room_in, room_kind, space_at};
 use crate::state::EditorState;
 use crate::strings::EN;
 use crate::tools::{Input, Preview};
@@ -155,15 +154,13 @@ pub(crate) fn opening_tool(
 /// Fill-room tool: a click inside walls makes a room that follows them.
 pub(crate) fn fill_tool(s: &mut EditorState, input: Input, now_ms: i64) {
     if let Input::Up(p, _) = input {
-        match fill_room(s.doc(), p) {
-            Some(shape) => {
-                let kind = ObjectKind::Room {
-                    height: default_room_height(s.doc(), &shape),
-                    shape,
-                    floor: FloorFinish::Wood,
-                    seed: Some(p),
-                };
-                if let Some(id) = insert_house(s, kind, EN.kind_room, now_ms) {
+        match space_at(s.doc(), p) {
+            Some(space) => {
+                let id = room_in(s.doc(), &space).or_else(|| {
+                    let kind = room_kind(s.doc(), &space, Some(p));
+                    insert_house(s, kind, EN.kind_room, now_ms)
+                });
+                if let Some(id) = id {
                     s.selection = vec![id];
                 }
             }
@@ -383,7 +380,7 @@ mod tests {
         for p in [(0., 0.), (4000., 0.), (4000., 3000.), (0., 3000.), (0., 0.)] {
             click(&mut s, Point::new(p.0, p.1), NO);
         }
-        let ends: Vec<_> = kinds(&s, |_| true)
+        let ends: Vec<_> = kinds(&s, |k| matches!(k, ObjectKind::Wall { .. }))
             .into_iter()
             .map(|k| match k {
                 ObjectKind::Wall { start, end, .. } => (*start, *end),
@@ -443,7 +440,7 @@ mod tests {
         };
         assert_eq!(*height, 2500.);
         assert_eq!(*seed, Some(Point::new(2500., 2000.)));
-        assert!((room_area(shape) - 4700. * 3700.).abs() < 4700. * 3700. * 0.005);
+        assert!((room_area(shape, &[]) - 4700. * 3700.).abs() < 4700. * 3700. * 0.005);
     }
 
     #[test]
@@ -468,7 +465,7 @@ mod tests {
         let areas: Vec<f64> = kinds(&s, |k| matches!(k, ObjectKind::Room { .. }))
             .into_iter()
             .map(|k| match k {
-                ObjectKind::Room { shape, .. } => room_area(shape),
+                ObjectKind::Room { shape, holes, .. } => room_area(shape, holes),
                 _ => 0.,
             })
             .collect();
@@ -627,6 +624,7 @@ mod tests {
     fn moving_a_filled_room_moves_where_it_was_filled_from() {
         let room = ObjectKind::Room {
             shape: Shape::rect(Point::ZERO, 1000., 1000.),
+            holes: vec![],
             floor: loma_core::model::FloorFinish::Wood,
             height: 2500.,
             seed: Some(Point::new(500., 500.)),
@@ -829,7 +827,7 @@ mod tests {
                 "the neighbour's door stays put"
             );
             let room = kinds(&s, |k| matches!(k, ObjectKind::Room { .. }))[0].clone();
-            let area = crate::house::room_area(crate::objects::kind_shape(&room).unwrap());
+            let area = crate::house::room_space(&room).unwrap().area();
             assert!(
                 (area / 1e6 - 4.7 * (3.7 + up / 1000.)).abs() < 0.01,
                 "{area}"
@@ -929,7 +927,7 @@ mod tests {
         let area = |s: &crate::state::EditorState| -> f64 {
             kinds(s, |k| matches!(k, ObjectKind::Room { .. }))
                 .iter()
-                .map(|k| crate::house::room_area(crate::objects::kind_shape(k).unwrap()))
+                .map(|k| crate::house::room_space(k).unwrap().area())
                 .sum()
         };
         let all = |s: &crate::state::EditorState| -> Vec<ObjectKind> {
@@ -997,10 +995,200 @@ mod tests {
             .collect();
         assert!(old.contains(&on[0].wall) && !old.contains(&on[1].wall));
         assert_eq!(on[0].at, on[1].at);
-        let y = |w| loma_core::query::wall_frame(s.doc(), w).unwrap().start;
-        assert!(
-            y(on[1].wall).distance(y(on[0].wall)) < 2000.,
-            "the same side of the copy"
+        let y = |w| loma_core::query::wall_frame(s.doc(), w).unwrap().start.y;
+        assert_eq!(y(on[1].wall), y(on[0].wall), "the same side of the copy");
+    }
+
+    /// The house with a 100 wall from `a` to `b`.
+    fn with_inner(a: (f64, f64), b: (f64, f64)) -> crate::state::EditorState {
+        let mut k = outer();
+        k.push(wall(a, b, 100.));
+        house_state(k)
+    }
+
+    fn near(a: (f64, f64), b: (f64, f64)) -> bool {
+        (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01
+    }
+
+    #[test]
+    fn an_inner_wall_follows_the_outer_wall() {
+        // one end on the centreline, one at the face
+        let mut s = with_inner((2500., 0.), (2500., 3850.));
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(2500., 2000.), NO);
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(1000., 2000.), NO);
+        click(&mut s, Point::new(4000., 2000.), NO);
+        s.set_tool(ToolKind::Select);
+        s.selection.clear();
+        let door = |s: &crate::state::EditorState| {
+            let k = kinds(s, |k| matches!(k, ObjectKind::Opening { .. }))[0];
+            loma_core::query::opening_span(s.doc(), k).unwrap().a
+        };
+        let was = door(&s);
+        for (from, to, ends) in [
+            // up, and down: longer and shorter
+            (
+                (1000., 0.),
+                (1000., -1000.),
+                ((2500., -1000.), (2500., 3850.)),
+            ),
+            (
+                (1000., 0.),
+                (1000., 1000.),
+                ((2500., 1000.), (2500., 3850.)),
+            ),
+            // the end at a face stays at the face
+            (
+                (1000., 4000.),
+                (1000., 5000.),
+                ((2500., 0.), (2500., 4850.)),
+            ),
+        ] {
+            drag(
+                &mut s,
+                Point::new(from.0, from.1),
+                Point::new(to.0, to.1),
+                ALT,
+            );
+            let got = wall_ends(&s)[4];
+            assert!(near(got.0, ends.0) && near(got.1, ends.1), "{got:?}");
+            assert!(door(&s).distance(was) < 0.01, "the door stays put");
+            let grown = 3700. + (to.1 - from.1) * if from.1 == 0. { -1. } else { 1. };
+            for k in kinds(&s, |k| matches!(k, ObjectKind::Room { .. })) {
+                let a = crate::house::room_space(k).unwrap().area();
+                assert!((a - 2300. * grown).abs() < 100., "{a}");
+            }
+            assert!(s.undo(3), "one step");
+            assert_eq!(wall_ends(&s)[4], ((2500., 0.), (2500., 3850.)));
+            s.selection.clear();
+        }
+    }
+
+    #[test]
+    fn a_door_that_no_longer_fits_goes_whichever_way_its_wall_was_drawn() {
+        let (top, bottom) = ((2500., 0.), (2500., 4000.));
+        for (a, b) in [(top, bottom), (bottom, top)] {
+            let mut s = with_inner(a, b);
+            s.set_tool(house_tool(HouseTool::Door));
+            click(&mut s, Point::new(2500., 1500.), NO);
+            s.set_tool(ToolKind::Select);
+            s.selection.clear();
+            drag(&mut s, Point::new(1000., 0.), Point::new(1000., 3300.), ALT);
+            let inner = wall_ends(&s)[4];
+            assert_eq!((inner.0.1 - inner.1.1).abs(), 700., "{inner:?}");
+            assert!(kinds(&s, |k| matches!(k, ObjectKind::Opening { .. })).is_empty());
+            assert_eq!(s.notice(), Some(crate::strings::EN.opening_gone));
+            assert!(s.undo(3), "one step");
+            assert_eq!(
+                kinds(&s, |k| matches!(k, ObjectKind::Opening { .. })).len(),
+                1
+            );
+            // deleting a wall with its door needs no message
+            s.selection = vec![s.doc().objects[4].id];
+            s.delete_selection(4);
+            assert_ne!(s.notice(), Some(crate::strings::EN.opening_gone));
+        }
+    }
+
+    #[test]
+    fn a_slanted_inner_wall_keeps_its_direction() {
+        let mut s = with_inner((2000., 0.), (3000., 4000.));
+        drag(
+            &mut s,
+            Point::new(1000., 0.),
+            Point::new(1000., -1000.),
+            ALT,
         );
+        let got = wall_ends(&s)[4];
+        assert!(
+            near(got.0, (1750., -1000.)) && near(got.1, (3000., 4000.)),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn an_inner_wall_stays_when_it_cant_follow() {
+        // it would be left with under 10 cm
+        let mut s = with_inner((2500., 0.), (2500., 1000.));
+        drag(&mut s, Point::new(1000., 0.), Point::new(1000., 950.), ALT);
+        assert_eq!(wall_ends(&s)[4], ((2500., 0.), (2500., 1000.)));
+        // its line misses the wall's new place
+        let mut s = house_state(vec![
+            wall((0., 0.), (5000., 0.), 300.),
+            wall((4500., 0.), (4500., 3000.), 100.),
+        ]);
+        s.selection = vec![s.doc().objects[0].id];
+        drag(
+            &mut s,
+            Point::new(1000., 0.),
+            Point::new(-1000., -500.),
+            ALT,
+        );
+        assert_eq!(wall_ends(&s)[1], ((4500., 0.), (4500., 3000.)));
+        // the wall turned nearly along it
+        let mut s = house_state(vec![
+            wall((0., 0.), (5000., 0.), 300.),
+            wall((200., 0.), (200., 3000.), 100.),
+        ]);
+        s.selection = vec![s.doc().objects[0].id];
+        drag(&mut s, Point::new(5000., 0.), Point::new(400., 5000.), ALT);
+        assert_eq!(wall_ends(&s)[0], ((0., 0.), (400., 5000.)));
+        assert_eq!(wall_ends(&s)[1], ((200., 0.), (200., 3000.)));
+    }
+
+    #[test]
+    fn a_locked_inner_wall_stays() {
+        let mut s = with_inner((2500., 0.), (2500., 4000.));
+        let mut n = s.doc().objects[4].clone();
+        n.locked = true;
+        s.replace_object(n, 1).unwrap();
+        drag(
+            &mut s,
+            Point::new(1000., 0.),
+            Point::new(1000., -1000.),
+            ALT,
+        );
+        assert_eq!(wall_ends(&s)[4], ((2500., 0.), (2500., 4000.)));
+    }
+
+    #[test]
+    fn walls_meeting_on_a_moved_wall_stay_together() {
+        // two slanted walls ending in one spot on the top wall
+        let mut k = outer();
+        k.push(wall((2500., 0.), (1500., 4000.), 100.));
+        k.push(wall((2500., 0.), (3500., 4000.), 100.));
+        let mut s = house_state(k);
+        drag(
+            &mut s,
+            Point::new(1000., 0.),
+            Point::new(1000., -1000.),
+            ALT,
+        );
+        let e = wall_ends(&s);
+        assert!(
+            near(e[4].0, e[5].0) && (e[4].0.1 + 1000.).abs() < 0.01,
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn the_preview_shows_what_the_drop_gives() {
+        let mut s = with_inner((2500., 0.), (2500., 4000.));
+        let (from, to) = (Point::new(1000., 0.), Point::new(1000., -1000.));
+        s.handle(Input::Down(from, ALT), 1);
+        s.handle(Input::Move(from.midpoint(to), ALT), 1);
+        s.handle(Input::Move(to, ALT), 1);
+        let shown = s.preview.shapes.clone();
+        s.handle(Input::Up(to, ALT), 1);
+        let inner = crate::render::outline(
+            &s.doc()
+                .objects
+                .iter()
+                .rfind(|o| matches!(o.kind, ObjectKind::Wall { .. }))
+                .unwrap()
+                .kind,
+        );
+        assert!(shown.contains(&inner), "{shown:?} lacks {inner:?}");
     }
 }

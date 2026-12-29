@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use kurbo::Vec2;
 
-use crate::geometry::{Point, WallLine, WallOutline, wall_outlines};
+use crate::geometry::{Point, Space, WallLine, WallOutline, spaces, wall_outlines};
 use crate::model::{Document, ObjectId, ObjectKind};
 
 /// Every house wall, as the joins see it.
@@ -35,6 +35,11 @@ pub fn house_outlines(doc: &Document) -> HashMap<ObjectId, WallOutline> {
         .into_iter()
         .map(|o| (o.id, o))
         .collect()
+}
+
+/// The spaces the house walls close off, largest first.
+pub fn house_spaces(doc: &Document) -> Vec<Space> {
+    spaces(&wall_outlines(&wall_lines(doc)))
 }
 
 /// A wall as something to place things along.

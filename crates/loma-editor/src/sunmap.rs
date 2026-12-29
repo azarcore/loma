@@ -1041,6 +1041,7 @@ mod tests {
     fn rooms_are_solid_blocks_and_house_walls_cast_with_their_joins() {
         let room = ObjectKind::Room {
             shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            holes: vec![],
             floor: loma_core::model::FloorFinish::Wood,
             height: 2700.,
             seed: None,

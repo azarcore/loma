@@ -1,6 +1,6 @@
 //! How walls meet: mitres, T-joins and square ends. y points down.
 
-use loma_core::geometry::{Point, WallLine, WallOutline, connected_run, wall_outlines};
+use loma_core::geometry::{Point, WallLine, WallOutline, connected_run, wall_outlines, wall_tees};
 use loma_core::model::ObjectId;
 use uuid::Uuid;
 
@@ -451,4 +451,19 @@ fn a_near_miss_never_joins_a_short_walls_own_ends() {
     let walls = [wall(1, (0., 0.), (100., 0.), 300.)];
     let o = wall_outlines(&walls);
     assert_eq!(area(&o[0]).round(), 30_000.);
+}
+
+#[test]
+fn tees_are_listed_with_their_host() {
+    let house = [
+        wall(1, (0., 0.), (5000., 0.), 300.),
+        wall(2, (5000., 0.), (5000., 4000.), 300.),
+        wall(3, (5000., 4000.), (0., 4000.), 300.),
+        wall(4, (0., 4000.), (0., 0.), 300.),
+    ];
+    assert!(wall_tees(&house).is_empty());
+    // one end on the centreline, the other at the face
+    let mut walls = house.to_vec();
+    walls.push(wall(5, (2500., 0.), (2500., 3850.), 100.));
+    assert_eq!(wall_tees(&walls), [(id(5), 0, id(1)), (id(5), 1, id(3))]);
 }

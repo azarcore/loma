@@ -174,6 +174,9 @@ pub enum ObjectKind {
     /// walls and is filled again when they change.
     Room {
         shape: Shape,
+        /// What stands free inside it, left out of its floor.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        holes: Vec<Shape>,
         floor: FloorFinish,
         height: f64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -250,10 +253,16 @@ impl ObjectKind {
             }
             ObjectKind::Room {
                 shape,
+                holes,
                 height,
                 seed,
                 ..
-            } => shape.is_finite() && height.is_finite() && seed.as_ref().is_none_or(pt),
+            } => {
+                shape.is_finite()
+                    && holes.iter().all(Shape::is_finite)
+                    && height.is_finite()
+                    && seed.as_ref().is_none_or(pt)
+            }
             ObjectKind::Sensor { position, .. } => pt(position),
             ObjectKind::Furniture {
                 center,
