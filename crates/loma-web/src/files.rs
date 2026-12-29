@@ -115,7 +115,7 @@ fn page_css(doc: &web_sys::Document) -> String {
         let copied = sheet
             .owner_node()
             .and_then(|n| n.dyn_into::<Element>().ok())
-            .is_some_and(|el| matches!(el.closest("#print-root, svg"), Ok(Some(_))));
+            .is_some_and(|el| matches!(el.closest("#print-root, #print-page, svg"), Ok(Some(_))));
         if copied {
             continue;
         }
