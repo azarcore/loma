@@ -211,3 +211,10 @@ fn a_copy_of_the_plan_keeps_the_size_written_on_it() {
         assert!(sets(&on_screen, side), "{side} of the plan on screen");
     }
 }
+
+#[test]
+fn a_dimension_has_a_line() {
+    // the line itself carries the classes: there is nothing inside it to style
+    let line = rule(&screen_rules(), "line.obj.dimension").expect("a rule for it");
+    assert!(line.contains("stroke:"));
+}

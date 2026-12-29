@@ -1895,7 +1895,7 @@ button:disabled {
   font-weight: 600;
 }
 
-.obj.dimension line {
+line.obj.dimension {
   stroke: var(--accent);
 }
 
