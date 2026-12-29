@@ -6,7 +6,8 @@ use std::time::Duration;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use loma_core::io;
-use loma_core::model::Document;
+use loma_core::model::{Document, ObjectKind};
+use loma_core::units::format_length;
 use loma_editor::library::{Autosave, DesignSummary, summarize, summary_for_error};
 use loma_editor::state::EditorState;
 
@@ -524,6 +525,22 @@ pub fn MyDesigns() -> impl IntoView {
     let install = expect_context::<crate::pwa::InstallPrompt>();
     let crate::templates::ChooserOpen(chooser) = expect_context::<crate::templates::ChooserOpen>();
     let name = Memo::new(move |_| state.with(|s| s.doc().name.clone()));
+    let plot = Memo::new(move |_| {
+        state.with(|s| {
+            let units = s.doc().units;
+            s.doc().objects.iter().find_map(|o| match &o.kind {
+                ObjectKind::PlotBoundary { shape } => {
+                    let b = shape.bounding_box();
+                    Some(format!(
+                        "{} × {}",
+                        format_length(b.width(), units),
+                        format_length(b.height(), units)
+                    ))
+                }
+                _ => None,
+            })
+        })
+    });
     let ImportMessage(message) = expect_context::<ImportMessage>();
     let close_on_escape = window_event_listener(leptos::ev::keydown, move |e| {
         if e.key() == "Escape" && open.get_untracked() {
@@ -548,6 +565,7 @@ pub fn MyDesigns() -> impl IntoView {
                             let value = event_target_value(&e);
                             state.update(|s| s.rename(&value, now()));
                         } />
+                    <small>{move || plot.get().unwrap_or_else(|| EN.no_plot_yet.to_string())}</small>
                 </div>
                 <button class="new-design" on:click=move |_| {
                     open.set(false);

@@ -5,12 +5,15 @@ use loma_core::model::{Document, PlantDef};
 use loma_editor::catalog::builtin_plants;
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::strings::EN;
+use loma_editor::tool_list::tool_for_key;
 use loma_editor::tools::{Input, Key, Modifiers};
 use wasm_bindgen::JsCast;
 
 use crate::canvas::Canvas;
 use crate::inspector::Inspector;
-use crate::toolbar::{ControlsCard, HintBar, TitleCard, ToolDock, tool_entries};
+use crate::status_bar::StatusBar;
+use crate::tool_panel::{ShowTools, ToolPanel};
+use crate::top_bar::TopBar;
 
 /// Milliseconds since the Unix epoch.
 /// Ask the browser where this device is (once; it may ask the person) and
@@ -199,6 +202,36 @@ fn typing_in_field(e: &ev::KeyboardEvent) -> bool {
         || el.closest(".task-form").ok().flatten().is_some()
 }
 
+/// True when the key went to a button, which Enter and Space press.
+fn on_button(e: &ev::KeyboardEvent) -> bool {
+    e.target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| el.closest("button, summary, a[href]").ok().flatten())
+        .is_some()
+}
+
+/// After a mouse click on a button, give the keyboard back to the plan: Enter
+/// then finishes the shape being drawn instead of pressing the button again.
+fn release_clicked_button(e: &ev::MouseEvent) {
+    if e.detail() == 0 {
+        return; // pressed with the keyboard, which stays on the button
+    }
+    let button = e
+        .target()
+        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
+        .and_then(|el| el.closest("button").ok().flatten())
+        .filter(|b| !b.matches(".compass").unwrap_or(false));
+    let focused = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.active_element());
+    if let (Some(button), Some(focused)) = (button, focused)
+        && focused.is_same_node(Some(&button))
+        && let Ok(el) = focused.dyn_into::<web_sys::HtmlElement>()
+    {
+        let _ = el.blur();
+    }
+}
+
 /// The panels and modes the keyboard handler needs to know about.
 #[derive(Clone, Copy)]
 struct Panels {
@@ -206,6 +239,8 @@ struct Panels {
     view3d: crate::view3d::View3d,
     chooser: RwSignal<bool>,
     catalog_open: RwSignal<bool>,
+    /// Whether plain letters, 3 and / do anything.
+    letter_keys: RwSignal<bool>,
 }
 
 fn on_key_down(
@@ -220,6 +255,7 @@ fn on_key_down(
         view3d,
         chooser,
         catalog_open,
+        letter_keys,
     } = panels;
     // The chooser is a dialog: Escape closes it, other shortcuts wait.
     if chooser.get_untracked() {
@@ -237,15 +273,16 @@ fn on_key_down(
         }
         return;
     }
-    if typing_in_field(&e) {
+    if typing_in_field(&e) || (matches!(e.key().as_str(), "Enter" | " ") && on_button(&e)) {
         return;
     }
+    let letters = letter_keys.get_untracked();
     // With My designs open, Escape just closes the panel (it must not cancel a drawing).
     if e.key() == "Escape" && designs_open.get_untracked() {
         return;
     }
     if state.with_untracked(|s| s.mode()) == Mode::Garden {
-        garden_key(&e, state, view3d);
+        garden_key(&e, state, view3d, letters);
         return;
     }
     let m = Modifiers {
@@ -289,7 +326,7 @@ fn on_key_down(
         space.set(true);
         return;
     }
-    if m.alt {
+    if m.alt || !letters {
         return;
     }
     if key == "/" {
@@ -305,18 +342,20 @@ fn on_key_down(
     if let (Some(c), None) = (chars.next(), chars.next()) {
         let c = c.to_ascii_uppercase();
         let part = state.with_untracked(|s| s.part());
-        if let Some(entry) = tool_entries(plant.get_untracked(), part)
-            .into_iter()
-            .find(|t| t.key == c)
-        {
-            state.update(|s| s.switch_tool(entry.tool, now()));
+        if let Some(tool) = plant.with_untracked(|p| tool_for_key(part, p, c)) {
+            state.update(|s| s.switch_tool(tool, now()));
         }
     }
 }
 
 /// Garden mode keys: undo/redo of care changes, Escape, Space to pan and 3 for 3D.
 /// Nothing that edits the layout.
-fn garden_key(e: &ev::KeyboardEvent, state: RwSignal<EditorState>, view3d: crate::view3d::View3d) {
+fn garden_key(
+    e: &ev::KeyboardEvent,
+    state: RwSignal<EditorState>,
+    view3d: crate::view3d::View3d,
+    letters: bool,
+) {
     let key = e.key();
     let lower = key.to_ascii_lowercase();
     let ctrl = e.ctrl_key() || e.meta_key();
@@ -331,7 +370,7 @@ fn garden_key(e: &ev::KeyboardEvent, state: RwSignal<EditorState>, view3d: crate
             s.redo(now());
         }),
         (false, "escape") => state.update(|s| s.selection.clear()),
-        (false, "3") if !e.alt_key() => {
+        (false, "3") if letters && !e.alt_key() => {
             crate::view3d::open_3d(view3d, state);
             return;
         }
@@ -397,6 +436,10 @@ pub fn App() -> impl IntoView {
     crate::hub::provide_hub();
     provide_context(crate::layers::LayersOpen(RwSignal::new(false)));
     crate::layers::provide_plan_names();
+    provide_context(crate::more_menu::MoreOpen(RwSignal::new(false)));
+    crate::workspace::provide_workspace();
+    crate::workspace::one_right_panel_at_a_time();
+    let letter_keys = expect_context::<crate::workspace::Workspace>().letter_keys;
     let crate::library::DesignsOpen(designs_open) = expect_context::<crate::library::DesignsOpen>();
 
     let design = move || state.with(|s| s.mode() == Mode::Design);
@@ -407,6 +450,7 @@ pub fn App() -> impl IntoView {
             view3d,
             chooser,
             catalog_open,
+            letter_keys,
         };
         on_key_down(e, state, space, plant, panels)
     });
@@ -426,33 +470,36 @@ pub fn App() -> impl IntoView {
     view! {
         <div class="app">
             // While 3D covers it, the editor can't be reached by Tab or typing.
-            <div class="editor" inert=move || view3d.open.get() || chooser.get()>
-            <main class="canvas-cell">
-                <Canvas />
-            </main>
-            <TitleCard />
-            <crate::library::MyDesigns />
-            <Show when=design><crate::trace::TraceCard /></Show>
-            <crate::print::PrintCard />
-            <crate::list::ListCard />
-            <crate::devices::DevicesCard />
-            <crate::sunmap::SunMapCard />
-            <crate::care::PlantCard />
-            <crate::care::ProductsCard />
-            <crate::calendar::WeekCard />
-            <crate::reminders::DueBanner />
-            <Show when=design><crate::layers::LayersCard /></Show>
-            <ControlsCard />
-            <Show when=design>
-                <crate::catalog::CatalogPanel />
-                <Inspector />
-                <HintBar />
-                <ToolDock />
-            </Show>
-            <crate::templates::EmptyPlanPrompt />
+            <div class="editor" inert=move || view3d.open.get() || chooser.get()
+                on:click=|e: ev::MouseEvent| release_clicked_button(&e)>
+                <TopBar />
+                <crate::more_menu::MoreMenu />
+                <crate::library::MyDesigns />
+                <Show when=design><ToolPanel /></Show>
+                <main class="plan-cell">
+                    <Canvas />
+                    <Show when=design>
+                        <ShowTools />
+                        <crate::catalog::CatalogPanel />
+                        <Inspector />
+                        <crate::trace::TraceCard />
+                        <crate::layers::LayersCard />
+                    </Show>
+                    <crate::print::PrintCard />
+                    <crate::list::ListCard />
+                    <crate::devices::DevicesCard />
+                    <crate::sunmap::SunMapCard />
+                    <crate::care::PlantCard />
+                    <crate::care::ProductsCard />
+                    <crate::calendar::WeekCard />
+                    <crate::reminders::DueBanner />
+                    <crate::templates::EmptyPlanPrompt />
+                </main>
+                <StatusBar />
             </div>
             <crate::templates::TemplateChooser />
             <crate::view3d::View3dOverlay />
+            <crate::tips::Tips />
         </div>
     }
 }
