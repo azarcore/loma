@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use loma_core::command::Command;
+use loma_core::geometry::Point;
 use loma_core::model::{
     CEILING_MAX, CEILING_MIN, DEFAULT_CEILING, Document, MAX_FLOORS, Object, ObjectId, ObjectKind,
     Storey, StoreyId, ceiling_below_floor,
@@ -170,6 +171,36 @@ impl EditorState {
             Some(floor) => crate::render::below(self.doc(), floor),
             None => Vec::new(),
         }
+    }
+
+    /// The stairs that come up to the floor on screen: only to look at.
+    pub fn stairs_below(&self) -> Vec<RenderItem> {
+        self.floor()
+            .map(|floor| crate::render::stairs_up_to(self.doc(), floor))
+            .unwrap_or_default()
+    }
+
+    /// Where stairs coming up open the floor on screen.
+    pub fn wells(&self) -> Vec<Vec<Point>> {
+        loma_core::query::stairwells(self.doc(), self.floor())
+    }
+
+    /// Everything on the plan, bottom to top: what is on the floor on screen,
+    /// with the stairs that come up to it over its rooms.
+    pub fn plan_items(&self, selection: &[ObjectId]) -> Vec<RenderItem> {
+        let part = Some(self.part());
+        let mut items = crate::render::scene_in(&self.view(), &self.wells(), selection, part);
+        let stairs = self.stairs_below();
+        if !stairs.is_empty() {
+            let in_room = |i: &RenderItem| i.class.starts_with("room");
+            let on_floor =
+                |i: &RenderItem| (self.doc().object(i.id)).is_some_and(|o| o.kind.is_house());
+            let at = (items.iter().rposition(in_room).map(|i| i + 1))
+                .or_else(|| items.iter().position(on_floor))
+                .unwrap_or(items.len());
+            items.splice(at..at, stairs);
+        }
+        items
     }
 
     /// The view, and the walls of the floor below to line up with.

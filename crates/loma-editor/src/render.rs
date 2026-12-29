@@ -8,6 +8,8 @@ use loma_core::model::{
 use loma_core::query::{dimension_line, floor_below, floor_view};
 use loma_core::units::format_length;
 
+use crate::stairs_drawing::Seen;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum RenderShape {
     /// SVG path data in world mm.
@@ -262,16 +264,18 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
 
 /// Everything visible, bottom to top.
 pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
-    scene_in(doc, selection, None)
+    scene_in(doc, &[], selection, None)
 }
 
-/// Like [`scene`], with objects outside `part` (when given) marked faded.
+/// Like [`scene`], with rooms open at `wells` (where stairs come up from the
+/// floor below) and objects outside `part` (when given) marked faded.
 pub fn scene_in(
     doc: &Document,
+    wells: &[Vec<Point>],
     selection: &[ObjectId],
     part: Option<crate::part::Part>,
 ) -> Vec<RenderItem> {
-    let mut items = scene_all(doc, selection);
+    let mut items = scene_all(doc, wells, selection);
     if let Some(part) = part {
         for it in &mut items {
             it.faded = doc
@@ -280,6 +284,17 @@ pub fn scene_in(
         }
     }
     items
+}
+
+/// The visible stairs that come up to `floor` from the one below it.
+pub fn stairs_up_to(doc: &Document, floor: StoreyId) -> Vec<RenderItem> {
+    let below = floor_below(doc, floor);
+    doc.objects
+        .iter()
+        .filter(|o| o.storey == below && doc.layer(o.layer).is_some_and(|l| l.visible))
+        .filter_map(|o| Some((o, loma_core::query::stairs_of(doc, o)?)))
+        .flat_map(|(o, plan)| crate::stairs_drawing::items(o, &plan, Seen::FromAbove, false))
+        .collect()
 }
 
 /// The outlines of the visible walls on the floor below `floor`.
@@ -310,7 +325,7 @@ pub fn below(doc: &Document, floor: StoreyId) -> Vec<RenderItem> {
         .collect()
 }
 
-fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
+fn scene_all(doc: &Document, wells: &[Vec<Point>], selection: &[ObjectId]) -> Vec<RenderItem> {
     let mut items = Vec::with_capacity(doc.objects.len());
     let mut openings = Vec::new();
     let walls = loma_core::query::house_outlines(doc);
@@ -364,7 +379,7 @@ fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
                 None,
             )),
             ObjectKind::Wall { .. } | ObjectKind::Room { .. } | ObjectKind::Furniture { .. } => {
-                items.extend(crate::house_plan::items(doc, &walls, o, selected))
+                items.extend(crate::house_plan::items(doc, wells, &walls, o, selected))
             }
             ObjectKind::Sensor {
                 device,
@@ -380,7 +395,12 @@ fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
                 None,
                 None,
             )),
-            ObjectKind::Stairs { .. } => {}
+            ObjectKind::Stairs { .. } => {
+                if let Some(plan) = loma_core::query::stairs_of(doc, o) {
+                    let seen = Seen::FromTheirFloor;
+                    items.extend(crate::stairs_drawing::items(o, &plan, seen, selected));
+                }
+            }
             // drawn last, over the walls they cut through
             ObjectKind::Opening { .. } => openings.push((o, selected)),
             ObjectKind::Dimension { from, to, offset } => {

@@ -395,7 +395,7 @@ fn content_view(
     mm_per_px: f64,
     line: bool,
 ) -> impl IntoView + use<> {
-    loma_editor::render::scene_in(&s.view(), selection, Some(s.part()))
+    s.plan_items(selection)
         .into_iter()
         .map(|it| item_view(it, mm_per_px, line))
         .collect_view()

@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use kurbo::{Affine, BezPath, Ellipse, Line, Shape as _, Vec2};
 use loma_core::geometry::{Point, Shape, Space, WallOutline};
 use loma_core::model::{Color, Document, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind};
-use loma_core::query::{clamp_at, opening_span};
+use loma_core::query::{clamp_at, opening_span, room_floor};
 use loma_core::units::format_area;
 
 use crate::catalog::{FurnitureSymbol, furniture_def};
@@ -134,20 +134,31 @@ fn crosses_box(a: Vec2, b: Vec2, half: Vec2) -> bool {
     from < to
 }
 
-/// A room's name and its area: where, what and how big (mm).
+/// A room's name and its area: where, what and how big (mm). It is written on
+/// what `wells` leave of it.
 pub(crate) fn room_texts(
     doc: &Document,
     name: &str,
-    shape: &Shape,
-    holes: &[Shape],
+    kind: &ObjectKind,
+    wells: &[Vec<Point>],
 ) -> [(Point, String, f64); 2] {
+    let ObjectKind::Room { shape, holes, .. } = kind else {
+        unreachable!("only rooms have a floor to write on")
+    };
     let b = shape.bounding_box();
     let size = (b.width().min(b.height()) * 0.07).clamp(120.0, 320.0);
-    let floor = Space {
+    let left = room_floor(kind, wells);
+    let area = left.as_ref().map_or_else(
+        || room_area(shape, holes),
+        |left| left.iter().map(Space::area).sum(),
+    );
+    let area = format_area(area, doc.units);
+    // the largest part is the first
+    let largest = left.and_then(|left| left.into_iter().next());
+    let floor = largest.unwrap_or_else(|| Space {
         outer: shape.flatten(10.0),
         holes: holes.iter().map(|h| h.flatten(10.0)).collect(),
-    };
-    let area = format_area(room_area(shape, holes), doc.units);
+    });
     let half = Vec2::new(
         text_width(name, size).max(text_width(&area, size * 0.8)) / 2.0,
         size * 1.1,
@@ -177,9 +188,11 @@ fn with_holes(shape: &Shape, holes: &[Shape]) -> BezPath {
 }
 
 /// The plan items for a house object (openings are drawn by `opening_items`).
-/// `walls` are the outlines of every wall in `doc`.
+/// `wells` are where stairs come up from the floor below, `walls` the outlines
+/// of every wall in `doc`.
 pub(crate) fn items(
     doc: &Document,
+    wells: &[Vec<Point>],
     walls: &HashMap<ObjectId, WallOutline>,
     o: &Object,
     selected: bool,
@@ -223,10 +236,20 @@ pub(crate) fn items(
             ..
         } => {
             let fill = o.style.fill.or(Some(floor_color(*floor)));
+            let d = match room_floor(&o.kind, wells) {
+                None => with_holes(shape, holes),
+                Some(left) => (left.iter())
+                    .flat_map(|s| {
+                        let ring = |r: &Vec<Point>| Shape::polyline(r, true);
+                        let holes: Vec<_> = s.holes.iter().map(ring).collect();
+                        with_holes(&ring(&s.outer), &holes)
+                    })
+                    .collect(),
+            };
             let mut out = vec![item(
                 o,
                 RenderShape::Path {
-                    d: with_holes(shape, holes).to_svg(),
+                    d: d.to_svg(),
                     closed: true,
                 },
                 fill,
@@ -234,7 +257,7 @@ pub(crate) fn items(
                 selected,
                 floor_class(*floor),
             )];
-            for ((at, text, size), class) in room_texts(doc, &o.name, shape, holes)
+            for ((at, text, size), class) in room_texts(doc, &o.name, &o.kind, wells)
                 .into_iter()
                 .zip(["room-name", "room-area"])
             {
@@ -440,6 +463,16 @@ mod tests {
             .collect()
     }
 
+    fn room(shape: &Shape, holes: &[Shape]) -> ObjectKind {
+        ObjectKind::Room {
+            shape: shape.clone(),
+            holes: holes.to_vec(),
+            floor: FloorFinish::Wood,
+            height: 2500.,
+            seed: None,
+        }
+    }
+
     #[test]
     fn a_wall_is_solid_with_a_gap_for_its_door() {
         let mut d = doc_with(vec![wall()]);
@@ -580,7 +613,7 @@ mod tests {
         let shape = Shape::rect(Point::ZERO, 4000., 3000.);
         let holes = [wall.clone()];
         d.units = loma_core::units::UnitSystem::Metric;
-        for (at, text, size) in room_texts(&d, "Kitchen", &shape, &holes) {
+        for (at, text, size) in room_texts(&d, "Kitchen", &room(&shape, &holes), &[]) {
             let (w, h) = (text_width(&text, size) / 2., size / 2.);
             let b = wall.bounding_box();
             let apart = at.y + h < b.y0 || at.y - h > b.y1 || at.x + w < b.x0 || at.x - w > b.x1;
@@ -589,11 +622,16 @@ mod tests {
             assert!(at.distance(Point::new(2000., 1500.)) < 700., "{at:?}");
         }
         // in the middle when nothing is in the way
-        let [name, _] = room_texts(&d, "Kitchen", &shape, &[]);
+        let [name, _] = room_texts(&d, "Kitchen", &room(&shape, &[]), &[]);
         assert_eq!(name.0.x, 2000.);
         // a name too long for its room stays in the room
         let tiny = Shape::rect(Point::ZERO, 500., 500.);
-        let [name, _] = room_texts(&d, "A very long name for a cupboard", &tiny, &[]);
+        let [name, _] = room_texts(
+            &d,
+            "A very long name for a cupboard",
+            &room(&tiny, &[]),
+            &[],
+        );
         assert!(tiny.contains(name.0));
     }
 

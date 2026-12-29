@@ -293,6 +293,7 @@ impl EditorState {
 
 #[cfg(test)]
 mod tests {
+    use kurbo::{BezPath, Rect, Shape as _};
     use loma_core::command::Command;
     use loma_core::geometry::{Point, StairPlan};
     use loma_core::model::{Object, ObjectId, ObjectKind, StairStyle, Storey, StoreyId, TurnSide};
@@ -306,6 +307,7 @@ mod tests {
         Field, FieldError, apply_field, field_hint, field_value, inspector_fields, measures,
     };
     use crate::part::Part;
+    use crate::render::{RenderItem, RenderShape};
     use crate::state::EditorState;
     use crate::strings::EN;
     use crate::test_util::{NO, SHIFT, click, state_with};
@@ -697,5 +699,228 @@ mod tests {
         assert!(s.doc().object(mid).is_none());
         // now it stands on the ground, over the ground's two
         assert_eq!(loma_core::query::stairwells(s.doc(), Some(top)).len(), 2);
+    }
+
+    fn text_of(items: &[RenderItem], class: &str) -> (String, Point, f64) {
+        let it = items.iter().find(|i| i.class == class).unwrap();
+        let RenderShape::Text { at, text, size } = &it.shape else {
+            panic!("{class} is not a text")
+        };
+        (text.clone(), *at, *size)
+    }
+
+    /// The path of the one item of `class` ("" when there is none).
+    fn path_of(items: &[RenderItem], class: &str) -> BezPath {
+        let found: Vec<_> = items.iter().filter(|i| i.class == class).collect();
+        assert!(found.len() < 2, "{} of {class}", found.len());
+        match found.first().map(|i| &i.shape) {
+            Some(RenderShape::Path { d, .. }) => BezPath::from_svg(d).unwrap(),
+            Some(other) => panic!("{other:?}"),
+            None => BezPath::new(),
+        }
+    }
+
+    fn lines(path: &BezPath) -> usize {
+        path.segments().count()
+    }
+
+    #[test]
+    fn stairs_are_drawn_like_a_plan() {
+        let (mut s, _) = house();
+        let id = place(&mut s, 2500., 3700., ALT);
+        let items: Vec<_> = s
+            .plan_items(&[id])
+            .into_iter()
+            .filter(|i| i.id == id)
+            .collect();
+        let outline = path_of(&items, "stairs");
+        assert_eq!(outline.bounding_box(), Rect::new(2050., 200., 2950., 3700.));
+        assert!(items[0].fill.is_some() && items[0].selected);
+        assert!(items[1..].iter().all(|i| !i.selected));
+        // six steps are up to 1.20 m; the seventh is cut through
+        let (whole, above) = (
+            path_of(&items, "stairs-treads"),
+            path_of(&items, "stairs-above"),
+        );
+        assert_eq!((lines(&whole), lines(&above)), (6, 7));
+        assert_eq!(whole.bounding_box().y0, 3700. - 6. * 250.);
+        assert_eq!(above.bounding_box().y1, 3700. - 7. * 250.);
+        let cut = path_of(&items, "stairs-break").bounding_box();
+        assert!(
+            cut.y0 >= 1950. - 60. && cut.y1 <= 2200. + 60. && cut.width() >= 900.,
+            "{cut:?}"
+        );
+        // the arrow goes from the word up to the cut
+        let arrow = path_of(&items, "stairs-arrow");
+        let (word, at, _) = text_of(&items, "stairs-word");
+        assert_eq!(word, "Up");
+        assert!((at.x - 2500.).abs() < 1. && at.y > 3200. && at.y < 3700.);
+        assert!((arrow.bounding_box().y0 - 2200.).abs() < 1.);
+        assert!(arrow.bounding_box().y1 < at.y);
+        // hidden with their layer
+        let mut layer = s.doc().layer(get(&s, id).layer).unwrap().clone();
+        layer.visible = false;
+        s.update_layer(layer, 1);
+        assert!(s.plan_items(&[]).iter().all(|i| i.id != id));
+    }
+
+    #[test]
+    fn a_u_shows_both_flights() {
+        let (mut s, _) = house();
+        let id = place(&mut s, 2000., 3700., ALT);
+        s.set_stairs(id, StairStyle::U, TurnSide::Right, 1);
+        let items: Vec<_> = s
+            .plan_items(&[])
+            .into_iter()
+            .filter(|i| i.id == id)
+            .collect();
+        // six edges and the inner side of the first flight; then the landing's
+        // edge is dashed, and the flight coming back
+        let whole = path_of(&items, "stairs-treads").bounding_box();
+        assert!(whole.x1 <= 2450. && whole.y0 >= 1950., "{whole:?}");
+        let above = path_of(&items, "stairs-above").bounding_box();
+        assert!(above.x1 == 3450. && above.y0 == 1950., "{above:?}");
+        // upstairs all of it is whole, and the arrow comes round
+        let up = s.doc().storeys[0].id;
+        s.set_floor(Some(up));
+        let items = s.stairs_below();
+        let arrow = path_of(&items, "stairs-arrow").bounding_box();
+        assert!(
+            arrow.width() > 1000. && (arrow.y1 - 3700.).abs() < 1.,
+            "{arrow:?}"
+        );
+    }
+
+    #[test]
+    fn from_above_they_go_down() {
+        let (mut s, up) = house();
+        let id = place(&mut s, 2500., 3700., ALT);
+        assert!(s.stairs_below().is_empty());
+        s.set_floor(Some(up));
+        let items = s.stairs_below();
+        assert!(items.iter().all(|i| i.id == id && !i.selected && !i.faded));
+        assert_eq!(lines(&path_of(&items, "stairs-treads")), 13);
+        assert!(
+            items
+                .iter()
+                .all(|i| !["stairs-above", "stairs-break"].contains(&i.class))
+        );
+        let (word, at, _) = text_of(&items, "stairs-word");
+        assert_eq!(word, "Down");
+        assert!(at.y < 800.);
+        let arrow = path_of(&items, "stairs-arrow").bounding_box();
+        assert!((arrow.y1 - 3700.).abs() < 1. && arrow.y0 > at.y);
+        // over the rooms and under the walls
+        let all = s.plan_items(&[]);
+        let find = |c: &str| all.iter().position(|i| i.class.starts_with(c)).unwrap();
+        let last = |c: &str| all.iter().rposition(|i| i.class.starts_with(c)).unwrap();
+        assert!(last("room") < find("stairs") && last("stairs") < find("house-wall"));
+        // a hidden layer hides them, not the opening
+        let mut layer = s.doc().layer(get(&s, id).layer).unwrap().clone();
+        layer.visible = false;
+        s.update_layer(layer, 1);
+        assert!(s.stairs_below().is_empty());
+        assert!((upstairs(&s) - (4.7 * 3.7 - 3.15)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_room_is_open_there() {
+        let (mut s, up) = house();
+        let drawn = |s: &EditorState| {
+            let floor = s
+                .plan_items(&[])
+                .into_iter()
+                .find(|i| i.class.starts_with("room "))
+                .unwrap();
+            let RenderShape::Path { d, .. } = floor.shape else {
+                unreachable!()
+            };
+            BezPath::from_svg(&d).unwrap()
+        };
+        s.set_floor(Some(up));
+        let room = drawn(&s).area().abs();
+        s.set_floor(None);
+        let id = place(&mut s, 2500., 3700., ALT);
+        assert_eq!(drawn(&s).area().abs(), room, "not on their own floor");
+        s.set_floor(Some(up));
+        assert!((drawn(&s).area().abs() - room + 3.15e6).abs() < 1.);
+        let items = s.plan_items(&[]);
+        assert_eq!(text_of(&items, "room-area").0, "14.2 m²");
+        let well = Rect::new(2050., 200., 2950., 3700.);
+        for class in ["room-name", "room-area"] {
+            let (text, at, size) = text_of(&items, class);
+            let half = crate::plan_labels::text_width(&text, size) / 2.;
+            assert!(
+                at.x + half < well.x0 || at.x - half > well.x1,
+                "{class} at {at:?}"
+            );
+        }
+        // right across: one room, in two parts
+        s.set_floor(None);
+        typed(&mut s, id, Field::Going, "30 cm");
+        drag(&mut s, p(2500., 2000.), p(2500., 2300.), ALT);
+        s.set_floor(Some(up));
+        let items = s.plan_items(&[]);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|i| i.class.starts_with("room "))
+                .count(),
+            1
+        );
+        assert_eq!(drawn(&s).subpaths().count(), 2);
+        // names of plants keep clear of the room's name where it now is
+        let taken = crate::plan_labels::code_labels(
+            &s.view(),
+            &s.wells(),
+            &[],
+            false,
+            10.,
+            Rect::new(0., 0., 1e4, 1e4),
+        );
+        assert!(taken.is_empty());
+    }
+
+    #[test]
+    fn the_list_counts_stairs() {
+        let (mut s, _) = house();
+        place(&mut s, 2500., 3700., ALT);
+        place(&mut s, 1000., 3700., ALT);
+        let u = place(&mut s, 4000., 3700., ALT);
+        s.set_stairs(u, StairStyle::U, TurnSide::Right, 1);
+        let rows = crate::list::garden_list(s.doc(), 50.);
+        let stairs: Vec<_> = rows
+            .iter()
+            .filter(|r| r.key.starts_with("stairs:"))
+            .map(|r| (r.label.as_str(), r.detail.as_str(), r.quantity, r.priceable))
+            .collect();
+        assert_eq!(
+            stairs,
+            [
+                ("Stairs, straight", "15 steps, 90 cm wide", 2., true),
+                ("Stairs, U-shaped", "15 steps, 90 cm wide", 1., true),
+            ]
+        );
+        let ground = 4.7 * 3.7;
+        let wood = rows
+            .iter()
+            .find(|r| r.key == "floor:wood")
+            .unwrap()
+            .quantity;
+        let up = upstairs(&s);
+        assert!(
+            (wood - ground - up).abs() < 1e-6 && up < ground - 6.3,
+            "{wood} {up}"
+        );
+        let rooms: f64 = rows
+            .iter()
+            .filter(|r| r.key.starts_with("room:"))
+            .map(|r| r.quantity)
+            .sum();
+        assert!((rooms - wood).abs() < 1e-6);
+        assert!(
+            crate::list::to_csv(&rows, &Default::default(), UnitSystem::Metric, "")
+                .contains("Stairs, straight")
+        );
     }
 }

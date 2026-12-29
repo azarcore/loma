@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use loma_core::model::{
     AreaType, Document, FloorFinish, LinearKind, ObjectKind, OpeningKind, PlantCategory,
-    StructureKind,
+    StairStyle, StructureKind,
 };
 use loma_core::units::{UnitSystem, format_area, format_length};
 
@@ -57,6 +57,8 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
     };
     let units = doc.units;
     let mut plants: Vec<Row> = Vec::new();
+    // label, detail and how many, by kind
+    let mut stairs: BTreeMap<String, (String, String, f64)> = BTreeMap::new();
     // areas (mm²) by type, gravel (mm²), paths (mm², mm), lengths (mm), plot (mm²), structures
     let mut areas: BTreeMap<u8, f64> = BTreeMap::new();
     let mut gravel = 0.0;
@@ -124,17 +126,33 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             ObjectKind::Structure { kind, .. } => {
                 *structures.entry(structure_order(*kind)).or_default() += 1.0;
             }
-            ObjectKind::Label { .. }
-            | ObjectKind::Dimension { .. }
-            | ObjectKind::Stairs { .. }
-            | ObjectKind::Sensor { .. } => {}
-            ObjectKind::Room {
-                shape,
-                holes,
-                floor,
-                ..
-            } => {
-                let a = pos(crate::house::room_area(shape, holes));
+            ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
+            }
+            ObjectKind::Stairs { style, width, .. } => {
+                let Some(plan) = loma_core::query::stairs_of(doc, o) else {
+                    continue;
+                };
+                let (key, shape) = match style {
+                    StairStyle::Straight => ("straight", EN.stairs_straight),
+                    StairStyle::L => ("l", EN.stairs_l),
+                    StairStyle::U => ("u", EN.stairs_u),
+                };
+                // L and U start with their letter wherever they stand
+                let shape = match style {
+                    StairStyle::Straight => shape.to_lowercase(),
+                    _ => shape.to_string(),
+                };
+                let detail = EN
+                    .list_stairs_detail
+                    .replace("{n}", &plan.steps.to_string())
+                    .replace("{width}", &format_length(*width, units));
+                let row = stairs
+                    .entry(format!("stairs:{key}:{}:{:.0}", plan.steps, width))
+                    .or_insert_with(|| (format!("{}, {shape}", EN.kind_stairs), detail, 0.0));
+                row.2 += 1.0;
+            }
+            ObjectKind::Room { floor, .. } => {
+                let a = pos(crate::stairs::room_area_in(doc, o));
                 rooms.push((format!("room:{}", o.id.0), o.name.clone(), a, *floor));
                 let above = doc.storeys.iter().position(|s| Some(s.id) == o.storey);
                 room_floors.push((above.map_or(0, |i| i + 1), floor_name(doc, o.storey)));
@@ -274,7 +292,7 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             });
         }
     }
-    let mut push = |key: String, label: String, quantity: f64, unit| {
+    let mut push = |key: String, label: String, quantity: f64, unit, detail: String| {
         if quantity > 0.0 {
             rows.push(Row {
                 key,
@@ -282,7 +300,7 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
                 label,
                 quantity,
                 unit,
-                detail: String::new(),
+                detail,
                 priceable: true,
             });
         }
@@ -294,6 +312,7 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             format!("{} {}", floor_label(&EN, f), EN.list_flooring),
             mm2 / 1e6,
             Unit::SquareMetre,
+            String::new(),
         );
     }
     for (&t, &mm) in &walls {
@@ -302,12 +321,28 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             format!("{}, {}", EN.list_walls, format_length(t as f64, units)),
             mm / 1000.0,
             Unit::Metre,
+            String::new(),
         );
     }
-    push("door".into(), EN.list_doors.into(), doors, Unit::Each);
-    push("window".into(), EN.list_windows.into(), windows, Unit::Each);
+    push(
+        "door".into(),
+        EN.list_doors.into(),
+        doors,
+        Unit::Each,
+        String::new(),
+    );
+    push(
+        "window".into(),
+        EN.list_windows.into(),
+        windows,
+        Unit::Each,
+        String::new(),
+    );
+    for (key, (label, detail, n)) in stairs {
+        push(key, label, n, Unit::Each, detail);
+    }
     for (key, name, n) in furniture {
-        push(key, name, n, Unit::Each);
+        push(key, name, n, Unit::Each, String::new());
     }
     rows
 }

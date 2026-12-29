@@ -136,6 +136,7 @@ pub mod search;
 pub mod sensors;
 pub mod sizing;
 pub mod stairs;
+mod stairs_drawing;
 pub mod state;
 pub mod sunmap;
 pub mod symbols;
