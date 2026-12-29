@@ -9,7 +9,8 @@ pub use hit::{
     hit_test_where,
 };
 pub use house::{
-    OpeningSpan, WallFrame, clamp_at, house_outlines, opening_span, wall_frame, wall_lines,
+    OpeningSpan, WallFrame, clamp_at, house_outlines, house_spaces, opening_span, wall_frame,
+    wall_lines,
 };
 pub use snap::{SnapKind, SnapResult, SnapSettings, snap, snap_angle};
 
