@@ -250,7 +250,11 @@ pub struct EdgeRow {
 
 /// Degrees with at most one decimal, e.g. "90°", "89.5°".
 fn format_angle(radians: f64) -> String {
-    let text = format!("{:.1}", radians.to_degrees());
+    format_degrees(radians.to_degrees())
+}
+
+pub(crate) fn format_degrees(degrees: f64) -> String {
+    let text = format!("{degrees:.1}");
     format!("{}°", text.strip_suffix(".0").unwrap_or(&text))
 }
 

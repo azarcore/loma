@@ -118,7 +118,8 @@ pub fn hint(
             _ => s.hint_scale_type,
         },
         ToolKind::Select => s.hint_select,
-        ToolKind::Rect(_) | ToolKind::Ellipse(_) => s.hint_drag,
+        ToolKind::Rect(_) | ToolKind::Ellipse(_) if points_placed == 0 => s.hint_drag,
+        ToolKind::Rect(_) | ToolKind::Ellipse(_) => s.hint_drag_second,
         ToolKind::Polygon(_) if points_placed == 0 => s.hint_shape_start,
         ToolKind::Polygon(_) => s.hint_shape_more,
         ToolKind::Polyline(_) if points_placed == 0 => s.hint_line_start,
@@ -152,6 +153,10 @@ mod tests {
         assert_eq!(
             hint(&ToolKind::Rect(DrawTarget::Plot), 0, false, &EN),
             EN.hint_drag
+        );
+        assert_eq!(
+            hint(&ToolKind::Ellipse(DrawTarget::Plot), 1, false, &EN),
+            EN.hint_drag_second
         );
         assert_eq!(hint(&ToolKind::Select, 0, false, &EN), EN.hint_select);
         assert_eq!(

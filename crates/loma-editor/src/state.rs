@@ -76,15 +76,20 @@ pub(crate) enum Gesture {
     /// Rectangle / ellipse tools.
     DragShape {
         start: Point,
-        /// Unsnapped press position, to tell a click from a drag.
+        /// Where the first press was, unsnapped.
         raw_start: Point,
-        current: Point,
-        shift: bool,
+        /// The press going on now, unsnapped, to tell a click from a drag.
+        pressed: Option<Point>,
+        /// The first corner was clicked; the next click places the other one.
+        waiting: bool,
     },
     /// Polygon / polyline tools: placed points and where the last press began.
     Poly {
         points: Vec<Point>,
         pressed: Option<Point>,
+        /// Where and when a click placed a typed size: the second click of a
+        /// double-click there adds nothing.
+        typed_click: Option<(Point, i64)>,
     },
     /// Set-scale tool: up to two points clicked on the traced photo (world mm).
     Scale {
@@ -126,6 +131,13 @@ pub struct EditorState {
     pub(crate) tool: ToolKind,
     pub(crate) gesture: Gesture,
     pub(crate) preview: Preview,
+    /// Where the pointer last was while drawing (world mm, unsnapped). None
+    /// after a click, until it moves: a finger has no direction then.
+    pub(crate) aim: Option<(Point, Modifiers)>,
+    /// The size box: what is typed, while it is open.
+    pub(crate) size: Option<crate::sizing::SizeEntry>,
+    /// What the pointer gives now, for the box's empty fields.
+    pub(crate) live_size: Option<(String, String)>,
     /// Point editing of one object, if active.
     pub(crate) node: Option<crate::handles::NodeEdit>,
     /// The layer the person chose for new objects.
@@ -154,6 +166,9 @@ impl EditorState {
             tool: ToolKind::Select,
             gesture: Gesture::Idle,
             preview: Preview::default(),
+            aim: None,
+            size: None,
+            live_size: None,
             node: None,
             active: None,
             changes: 0,
@@ -265,17 +280,25 @@ impl EditorState {
     /// finished first (if it has enough points), not thrown away.
     pub fn switch_tool(&mut self, tool: ToolKind, now_ms: i64) {
         if self.points_placed() > 0 {
+            if self.checked_size().is_none() {
+                self.size = None; // a wrong size must not lose the rest
+            }
             self.handle(Input::Key(Key::Enter, Modifiers::default()), now_ms);
+            if self.size.take().is_some() {
+                // it couldn't be placed after all (only an angle): finish the rest
+                self.handle(Input::Key(Key::Enter, Modifiers::default()), now_ms);
+            }
         }
         self.set_tool(tool);
     }
 
-    /// How many points the polygon/line being drawn has (0 when not drawing one).
+    /// How many points the shape or line being drawn has (0 when not drawing one).
     pub fn points_placed(&self) -> usize {
         match &self.gesture {
             Gesture::Poly { points, .. }
             | Gesture::Scale { points }
             | Gesture::TwoPoints { points } => points.len(),
+            Gesture::DragShape { waiting: true, .. } => 1,
             _ => 0,
         }
     }
@@ -287,6 +310,9 @@ impl EditorState {
     pub(crate) fn cancel_gesture(&mut self) {
         self.gesture = Gesture::Idle;
         self.preview = Preview::default();
+        self.aim = None;
+        self.size = None;
+        self.live_size = None;
     }
 
     pub fn handle(&mut self, input: Input, now_ms: i64) {
@@ -335,14 +361,23 @@ impl EditorState {
         if let Gesture::Poly { points, .. } = &mut self.gesture
             && points.pop().is_some()
         {
+            self.size = None;
             self.preview.shapes.clear();
             self.preview.dims.clear();
+            if self.points_placed() > 0 {
+                crate::draw::refresh(self);
+            }
             return true;
         }
         // half-placed dimension or measurement: undo drops that point
         if let Gesture::TwoPoints { points } = &self.gesture
             && points.len() == 1
         {
+            self.cancel_gesture();
+            return true;
+        }
+        // so does a rectangle or oval with one corner
+        if matches!(self.gesture, Gesture::DragShape { waiting: true, .. }) {
             self.cancel_gesture();
             return true;
         }
@@ -832,6 +867,9 @@ impl EditorState {
     pub fn set_units(&mut self, units: UnitSystem, now_ms: i64) {
         if self.doc().units != units {
             self.execute(Command::SetUnits { units }, now_ms);
+            if self.size_kind().is_some() {
+                crate::draw::refresh(self); // a bare number typed now means another length
+            }
         }
     }
 

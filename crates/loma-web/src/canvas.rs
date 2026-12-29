@@ -598,6 +598,14 @@ pub fn Canvas() -> impl IntoView {
             pan_from.set(Some(at));
             return;
         }
+        // Browsers say the mouse "moved" when something under it closes, such as
+        // the size box. That mustn't turn the piece being drawn.
+        if e.pointer_type() == "mouse"
+            && (e.movement_x(), e.movement_y()) == (0, 0)
+            && state.with_untracked(|s| s.size_kind().is_some())
+        {
+            return;
+        }
         let m = modifiers(&e);
         state.update(|s| {
             let w = s.viewport.screen_to_world(at);

@@ -5,10 +5,13 @@ use loma_core::command::Command;
 use loma_core::geometry::{Point, Shape};
 use loma_core::model::{Object, ObjectKind};
 use loma_core::query::{SnapKind, snap_angle};
-use loma_core::units::format_length;
+use loma_core::units::{UnitSystem, format_area, format_length};
 
+use crate::house_plan::centroid;
+use crate::inspector::FieldError;
 use crate::objects::default_name;
 use crate::render::outline;
+use crate::sizing::{Held, SizeField, held_box, next_point};
 use crate::state::{EditorState, Gesture};
 use crate::tools::{DrawTarget, Input, Key, LineTarget, Modifiers, Preview, ToolKind};
 
@@ -16,11 +19,12 @@ use crate::tools::{DrawTarget, Input, Key, LineTarget, Modifiers, Preview, ToolK
 const DEFAULT_LABEL_SIZE: f64 = 300.0;
 /// How far a new dimension line sits from what it measures (mm).
 const DEFAULT_DIMENSION_OFFSET: f64 = 600.0;
+/// From one line of a live size label to the next (px).
+const DIM_LINE_PX: f64 = 16.0;
 
 pub(crate) fn handle(s: &mut EditorState, input: Input, now_ms: i64) {
     match s.tool.clone() {
-        ToolKind::Rect(target) => drag_shape(s, input, now_ms, &target, false),
-        ToolKind::Ellipse(target) => drag_shape(s, input, now_ms, &target, true),
+        ToolKind::Rect(_) | ToolKind::Ellipse(_) => drag_shape(s, input, now_ms),
         ToolKind::Polygon(target) => poly(s, input, now_ms, PolyTarget::Closed(target)),
         ToolKind::Polyline(target) => poly(s, input, now_ms, PolyTarget::Open(target)),
         ToolKind::Plant(def) => {
@@ -88,6 +92,105 @@ pub(crate) fn handle(s: &mut EditorState, input: Input, now_ms: i64) {
     }
 }
 
+/// Draw the preview again from where the pointer last was and what is typed.
+pub(crate) fn refresh(s: &mut EditorState) {
+    s.preview.snap = None;
+    s.preview.guides.clear();
+    match s.gesture.clone() {
+        Gesture::Poly { points, .. } => {
+            let next = next_corner(s, &points);
+            poly_preview(s, &points, next);
+        }
+        Gesture::TwoPoints { points } if points.len() == 1 => {
+            let next = next_corner(s, &points);
+            line_preview(s, points[0], next);
+        }
+        Gesture::DragShape { start, .. } => box_preview(s, start),
+        _ => {}
+    }
+}
+
+/// Place the next point, or the box, at the size typed (already checked).
+pub(crate) fn place(s: &mut EditorState, now_ms: i64) {
+    match s.gesture.clone() {
+        Gesture::Poly { mut points, .. } => {
+            let next = next_corner(s, &points);
+            if points.last().is_some_and(|last| no_length(s, *last, next)) {
+                return;
+            }
+            s.size = None;
+            let target = match s.tool.clone() {
+                ToolKind::Polygon(t) => PolyTarget::Closed(t),
+                ToolKind::Polyline(t) => PolyTarget::Open(t),
+                _ => return,
+            };
+            // back on the first corner: closed, as when it is clicked
+            if points.len() >= 3 && target.closes() && points[0].distance(next) <= SAME_POINT_MM {
+                let wall = matches!(target, PolyTarget::Open(LineTarget::Wall { .. }));
+                return finish_poly(s, &target, now_ms, wall);
+            }
+            points.push(next);
+            s.gesture = Gesture::Poly {
+                points,
+                pressed: None,
+                typed_click: None,
+            };
+            refresh(s);
+        }
+        Gesture::TwoPoints { points } if points.len() == 1 => {
+            let to = next_corner(s, &points);
+            if !no_length(s, points[0], to) {
+                insert_dimension(s, points[0], to, now_ms);
+            }
+        }
+        Gesture::DragShape { start, .. } => place_box(s, start, now_ms),
+        _ => {}
+    }
+}
+
+/// Only an angle is typed and the pointer gives no length: ask for one.
+fn no_length(s: &mut EditorState, from: Point, to: Point) -> bool {
+    let none = from.distance(to) < 1e-6;
+    if none {
+        s.size_error(SizeField::First, FieldError::NotALength);
+    }
+    none
+}
+
+/// Where the next point goes: at the typed length and angle, or else where
+/// the snapped pointer is.
+fn next_corner(s: &mut EditorState, points: &[Point]) -> Point {
+    let last = points.last().copied();
+    let aim = s.aim.map(|(p, m)| poly_cursor(s, p, m, last));
+    let held = s.held();
+    if held != Held::NONE {
+        // the marks would point at where the pointer is, not the point
+        s.preview.snap = None;
+        s.preview.guides.clear();
+    }
+    next_point(points, aim, held)
+}
+
+fn insert_dimension(s: &mut EditorState, from: Point, to: Point, now_ms: i64) {
+    let dim = ObjectKind::Dimension {
+        from,
+        to,
+        offset: DEFAULT_DIMENSION_OFFSET,
+    };
+    insert_new(s, dim, now_ms, true);
+}
+
+fn line_preview(s: &mut EditorState, a: Point, b: Point) {
+    s.show_piece_size(&[a], b);
+    s.preview = Preview {
+        shapes: vec![crate::render::RenderShape::Line { from: a, to: b }],
+        dims: vec![(a.midpoint(b), format_length(a.distance(b), s.doc().units))],
+        snap: s.preview.snap,
+        marquee: None,
+        guides: std::mem::take(&mut s.preview.guides),
+    };
+}
+
 fn closed_kind(s: &EditorState, target: &DrawTarget, shape: Shape) -> ObjectKind {
     match target {
         DrawTarget::Room(floor) => ObjectKind::Room {
@@ -152,17 +255,6 @@ pub(crate) fn snapped(s: &mut EditorState, p: Point, m: Modifiers) -> Point {
     point
 }
 
-/// The rectangle dragged from `start` to `current`; Shift makes it square.
-fn drag_box(start: Point, current: Point, square: bool) -> Rect {
-    let mut d = current - start;
-    if square {
-        let side = d.x.abs().max(d.y.abs());
-        let sign = |v: f64| if v < 0.0 { -1.0 } else { 1.0 };
-        d = Vec2::new(sign(d.x) * side, sign(d.y) * side);
-    }
-    Rect::from_points(start, start + d)
-}
-
 fn box_shape(b: Rect, ellipse: bool, circle: bool) -> Shape {
     if !ellipse {
         Shape::rect(Point::new(b.x0, b.y0), b.width(), b.height())
@@ -173,21 +265,137 @@ fn box_shape(b: Rect, ellipse: bool, circle: bool) -> Shape {
     }
 }
 
-fn drag_shape(s: &mut EditorState, input: Input, now_ms: i64, target: &DrawTarget, ellipse: bool) {
+/// How big the shape drawn so far is, written at its middle.
+fn area_label(shape: &Shape, units: UnitSystem) -> Option<(Point, String)> {
+    let area = shape.filled_area();
+    (area >= 1.0).then(|| {
+        let middle = centroid(&shape.flatten(10.0)).unwrap_or(shape.bounding_box().center());
+        (middle, format_area(area, units))
+    })
+}
+
+/// The box that would be placed now, and whether it is a square or circle.
+fn current_box(s: &mut EditorState, start: Point) -> Option<(Rect, bool)> {
+    let aim = s.aim.map(|(p, m)| snapped(s, p, m));
+    let held = s.held();
+    if held != Held::NONE {
+        s.preview.snap = None;
+        s.preview.guides.clear();
+    }
+    let square = s.aim.is_some_and(|(_, m)| m.shift);
+    let b = held_box(start, aim, held.length, held.angle, square)?;
+    Some((b, square && (b.width() - b.height()).abs() < 1e-6))
+}
+
+/// What the rectangle and oval tools make.
+fn box_target(s: &EditorState) -> Option<(DrawTarget, bool)> {
+    match &s.tool {
+        ToolKind::Rect(t) => Some((t.clone(), false)),
+        ToolKind::Ellipse(t) => Some((t.clone(), true)),
+        _ => None,
+    }
+}
+
+/// Which sides of `b` are too small to be meant: thinner than a pixel and not typed.
+fn thin_side(s: &EditorState, b: Rect) -> Option<SizeField> {
+    let min = s.viewport.px_to_mm(1.0);
+    let held = s.held();
+    if b.width() < min && held.length.is_none() {
+        Some(SizeField::First)
+    } else if b.height() < min && held.angle.is_none() {
+        Some(SizeField::Second)
+    } else {
+        None
+    }
+}
+
+/// Add the box, or say which side is missing.
+fn place_box(s: &mut EditorState, start: Point, now_ms: i64) {
+    let Some((target, ellipse)) = box_target(s) else {
+        return;
+    };
+    let b = current_box(s, start);
+    let missing = match b {
+        Some((b, _)) => thin_side(s, b),
+        None if s.held().length.is_none() => Some(SizeField::First),
+        None => Some(SizeField::Second),
+    };
+    match (missing, b) {
+        (None, Some((b, square))) => {
+            let shape = box_shape(b, ellipse, square);
+            insert_new(s, closed_kind(s, &target, shape), now_ms, true);
+        }
+        (missing, _) => {
+            s.size_error(missing.unwrap_or(SizeField::First), FieldError::NotALength);
+        }
+    }
+}
+
+/// Show the rectangle or oval that would be placed now.
+fn box_preview(s: &mut EditorState, start: Point) {
+    let Some((target, ellipse)) = box_target(s) else {
+        return;
+    };
+    let Some((b, square)) = current_box(s, start) else {
+        s.live_size = None;
+        s.preview = Preview::default();
+        return;
+    };
+    s.show_box_size(b);
+    let units = s.doc().units;
+    let size = format!(
+        "{} × {}",
+        format_length(b.width(), units),
+        format_length(b.height(), units)
+    );
+    let mut dims = vec![(b.center(), size)];
+    let mut shapes = Vec::new();
+    if thin_side(s, b).is_none() {
+        let shape = box_shape(b, ellipse, square);
+        // on a line of its own under the size
+        let below = Vec2::new(0.0, s.viewport.px_to_mm(DIM_LINE_PX));
+        dims.extend(area_label(&shape, units).map(|(_, text)| (b.center() + below, text)));
+        shapes.push(outline(&closed_kind(s, &target, shape)));
+    }
+    s.preview = Preview {
+        shapes,
+        dims,
+        snap: s.preview.snap,
+        marquee: None,
+        guides: std::mem::take(&mut s.preview.guides),
+    };
+}
+
+/// Rectangles and ovals: drag from corner to corner, or click both corners.
+fn drag_shape(s: &mut EditorState, input: Input, now_ms: i64) {
     match input {
         Input::Down(p, m) => {
+            if let Gesture::DragShape { pressed, .. } = &mut s.gesture {
+                *pressed = Some(p); // the second corner
+                return;
+            }
             let start = snapped(s, p, m);
             s.gesture = Gesture::DragShape {
                 start,
                 raw_start: p,
-                current: start,
-                shift: m.shift,
+                pressed: Some(p),
+                waiting: false,
             };
         }
-        Input::Move(p, m) | Input::Up(p, m) => {
-            let current = snapped(s, p, m);
+        Input::Move(p, m) => {
+            if let Gesture::DragShape { .. } = s.gesture {
+                s.aim = Some((p, m));
+                refresh(s);
+            } else {
+                snapped(s, p, m);
+            }
+        }
+        Input::Up(p, m) => {
             let Gesture::DragShape {
-                start, raw_start, ..
+                start,
+                raw_start,
+                pressed: Some(down),
+                waiting,
             } = s.gesture
             else {
                 return;
@@ -195,49 +403,29 @@ fn drag_shape(s: &mut EditorState, input: Input, now_ms: i64, target: &DrawTarge
             s.gesture = Gesture::DragShape {
                 start,
                 raw_start,
-                current,
-                shift: m.shift,
+                pressed: None,
+                waiting: true,
             };
-            let b = drag_box(start, current, m.shift);
-            let min = s.viewport.px_to_mm(1.0);
-            // A press that barely moved is a click, even if snapping moved the ends apart.
-            let dragged = raw_start.distance(p) > s.drag_threshold_mm();
-            let big_enough = dragged && b.width() >= min && b.height() >= min;
-            if let Input::Up(..) = input {
-                if big_enough {
-                    let shape = box_shape(b, ellipse, m.shift);
-                    insert_new(s, closed_kind(s, target, shape), now_ms, true);
-                } else {
-                    s.cancel_gesture();
-                }
+            let Some(held) = s.checked_size() else {
+                return;
+            };
+            let threshold = s.drag_threshold_mm();
+            if waiting && held == Held::NONE && raw_start.distance(p) <= threshold {
+                s.cancel_gesture(); // the same corner again
                 return;
             }
-            let units = s.doc().units;
-            let snap = s.preview.snap;
-            let guides = std::mem::take(&mut s.preview.guides);
-            s.preview = Preview {
-                shapes: if big_enough {
-                    vec![outline(&closed_kind(
-                        s,
-                        target,
-                        box_shape(b, ellipse, m.shift),
-                    ))]
-                } else {
-                    vec![]
-                },
-                dims: vec![(
-                    b.center(),
-                    format!(
-                        "{} × {}",
-                        format_length(b.width(), units),
-                        format_length(b.height(), units)
-                    ),
-                )],
-                snap,
-                marquee: None,
-                guides,
-            };
+            // A press that barely moved is a click, even if snapping moved the
+            // ends apart. Letting go of a drag while a size is being typed
+            // leaves the typing to finish the shape.
+            if waiting || (down.distance(p) > threshold && s.size.is_none()) {
+                s.aim = Some((p, m));
+                place_box(s, start, now_ms);
+            } else if down.distance(p) <= threshold {
+                s.aim = None; // a wobble in the click is no direction
+                refresh(s);
+            }
         }
+        Input::Key(Key::Enter, _) if s.size.is_some() => s.place_size(now_ms),
         Input::Key(Key::Escape, _) => s.cancel_gesture(),
         Input::DoubleClick(..) | Input::Key(..) => {}
     }
@@ -294,25 +482,16 @@ fn two_points(s: &mut EditorState, input: Input, now_ms: i64, store: bool) {
         Gesture::TwoPoints { points } => points.clone(),
         _ => Vec::new(),
     };
-    let line_preview = |s: &mut EditorState, a: Point, b: Point| {
-        let snap = s.preview.snap;
-        let guides = std::mem::take(&mut s.preview.guides);
-        s.preview = Preview {
-            shapes: vec![crate::render::RenderShape::Line { from: a, to: b }],
-            dims: vec![(a.midpoint(b), format_length(a.distance(b), s.doc().units))],
-            snap,
-            marquee: None,
-            guides,
-        };
-    };
     match input {
         Input::Move(p, m) => {
             if points.len() == 2 {
                 return; // keep showing the finished measurement
             }
-            let at = snapped(s, p, m);
-            if let [a] = points[..] {
-                line_preview(s, a, at);
+            if points.is_empty() {
+                snapped(s, p, m);
+            } else {
+                s.aim = Some((p, m));
+                refresh(s);
             }
         }
         Input::Up(p, m) => {
@@ -320,25 +499,30 @@ fn two_points(s: &mut EditorState, input: Input, now_ms: i64, store: bool) {
                 points.clear();
                 s.preview = Preview::default();
             }
+            let Some(held) = s.checked_size() else {
+                return;
+            };
+            if held != Held::NONE {
+                s.aim = Some((p, m));
+                return place(s, now_ms);
+            }
             let at = snapped(s, p, m);
             let min = s.viewport.px_to_mm(1.0);
             if points.last().is_some_and(|last| last.distance(at) <= min) {
                 return;
             }
+            s.aim = None;
+            s.size = None;
             points.push(at);
             if let [a, b] = points[..] {
                 if store {
-                    let dim = ObjectKind::Dimension {
-                        from: a,
-                        to: b,
-                        offset: DEFAULT_DIMENSION_OFFSET,
-                    };
-                    return insert_new(s, dim, now_ms, true);
+                    return insert_dimension(s, a, b, now_ms);
                 }
                 line_preview(s, a, b);
             }
             s.gesture = Gesture::TwoPoints { points };
         }
+        Input::Key(Key::Enter, _) if s.size.is_some() => s.place_size(now_ms),
         Input::Key(Key::Escape, _) => s.cancel_gesture(),
         _ => {}
     }
@@ -349,12 +533,27 @@ enum PolyTarget {
     Open(LineTarget),
 }
 
+impl PolyTarget {
+    /// Clicking the first point again closes it.
+    fn closes(&self) -> bool {
+        matches!(
+            self,
+            PolyTarget::Closed(_) | PolyTarget::Open(LineTarget::Wall { .. })
+        )
+    }
+}
+
+/// Points this close (mm) are the same one.
+const SAME_POINT_MM: f64 = 1.0;
+/// The second click of a double-click comes within this time.
+const DOUBLE_CLICK_MS: i64 = 500;
+
 /// Angle step used when Shift is held while drawing lines.
 const ANGLE_STEP: f64 = std::f64::consts::PI / 12.0;
 
 fn poly_cursor(s: &mut EditorState, p: Point, m: Modifiers, last: Option<Point>) -> Point {
     match last {
-        Some(last) if m.shift => {
+        Some(last) if m.shift && matches!(s.gesture, Gesture::Poly { .. }) => {
             s.preview.snap = None;
             s.preview.guides.clear(); // the angle decides the point, not alignment
             snap_angle(last, p, ANGLE_STEP)
@@ -371,6 +570,8 @@ fn poly_points(s: &EditorState) -> Vec<Point> {
 }
 
 fn poly_preview(s: &mut EditorState, points: &[Point], cursor: Point) {
+    s.show_piece_size(points, cursor);
+    let closed = matches!(s.tool, ToolKind::Polygon(_));
     let mut all = points.to_vec();
     all.push(cursor);
     let shapes = if all.len() >= 2 {
@@ -382,7 +583,7 @@ fn poly_preview(s: &mut EditorState, points: &[Point], cursor: Point) {
     } else {
         Vec::new()
     };
-    let dims = points
+    let mut dims: Vec<_> = points
         .last()
         .map(|last| {
             (
@@ -392,6 +593,9 @@ fn poly_preview(s: &mut EditorState, points: &[Point], cursor: Point) {
         })
         .into_iter()
         .collect();
+    if closed && all.len() >= 3 {
+        dims.extend(area_label(&Shape::polyline(&all, true), s.doc().units));
+    }
     let snap = s.preview.snap;
     let guides = std::mem::take(&mut s.preview.guides);
     s.preview = Preview {
@@ -404,7 +608,7 @@ fn poly_preview(s: &mut EditorState, points: &[Point], cursor: Point) {
 }
 
 fn finish_poly(s: &mut EditorState, target: &PolyTarget, now_ms: i64, close_wall: bool) {
-    let merge = s.viewport.px_to_mm(1.0);
+    let merge = SAME_POINT_MM;
     let mut points: Vec<Point> = Vec::new();
     for p in poly_points(s) {
         if points.last().is_none_or(|last| last.distance(p) > merge) {
@@ -455,14 +659,14 @@ fn poly(s: &mut EditorState, input: Input, now_ms: i64, target: PolyTarget) {
                 s.gesture = Gesture::Poly {
                     points: Vec::new(),
                     pressed: Some(p),
+                    typed_click: None,
                 }
             }
         },
         Input::Move(p, m) => {
-            let points = poly_points(s);
             if matches!(s.gesture, Gesture::Poly { .. }) {
-                let cursor = poly_cursor(s, p, m, points.last().copied());
-                poly_preview(s, &points, cursor);
+                s.aim = Some((p, m));
+                refresh(s);
             } else {
                 snapped(s, p, m); // show the snap indicator before the first click
             }
@@ -470,26 +674,46 @@ fn poly(s: &mut EditorState, input: Input, now_ms: i64, target: PolyTarget) {
         Input::Up(p, m) => {
             let threshold = s.drag_threshold_mm();
             let close_radius = s.viewport.px_to_mm(s.snap_radius_px);
-            let Gesture::Poly { points, pressed } = s.gesture.clone() else {
+            let Gesture::Poly {
+                points,
+                pressed: Some(down),
+                typed_click,
+            } = s.gesture.clone()
+            else {
                 return;
             };
-            let Some(down) = pressed else {
-                return;
+            s.gesture = Gesture::Poly {
+                points: points.clone(),
+                pressed: None,
+                typed_click: None,
             };
             if down.distance(p) > threshold {
-                // a drag, not a click: ignore it
-                s.gesture = Gesture::Poly {
-                    points,
-                    pressed: None,
-                };
+                return; // a drag, not a click: ignore it
+            }
+            if typed_click.is_some_and(|(at, then)| {
+                at.distance(p) <= threshold && now_ms - then < DOUBLE_CLICK_MS
+            }) {
+                return; // the second click of a double-click
+            }
+            let Some(held) = s.checked_size() else {
+                return;
+            };
+            if held != Held::NONE {
+                s.aim = Some((p, m));
+                place(s, now_ms);
+                if s.size.is_none()
+                    && let Gesture::Poly { typed_click, .. } = &mut s.gesture
+                {
+                    *typed_click = Some((p, now_ms));
+                    s.aim = None; // a finger is gone after a tap
+                    refresh(s);
+                }
                 return;
             }
+            s.size = None;
+            s.aim = None;
             let cursor = poly_cursor(s, p, m, points.last().copied());
-            let closes = matches!(
-                target,
-                PolyTarget::Closed(_) | PolyTarget::Open(LineTarget::Wall { .. })
-            );
-            if closes
+            if target.closes()
                 && points.len() >= 3
                 // the click itself counts, even if alignment pulled the cursor away
                 && (points[0].distance(p) <= close_radius
@@ -500,17 +724,33 @@ fn poly(s: &mut EditorState, input: Input, now_ms: i64, target: PolyTarget) {
                 return;
             }
             let mut points = points;
-            points.push(cursor);
+            // the same place again (a double-click) adds nothing
+            let same = s.viewport.px_to_mm(1.0);
+            if points
+                .last()
+                .is_none_or(|last| last.distance(cursor) > same)
+            {
+                points.push(cursor);
+            }
             poly_preview(s, &points, cursor);
             s.gesture = Gesture::Poly {
                 points,
                 pressed: None,
+                typed_click: None,
             };
         }
         Input::DoubleClick(..) | Input::Key(Key::Enter, _) => {
+            if s.size.is_some() {
+                s.place_size(now_ms);
+                // still open: something is wrong with it
+                if s.size.is_some() || !matches!(s.gesture, Gesture::Poly { .. }) {
+                    return;
+                }
+            }
             finish_poly(s, &target, now_ms, false)
         }
         Input::Key(Key::Backspace | Key::Delete, _) => {
+            s.size = None;
             if let Gesture::Poly { points, .. } = &mut s.gesture {
                 points.pop();
                 let points = points.clone();
@@ -528,10 +768,13 @@ fn poly(s: &mut EditorState, input: Input, now_ms: i64, target: PolyTarget) {
 #[cfg(test)]
 mod tests {
     use crate::catalog::builtin_plants;
+    use crate::state::EditorState;
     use crate::test_util::{NO, SHIFT, click, plant_at, state_with};
     use crate::tools::{DrawTarget, Input, Key, LineTarget, ToolKind};
+    use kurbo::Rect;
     use loma_core::geometry::{Point, PrimitiveHint};
     use loma_core::model::{AreaType, LinearKind, ObjectKind};
+    use loma_core::units::{UnitSystem, format_area};
 
     #[test]
     fn rect_tool_draws_bed_with_live_dims() {
@@ -895,5 +1138,150 @@ mod tests {
             s.doc().objects[0].kind,
             ObjectKind::Structure { kind: StructureKind::Greenhouse, height, .. } if height == 2400.
         ));
+    }
+
+    fn move_to(s: &mut EditorState, x: f64, y: f64) {
+        s.handle(Input::Move(Point::new(x, y), NO), 1);
+    }
+
+    fn bed_tool() -> ToolKind {
+        ToolKind::Rect(DrawTarget::Area(AreaType::Bed))
+    }
+
+    #[test]
+    fn a_rectangle_is_drawn_with_two_clicks() {
+        let mut s = state_with(vec![]);
+        s.set_tool(bed_tool());
+        click(&mut s, Point::ZERO, NO);
+        assert_eq!(s.points_placed(), 1);
+        assert!(s.is_busy());
+        move_to(&mut s, 2000., 1000.);
+        assert_eq!(s.preview().shapes.len(), 1);
+        click(&mut s, Point::new(3000., 2000.), NO);
+        let ObjectKind::Area { shape, .. } = &s.doc().objects[0].kind else {
+            panic!()
+        };
+        assert_eq!(shape.bounding_box(), Rect::new(0., 0., 3000., 2000.));
+        assert_eq!(s.tool(), &ToolKind::Select);
+        assert!(!s.is_busy());
+    }
+
+    #[test]
+    fn two_clicks_draw_an_oval_and_shift_makes_a_circle() {
+        let mut s = state_with(vec![]);
+        for m in [NO, SHIFT] {
+            s.set_tool(ToolKind::Ellipse(DrawTarget::Area(AreaType::Water)));
+            click(&mut s, Point::ZERO, m);
+            click(&mut s, Point::new(4000., 2000.), m);
+        }
+        let hints: Vec<_> = s
+            .doc()
+            .objects
+            .iter()
+            .map(|o| match &o.kind {
+                ObjectKind::Area { shape, .. } => shape.hint,
+                _ => None,
+            })
+            .collect();
+        let oval = PrimitiveHint::Ellipse {
+            rx: 2000.,
+            ry: 1000.,
+            rotation: 0.,
+        };
+        let circle = PrimitiveHint::Circle { radius: 2000. };
+        assert_eq!(hints, vec![Some(oval), Some(circle)]);
+    }
+
+    #[test]
+    fn a_second_click_in_the_same_place_cancels() {
+        let mut s = state_with(vec![]);
+        s.set_tool(bed_tool());
+        click(&mut s, Point::new(1040., 1040.), NO);
+        // 1.4 px away, but snapped to the next grid point
+        click(&mut s, Point::new(1060., 1060.), NO);
+        assert!(s.doc().objects.is_empty());
+        assert!(!s.is_busy());
+        assert!(s.preview().shapes.is_empty());
+        assert_eq!(s.tool(), &bed_tool());
+    }
+
+    #[test]
+    fn a_second_click_that_makes_no_box_keeps_waiting() {
+        let mut s = state_with(vec![]);
+        s.set_tool(bed_tool());
+        click(&mut s, Point::ZERO, NO);
+        click(&mut s, Point::new(3000., 0.), NO);
+        assert!(s.doc().objects.is_empty());
+        assert_eq!(s.points_placed(), 1);
+        click(&mut s, Point::new(3000., 2000.), NO);
+        assert_eq!(s.doc().objects.len(), 1);
+    }
+
+    #[test]
+    fn a_click_alone_creates_nothing() {
+        let start = |s: &mut EditorState| {
+            s.set_tool(bed_tool());
+            click(s, Point::ZERO, NO);
+            s.handle(Input::Move(Point::new(3000., 2000.), NO), 1);
+        };
+        let mut s = state_with(vec![plant_at(9000., 9000., 600.)]);
+        let changes = s.change_count();
+        start(&mut s);
+        s.switch_tool(ToolKind::Select, 1);
+        assert!(!s.is_busy());
+        start(&mut s);
+        s.handle(Input::Key(Key::Escape, NO), 1);
+        assert!(!s.is_busy());
+        start(&mut s);
+        // undo drops the half-drawn box, not the change before it
+        assert!(s.undo(1));
+        assert!(!s.is_busy());
+        assert_eq!(s.doc().objects.len(), 1);
+        assert_eq!(s.change_count(), changes);
+    }
+
+    #[test]
+    fn area_shows_while_a_rectangle_is_drawn() {
+        let mut s = state_with(vec![]);
+        s.set_tool(bed_tool());
+        click(&mut s, Point::ZERO, NO);
+        move_to(&mut s, 3000., 2000.);
+        let dims = &s.preview().dims;
+        assert_eq!(dims[0].1, "3.00 m × 2.00 m");
+        assert_eq!(dims[1].1, format_area(6e6, UnitSystem::Metric));
+        // under the size, not on it
+        assert_eq!(dims[1].0.x, dims[0].0.x);
+        assert!(dims[1].0.y - dims[0].0.y >= s.viewport.px_to_mm(14.0));
+    }
+
+    #[test]
+    fn area_shows_from_the_third_corner() {
+        let mut s = state_with(vec![]);
+        s.set_tool(ToolKind::Polygon(DrawTarget::Area(AreaType::Bed)));
+        click(&mut s, Point::ZERO, NO);
+        move_to(&mut s, 3000., 0.);
+        assert_eq!(s.preview().dims.len(), 1);
+        click(&mut s, Point::new(3000., 0.), NO);
+        move_to(&mut s, 3000., 2000.);
+        let dims = &s.preview().dims;
+        assert_eq!(dims[0].1, "2.00 m");
+        assert_eq!(dims[1].1, format_area(3e6, UnitSystem::Metric));
+        assert!(dims[1].0.distance(Point::new(2000., 2000. / 3.)) < 1e-6);
+    }
+
+    #[test]
+    fn lines_and_walls_show_no_area() {
+        let mut s = state_with(vec![]);
+        let wall = LineTarget::Wall {
+            thickness: 300.,
+            height: 2500.,
+        };
+        for target in [LineTarget::Path { width: 900. }, wall] {
+            s.set_tool(ToolKind::Polyline(target));
+            click(&mut s, Point::ZERO, NO);
+            click(&mut s, Point::new(3000., 0.), NO);
+            move_to(&mut s, 3000., 2000.);
+            assert_eq!(s.preview().dims.len(), 1);
+        }
     }
 }

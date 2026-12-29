@@ -40,9 +40,26 @@ pub fn NextStep() -> impl IntoView {
     let line_tool = Memo::new(move |_| {
         state.with(|s| matches!(s.tool(), ToolKind::Polygon(_) | ToolKind::Polyline(_)))
     });
-    let two_point_tool = Memo::new(move |_| {
-        state.with(|s| matches!(s.tool(), ToolKind::Dimension | ToolKind::Measure))
+    let other_tool = Memo::new(move |_| {
+        state.with(|s| {
+            matches!(
+                s.tool(),
+                ToolKind::Dimension | ToolKind::Measure | ToolKind::Rect(_) | ToolKind::Ellipse(_)
+            )
+        })
     });
+    let sizing =
+        Memo::new(move |_| state.with(|s| s.points_placed() > 0 && s.size_kind().is_some()));
+    let size_box = expect_context::<crate::size_box::SizeUi>();
+    let type_size = move || {
+        view! {
+            <Show when=move || sizing.get()>
+                <button class="hint-btn" on:click=move |_| { crate::size_box::open(state, size_box, ""); }>
+                    {EN.type_size}
+                </button>
+            </Show>
+        }
+    };
     let key = move |k: Key| state.update(|s| s.handle(Input::Key(k, Modifiers::default()), now()));
     // Set scale: after two clicks, type the real distance here.
     let scaling = Memo::new(move |_| state.with(|s| s.pending_scale().is_some()));
@@ -71,11 +88,13 @@ pub fn NextStep() -> impl IntoView {
                 <button class="hint-btn" on:click=move |_| key(Key::Escape)>{EN.cancel}</button>
                 {move || scale_error.get().map(|m| view! { <span class="hint-error">{m}</span> })}
             </Show>
-            <Show when=move || { info.get().1 > 0 && two_point_tool.get() }>
+            <Show when=move || { info.get().1 > 0 && other_tool.get() }>
+                {type_size()}
                 <button class="hint-btn" on:click=move |_| key(Key::Escape)>{EN.cancel}</button>
             </Show>
             <Show when=move || { info.get().1 > 0 && line_tool.get() }>
                 <button class="hint-btn primary" on:click=move |_| key(Key::Enter)>{EN.finish}</button>
+                {type_size()}
                 <button class="hint-btn" on:click=move |_| state.update(|s| { s.undo(now()); })>{EN.undo_point}</button>
                 <button class="hint-btn" on:click=move |_| key(Key::Escape)>{EN.cancel}</button>
             </Show>
