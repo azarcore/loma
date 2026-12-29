@@ -42,14 +42,19 @@ pub(crate) fn signed_area2(pts: &[[f64; 2]]) -> f64 {
         .sum()
 }
 
-/// Triangles (as index triples into `pts`) filling a simple polygon, or None
+/// Triangles (as index triples into `pts`) filling a simple polygon with holes
+/// (rings starting at `hole_starts`), or None
 /// if it can't be filled faithfully (too few points, no area, self-crossing).
-pub(crate) fn triangulate(pts: &[[f64; 2]], expected_area_m2: f64) -> Option<Vec<[usize; 3]>> {
+pub(crate) fn triangulate(
+    pts: &[[f64; 2]],
+    hole_starts: &[usize],
+    expected_area_m2: f64,
+) -> Option<Vec<[usize; 3]>> {
     if pts.len() < 3 || !expected_area_m2.is_finite() || expected_area_m2 <= 1e-6 {
         return None;
     }
     let flat: Vec<f64> = pts.iter().flat_map(|p| [p[0], p[1]]).collect();
-    let idx = earcutr::earcut(&flat, &[], 2).ok()?;
+    let idx = earcutr::earcut(&flat, hole_starts, 2).ok()?;
     if idx.is_empty() || idx.len() % 3 != 0 {
         return None;
     }
@@ -79,7 +84,7 @@ pub(crate) fn add_top(b: &mut MeshBuilder, shape: &Shape, y: f64) -> Option<Vec<
     // compare with the flattened outline actually being filled: flattening
     // shaves a few percent off small curves, which mustn't count as a failure
     let outline_area = signed_area2(&pts).abs() / 2.0;
-    let tris = triangulate(&pts, outline_area)?;
+    let tris = triangulate(&pts, &[], outline_area)?;
     let up = [0.0, 1.0, 0.0];
     for t in tris {
         let [a, c, d] = t.map(|i| [pts[i][0], y, pts[i][1]]);
@@ -88,11 +93,42 @@ pub(crate) fn add_top(b: &mut MeshBuilder, shape: &Shape, y: f64) -> Option<Vec<
     Some(pts)
 }
 
+/// The outline's top face at `y`, without the `holes`. None if it can't be
+/// filled faithfully.
+pub(crate) fn add_top_with_holes(
+    b: &mut MeshBuilder,
+    shape: &Shape,
+    holes: &[Shape],
+    y: f64,
+) -> Option<()> {
+    if holes.is_empty() {
+        return add_top(b, shape, y).map(|_| ());
+    }
+    if !shape.closed || !shape.is_finite() || !holes.iter().all(Shape::is_finite) {
+        return None;
+    }
+    let mut pts = outline_m(shape);
+    let mut area = signed_area2(&pts).abs() / 2.0;
+    let mut starts = Vec::new();
+    for h in holes {
+        let ring = outline_m(h);
+        area -= signed_area2(&ring).abs() / 2.0;
+        starts.push(pts.len());
+        pts.extend(ring);
+    }
+    let up = [0.0, 1.0, 0.0];
+    for t in triangulate(&pts, &starts, area)? {
+        let [p, q, r] = t.map(|i| [pts[i][0], y, pts[i][1]]);
+        b.triangle(p, q, r, up);
+    }
+    Some(())
+}
+
 /// The face of `shape` seen from below, at `y` metres.
 pub(crate) fn add_underside(b: &mut MeshBuilder, shape: &Shape, y: f64) -> Option<()> {
     let pts = outline_m(shape);
     let area = signed_area2(&pts).abs() / 2.0;
-    for t in triangulate(&pts, area)? {
+    for t in triangulate(&pts, &[], area)? {
         let [p, q, r] = t.map(|i| [pts[i][0], y, pts[i][1]]);
         b.triangle(p, q, r, [0.0, -1.0, 0.0]);
     }

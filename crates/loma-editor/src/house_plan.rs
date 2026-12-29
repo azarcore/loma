@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use kurbo::{Affine, BezPath, Ellipse, Line, Shape as _, Vec2};
-use loma_core::geometry::{Point, Shape, WallOutline};
+use loma_core::geometry::{Point, Shape, Space, WallOutline};
 use loma_core::model::{Color, Document, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind};
 use loma_core::query::{clamp_at, opening_span};
 use loma_core::units::format_area;
@@ -90,16 +90,39 @@ pub(crate) fn centroid(pts: &[Point]) -> Option<Point> {
 }
 
 /// A room's name and its area: where, what and how big (mm).
-pub(crate) fn room_texts(doc: &Document, name: &str, shape: &Shape) -> [(Point, String, f64); 2] {
+pub(crate) fn room_texts(
+    doc: &Document,
+    name: &str,
+    shape: &Shape,
+    holes: &[Shape],
+) -> [(Point, String, f64); 2] {
     let b = shape.bounding_box();
     let size = (b.width().min(b.height()) * 0.07).clamp(120.0, 320.0);
-    let c = centroid(&shape.flatten(10.0)).unwrap_or(b.center());
-    let at = if shape.contains(c) { c } else { b.center() };
-    let area = format_area(room_area(shape), doc.units);
+    let floor = Space {
+        outer: shape.flatten(10.0),
+        holes: holes.iter().map(|h| h.flatten(10.0)).collect(),
+    };
+    let at = floor.inside_point();
+    let area = format_area(room_area(shape, holes), doc.units);
     [
         (Point::new(at.x, at.y - size * 0.6), name.to_string(), size),
         (Point::new(at.x, at.y + size * 0.7), area, size * 0.8),
     ]
+}
+
+/// An outline and its holes as one path. The holes wind the other way round,
+/// so filling it leaves them empty.
+fn with_holes(shape: &Shape, holes: &[Shape]) -> BezPath {
+    let mut path = shape.to_bez_path();
+    for h in holes {
+        let hole = h.to_bez_path();
+        path.extend(if hole.area() * shape.area() > 0.0 {
+            hole.reverse_subpaths()
+        } else {
+            hole
+        });
+    }
+    path
 }
 
 /// The plan items for a house object (openings are drawn by `opening_items`).
@@ -142,12 +165,17 @@ pub(crate) fn items(
                 "house-wall",
             )]
         }
-        ObjectKind::Room { shape, floor, .. } => {
+        ObjectKind::Room {
+            shape,
+            holes,
+            floor,
+            ..
+        } => {
             let fill = o.style.fill.or(Some(floor_color(*floor)));
             let mut out = vec![item(
                 o,
                 RenderShape::Path {
-                    d: shape.to_bez_path().to_svg(),
+                    d: with_holes(shape, holes).to_svg(),
                     closed: true,
                 },
                 fill,
@@ -155,7 +183,7 @@ pub(crate) fn items(
                 selected,
                 floor_class(*floor),
             )];
-            for ((at, text, size), class) in room_texts(doc, &o.name, shape)
+            for ((at, text, size), class) in room_texts(doc, &o.name, shape, holes)
                 .into_iter()
                 .zip(["room-name", "room-area"])
             {
@@ -440,10 +468,39 @@ mod tests {
         }
     }
 
+    /// A 4 × 3 m room with a 1 × 0.5 m hole in the middle.
+    fn holed() -> ObjectKind {
+        ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            holes: vec![Shape::rect(Point::new(1500., 1250.), 1000., 500.)],
+            floor: FloorFinish::Tile,
+            height: 2500.,
+            seed: Some(Point::new(500., 500.)),
+        }
+    }
+
+    #[test]
+    fn a_hole_is_left_out_of_the_floor_and_the_name_kept_out_of_it() {
+        let items = scene(&doc_with(vec![holed()]), &[]);
+        let floor = &paths(&items, "floor-tile")[0];
+        // the drawing fills where the outline winds round: not in the hole
+        assert_ne!(floor.winding(Point::new(500., 500.)), 0);
+        assert_eq!(floor.winding(Point::new(2000., 1500.)), 0);
+        let mut texts = Vec::new();
+        for i in &items {
+            if let RenderShape::Text { text, at, .. } = &i.shape {
+                texts.push(text.clone());
+                assert!(!(1500. ..2500.).contains(&at.x) || !(1250. ..1750.).contains(&at.y));
+            }
+        }
+        assert_eq!(texts[1], "11.5 m²");
+    }
+
     #[test]
     fn a_room_is_tinted_and_labelled_with_its_area() {
         let mut d = doc_with(vec![ObjectKind::Room {
             shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            holes: vec![],
             floor: FloorFinish::Tile,
             height: 2500.,
             seed: None,

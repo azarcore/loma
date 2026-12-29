@@ -33,6 +33,7 @@ fn door(wall: ObjectId) -> ObjectKind {
 fn room(seed: Option<Point>) -> ObjectKind {
     ObjectKind::Room {
         shape: Shape::rect(Point::ZERO, 3000., 2000.),
+        holes: vec![],
         floor: FloorFinish::Wood,
         height: 2500.,
         seed,
@@ -102,6 +103,7 @@ fn house_kinds_must_be_finite() {
         },
         ObjectKind::Room {
             shape: Shape::rect(Point::ZERO, 1., 1.),
+            holes: vec![],
             floor: FloorFinish::Tile,
             height: 2500.,
             seed: Some(Point::new(f64::NAN, 0.)),
@@ -269,4 +271,50 @@ fn walls_snap_by_ends_centre_line_and_faces() {
     assert_eq!(at(1000., 30.), (SnapKind::Edge, Point::new(1000., 0.)));
     assert_eq!(at(1000., 170.), (SnapKind::Edge, Point::new(1000., 150.)));
     assert_eq!(at(1000., -140.), (SnapKind::Edge, Point::new(1000., -150.)));
+}
+
+/// A 4 × 3 m room with a 1 × 0.5 m hole at (1500, 1000).
+fn room_with_a_hole() -> ObjectKind {
+    ObjectKind::Room {
+        shape: Shape::rect(Point::ZERO, 4000., 3000.),
+        holes: vec![Shape::rect(Point::new(1500., 1000.), 1000., 500.)],
+        floor: FloorFinish::Wood,
+        height: 2500.,
+        seed: None,
+    }
+}
+
+#[test]
+fn a_room_without_holes_saves_as_before() {
+    let mut d = Document::new("g", 0);
+    insert(&mut d, room(None));
+    let v: serde_json::Value = serde_json::from_str(&to_json(&d).unwrap()).unwrap();
+    assert!(v["objects"][0]["kind"].get("holes").is_none(), "{v}");
+    assert_eq!(v["schema_version"], 4);
+    assert_eq!(from_json(&v.to_string()).unwrap(), d);
+}
+
+#[test]
+fn a_room_with_a_hole_comes_back_the_same() {
+    let mut d = Document::new("g", 0);
+    insert(&mut d, room_with_a_hole());
+    let json = to_json(&d).unwrap();
+    let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["schema_version"], 4);
+    assert_eq!(from_json(&json).unwrap(), d);
+    let mut bad = room_with_a_hole();
+    if let ObjectKind::Room { holes, .. } = &mut bad {
+        holes[0] = Shape::rect(Point::new(f64::NAN, 0.), 1., 1.);
+    }
+    assert!(!bad.is_finite());
+}
+
+#[test]
+fn a_click_in_a_hole_misses_the_room() {
+    let mut d = Document::new("g", 0);
+    let id = insert(&mut d, room_with_a_hole());
+    assert_eq!(hit_test(&d, Point::new(500., 500.), 10.), Some(id));
+    assert_eq!(hit_test(&d, Point::new(2000., 1250.), 10.), None);
+    // its edge can still be grabbed
+    assert_eq!(hit_test(&d, Point::new(2000., 1005.), 10.), Some(id));
 }

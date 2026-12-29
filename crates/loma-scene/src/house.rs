@@ -72,9 +72,9 @@ pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joine
     wall_piece(b, &joined.slice(from, f64::INFINITY), 0.0, top);
 }
 
-/// A room's floor, just above the ground.
-pub(crate) fn add_floor(b: &mut MeshBuilder, shape: &Shape) -> Option<()> {
-    surfaces::add_top(b, shape, FLOOR_M).map(|_| ())
+/// A room's floor, just above the ground, without its holes.
+pub(crate) fn add_floor(b: &mut MeshBuilder, shape: &Shape, holes: &[Shape]) -> Option<()> {
+    surfaces::add_top_with_holes(b, shape, holes, FLOOR_M)
 }
 
 /// A piece of furniture as a block on its (turned) footprint.
@@ -235,6 +235,7 @@ mod tests {
             &mut d,
             ObjectKind::Room {
                 shape: Shape::rect(Point::ZERO, 4000., 3000.),
+                holes: vec![],
                 floor: FloorFinish::Tile,
                 height: 2500.,
                 seed: None,
@@ -358,5 +359,22 @@ mod tests {
         // the window's underside of the lintel is closed
         let down = m.normals.iter().filter(|n| n[1] < -0.9).count();
         assert!(down >= 3);
+    }
+
+    #[test]
+    fn the_floor_has_its_holes() {
+        let mut b = crate::MeshBuilder::default();
+        let hole = Shape::rect(Point::new(1500., 1250.), 1000., 500.);
+        crate::house::add_floor(&mut b, &Shape::rect(Point::ZERO, 4000., 3000.), &[hole]).unwrap();
+        let at = |i: u32| b.positions[i as usize];
+        let area: f32 = b
+            .indices
+            .chunks(3)
+            .map(|t| {
+                let [p, q, r] = [at(t[0]), at(t[1]), at(t[2])];
+                ((q[0] - p[0]) * (r[2] - p[2]) - (r[0] - p[0]) * (q[2] - p[2])).abs() / 2.0
+            })
+            .sum();
+        assert!((area - 11.5).abs() < 1e-3, "{area}");
     }
 }

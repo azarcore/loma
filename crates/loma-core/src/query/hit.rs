@@ -75,7 +75,12 @@ fn hits(doc: &Document, outlines: &Outlines, object: &Object, p: Point, tol: f64
                     outline.contains(p) || outline.distance_to(p) <= tol
                 })
         }
-        ObjectKind::Room { shape, .. } => shape.contains(p) || shape.distance_to(p) <= tol,
+        ObjectKind::Room { shape, holes, .. } => {
+            shape.contains(p) && !holes.iter().any(|h| h.contains(p))
+                || std::iter::once(shape)
+                    .chain(holes)
+                    .any(|s| s.distance_to(p) <= tol)
+        }
         ObjectKind::Furniture { .. } => {
             let corners = object.kind.furniture_corners().unwrap_or_default();
             let outline = Shape::polyline(&corners, true);

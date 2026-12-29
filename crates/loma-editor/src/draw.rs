@@ -196,6 +196,7 @@ fn closed_kind(s: &EditorState, target: &DrawTarget, shape: Shape) -> ObjectKind
         DrawTarget::Room(floor) => ObjectKind::Room {
             height: crate::house::default_room_height(s.doc(), &shape),
             shape,
+            holes: vec![],
             floor: *floor,
             seed: None,
         },

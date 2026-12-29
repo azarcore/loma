@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use kurbo::Vec2;
 use loma_core::command::Command;
-use loma_core::geometry::{Point, Shape};
+use loma_core::geometry::{Point, Shape, Space};
 use loma_core::model::{Color, Document, FloorFinish, ObjectId, ObjectKind, WallAnchor};
 use loma_core::query::{clamp_at, house_outlines, wall_frame};
 
@@ -82,9 +82,26 @@ pub fn floor_color(f: FloorFinish) -> Color {
     }
 }
 
-/// Floor area of a room outline (mm²).
-pub fn room_area(shape: &Shape) -> f64 {
-    shape.area().abs()
+/// Floor area of a room (mm²), without its holes.
+pub fn room_area(shape: &Shape, holes: &[Shape]) -> f64 {
+    shape.area().abs() - holes.iter().map(|h| h.area().abs()).sum::<f64>()
+}
+
+/// The space a room's floor covers; None for other kinds.
+pub fn room_space(kind: &ObjectKind) -> Option<Space> {
+    let ObjectKind::Room { shape, holes, .. } = kind else {
+        return None;
+    };
+    Some(Space {
+        outer: shape.flatten(10.0),
+        holes: holes.iter().map(|h| h.flatten(10.0)).collect(),
+    })
+}
+
+/// A space as a room's outline and holes.
+pub fn space_shapes(space: &Space) -> (Shape, Vec<Shape>) {
+    let ring = |r: &Vec<Point>| Shape::polyline(r, true);
+    (ring(&space.outer), space.holes.iter().map(ring).collect())
 }
 
 /// The tallest house wall touching the room's outline, else the default.
@@ -538,9 +555,9 @@ mod tests {
         }
         let want = (x1 - x0) * (y1 - y0);
         assert!(
-            near(room_area(shape), want, want * 0.005),
+            near(room_area(shape, &[]), want, want * 0.005),
             "{} vs {want}",
-            room_area(shape)
+            room_area(shape, &[])
         );
     }
 
@@ -636,9 +653,9 @@ mod tests {
         let leg = 6000. - 100. - 100. - 100. * std::f64::consts::SQRT_2;
         let want = leg * leg / 2.0;
         assert!(
-            near(room_area(&r), want, want * 0.005),
+            near(room_area(&r, &[]), want, want * 0.005),
             "{} vs {want}",
-            room_area(&r)
+            room_area(&r, &[])
         );
     }
 
@@ -669,6 +686,7 @@ mod tests {
     fn room(d: &Document, seed: Option<Point>, at: Point) -> ObjectKind {
         ObjectKind::Room {
             shape: fill_room(d, at).unwrap(),
+            holes: vec![],
             floor: FloorFinish::Wood,
             height: 2500.,
             seed,
@@ -704,7 +722,7 @@ mod tests {
         let ups = follow_ups(&before, &d);
         run(&mut d, ups);
         let area = |id| match kind_of(&d, id) {
-            ObjectKind::Room { shape, .. } => room_area(shape),
+            ObjectKind::Room { shape, holes, .. } => room_area(shape, holes),
             _ => unreachable!(),
         };
         assert!(near(area(left), 2800. * 3700., 2800. * 3700. * 0.005));

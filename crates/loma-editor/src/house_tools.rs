@@ -160,6 +160,7 @@ pub(crate) fn fill_tool(s: &mut EditorState, input: Input, now_ms: i64) {
                 let kind = ObjectKind::Room {
                     height: default_room_height(s.doc(), &shape),
                     shape,
+                    holes: vec![],
                     floor: FloorFinish::Wood,
                     seed: Some(p),
                 };
@@ -443,7 +444,7 @@ mod tests {
         };
         assert_eq!(*height, 2500.);
         assert_eq!(*seed, Some(Point::new(2500., 2000.)));
-        assert!((room_area(shape) - 4700. * 3700.).abs() < 4700. * 3700. * 0.005);
+        assert!((room_area(shape, &[]) - 4700. * 3700.).abs() < 4700. * 3700. * 0.005);
     }
 
     #[test]
@@ -468,7 +469,7 @@ mod tests {
         let areas: Vec<f64> = kinds(&s, |k| matches!(k, ObjectKind::Room { .. }))
             .into_iter()
             .map(|k| match k {
-                ObjectKind::Room { shape, .. } => room_area(shape),
+                ObjectKind::Room { shape, holes, .. } => room_area(shape, holes),
                 _ => 0.,
             })
             .collect();
@@ -627,6 +628,7 @@ mod tests {
     fn moving_a_filled_room_moves_where_it_was_filled_from() {
         let room = ObjectKind::Room {
             shape: Shape::rect(Point::ZERO, 1000., 1000.),
+            holes: vec![],
             floor: loma_core::model::FloorFinish::Wood,
             height: 2500.,
             seed: Some(Point::new(500., 500.)),
@@ -829,7 +831,7 @@ mod tests {
                 "the neighbour's door stays put"
             );
             let room = kinds(&s, |k| matches!(k, ObjectKind::Room { .. }))[0].clone();
-            let area = crate::house::room_area(crate::objects::kind_shape(&room).unwrap());
+            let area = crate::house::room_space(&room).unwrap().area();
             assert!(
                 (area / 1e6 - 4.7 * (3.7 + up / 1000.)).abs() < 0.01,
                 "{area}"
@@ -929,7 +931,7 @@ mod tests {
         let area = |s: &crate::state::EditorState| -> f64 {
             kinds(s, |k| matches!(k, ObjectKind::Room { .. }))
                 .iter()
-                .map(|k| crate::house::room_area(crate::objects::kind_shape(k).unwrap()))
+                .map(|k| crate::house::room_space(k).unwrap().area())
                 .sum()
         };
         let all = |s: &crate::state::EditorState| -> Vec<ObjectKind> {
