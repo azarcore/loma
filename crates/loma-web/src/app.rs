@@ -311,6 +311,7 @@ fn on_key_down(
             match k {
                 Key::Escape => return state.update(|s| s.close_size()),
                 Key::Enter => return state.update(|s| s.place_size(now())),
+                Key::Backspace => return crate::size_box::rub_out(state, size_box),
                 _ => {}
             }
         }

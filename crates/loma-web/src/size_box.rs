@@ -12,7 +12,7 @@ use crate::app::now;
 
 /// The box's size with a message in it, and its distance from the pointer (px).
 const WIDTH: f64 = 212.0;
-const HEIGHT: f64 = 96.0;
+const HEIGHT: f64 = 112.0;
 const APART: f64 = 16.0;
 
 /// The box is always on the page, hidden, so that it can take the cursor
@@ -82,6 +82,17 @@ pub fn open(state: RwSignal<EditorState>, ui: SizeUi, text: &str) -> bool {
         let _ = input.set_selection_range(end, end);
     }
     true
+}
+
+/// Backspace while the cursor isn't in the open box: take off the last
+/// character and go back to it.
+pub fn rub_out(state: RwSignal<EditorState>, ui: SizeUi) {
+    state.update(|s| {
+        let mut first = s.size_entry().map(|e| e.first.clone()).unwrap_or_default();
+        first.pop();
+        s.type_size(SizeField::First, &first);
+    });
+    open(state, ui, "");
 }
 
 fn field_name(kind: SizeKind, field: SizeField) -> &'static str {

@@ -420,6 +420,9 @@ fn drag_shape(s: &mut EditorState, input: Input, now_ms: i64) {
             if waiting || (down.distance(p) > threshold && s.size.is_none()) {
                 s.aim = Some((p, m));
                 place_box(s, start, now_ms);
+            } else if down.distance(p) <= threshold {
+                s.aim = None; // a wobble in the click is no direction
+                refresh(s);
             }
         }
         Input::Key(Key::Enter, _) if s.size.is_some() => s.place_size(now_ms),

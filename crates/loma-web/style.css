@@ -1471,6 +1471,10 @@ button:disabled {
 
 /* fingers need bigger targets */
 @media (pointer: coarse) {
+  .size-box input {
+    height: 44px;
+  }
+
   .tool-row {
     height: 44px;
   }

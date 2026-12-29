@@ -180,7 +180,7 @@ impl EditorState {
             let length = last.distance(to);
             (
                 size_text(length, self.doc().units),
-                angle_at(placed, to).map(format_degrees).unwrap_or_default(),
+                angle_at(placed, to).map(angle_text).unwrap_or_default(),
             )
         });
     }
@@ -189,6 +189,13 @@ impl EditorState {
         let units = self.doc().units;
         self.live_size = Some((size_text(b.width(), units), size_text(b.height(), units)));
     }
+}
+
+/// An angle for an empty field; what rounds up to a full turn is 0°.
+fn angle_text(degrees: f64) -> String {
+    let tenths = (degrees * 10.0).round();
+    let full_turn = tenths == 0.0 || tenths == 3600.0;
+    format_degrees(if full_turn { 0.0 } else { degrees })
 }
 
 /// A length for an empty field; nothing until there is one.
@@ -886,5 +893,58 @@ mod typing_tests {
         s.undo(1);
         s.undo(1);
         assert!(s.preview().shapes.is_empty());
+    }
+
+    #[test]
+    fn switching_tools_with_only_an_angle_typed_keeps_the_shape() {
+        let mut s = bed();
+        enter(&mut s, "4", "");
+        enter(&mut s, "3", "90");
+        s.open_size("");
+        s.type_size(SizeField::Second, "90");
+        s.switch_tool(ToolKind::Select, 1);
+        near(
+            &vertices(&s, 0),
+            &[p(0., 0.), p(4000., 0.), p(4000., 3000.)],
+        );
+    }
+
+    #[test]
+    fn straight_right_reads_as_0_degrees() {
+        // exactly right, and a hair under it, which rounds up to a full turn
+        for y in [0., 0.5] {
+            let mut s = path();
+            s.snap_grid = false;
+            s.snap_objects = false;
+            move_to(&mut s, 5000., y);
+            assert_eq!(s.live_size().unwrap().1, "0°", "{y}");
+        }
+    }
+
+    #[test]
+    fn a_wobbly_first_tap_is_no_direction() {
+        let mut s = state_with(vec![]);
+        s.set_tool(ToolKind::Rect(BED));
+        s.snap_grid = false;
+        s.handle(Input::Down(Point::ZERO, NO), 1);
+        move_to(&mut s, 0., -50.);
+        s.handle(Input::Up(p(0., -50.), NO), 1);
+        enter(&mut s, "4", "");
+        error(&s, SizeField::Second, FieldError::NotALength);
+        s.type_size(SizeField::Second, "3");
+        s.place_size(1);
+        let ObjectKind::Area { shape, .. } = &s.doc().objects[0].kind else {
+            panic!()
+        };
+        assert_eq!(shape.bounding_box(), Rect::new(0., 0., 4000., 3000.));
+    }
+
+    #[test]
+    fn switching_units_reads_the_typed_size_again() {
+        let mut s = path();
+        s.open_size("3");
+        assert_eq!(s.preview().dims[0].1, "3.00 m");
+        s.set_units(UnitSystem::Imperial, 1);
+        assert_eq!(s.preview().dims[0].1, "3' 0\"");
     }
 }

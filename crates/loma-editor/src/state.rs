@@ -284,6 +284,10 @@ impl EditorState {
                 self.size = None; // a wrong size must not lose the rest
             }
             self.handle(Input::Key(Key::Enter, Modifiers::default()), now_ms);
+            if self.size.take().is_some() {
+                // it couldn't be placed after all (only an angle): finish the rest
+                self.handle(Input::Key(Key::Enter, Modifiers::default()), now_ms);
+            }
         }
         self.set_tool(tool);
     }
@@ -863,6 +867,9 @@ impl EditorState {
     pub fn set_units(&mut self, units: UnitSystem, now_ms: i64) {
         if self.doc().units != units {
             self.execute(Command::SetUnits { units }, now_ms);
+            if self.size_kind().is_some() {
+                crate::draw::refresh(self); // a bare number typed now means another length
+            }
         }
     }
 
