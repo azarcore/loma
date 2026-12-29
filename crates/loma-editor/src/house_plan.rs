@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use kurbo::{Affine, BezPath, Ellipse, Line, Shape as _, Vec2};
-use loma_core::geometry::{Point, WallOutline};
+use loma_core::geometry::{Point, Shape, WallOutline};
 use loma_core::model::{Color, Document, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind};
 use loma_core::query::{clamp_at, opening_span};
 use loma_core::units::format_area;
@@ -76,7 +76,7 @@ fn gaps(doc: &Document, wall: ObjectId, len: f64) -> Vec<(f64, f64)> {
 }
 
 /// Centre of mass of a polygon (None if it has no area).
-fn centroid(pts: &[Point]) -> Option<Point> {
+pub(crate) fn centroid(pts: &[Point]) -> Option<Point> {
     let n = pts.len();
     let (mut a, mut cx, mut cy) = (0.0, 0.0, 0.0);
     for i in 0..n {
@@ -87,6 +87,19 @@ fn centroid(pts: &[Point]) -> Option<Point> {
         cy += (p.y + q.y) * k;
     }
     (a.abs() > 1e-9).then(|| Point::new(cx / (3.0 * a), cy / (3.0 * a)))
+}
+
+/// A room's name and its area: where, what and how big (mm).
+pub(crate) fn room_texts(doc: &Document, name: &str, shape: &Shape) -> [(Point, String, f64); 2] {
+    let b = shape.bounding_box();
+    let size = (b.width().min(b.height()) * 0.07).clamp(120.0, 320.0);
+    let c = centroid(&shape.flatten(10.0)).unwrap_or(b.center());
+    let at = if shape.contains(c) { c } else { b.center() };
+    let area = format_area(room_area(shape), doc.units);
+    [
+        (Point::new(at.x, at.y - size * 0.6), name.to_string(), size),
+        (Point::new(at.x, at.y + size * 0.7), area, size * 0.8),
+    ]
 }
 
 /// The plan items for a house object (openings are drawn by `opening_items`).
@@ -142,35 +155,19 @@ pub(crate) fn items(
                 selected,
                 floor_class(*floor),
             )];
-            let b = shape.bounding_box();
-            let size = (b.width().min(b.height()) * 0.07).clamp(120.0, 320.0);
-            let c = centroid(&shape.flatten(10.0)).unwrap_or(b.center());
-            let at = if shape.contains(c) { c } else { b.center() };
-            let area = format_area(room_area(shape), doc.units);
-            out.push(item(
-                o,
-                RenderShape::Text {
-                    at: Point::new(at.x, at.y - size * 0.6),
-                    text: o.name.clone(),
-                    size,
-                },
-                None,
-                None,
-                false,
-                "room-name",
-            ));
-            out.push(item(
-                o,
-                RenderShape::Text {
-                    at: Point::new(at.x, at.y + size * 0.7),
-                    text: area,
-                    size: size * 0.8,
-                },
-                None,
-                None,
-                false,
-                "room-area",
-            ));
+            for ((at, text, size), class) in room_texts(doc, &o.name, shape)
+                .into_iter()
+                .zip(["room-name", "room-area"])
+            {
+                out.push(item(
+                    o,
+                    RenderShape::Text { at, text, size },
+                    None,
+                    None,
+                    false,
+                    class,
+                ));
+            }
             out
         }
         ObjectKind::Furniture { catalog_id, .. } => {
