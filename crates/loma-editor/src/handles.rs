@@ -402,11 +402,13 @@ impl EditorState {
 impl EditorState {
     /// Select wall `id` and every wall joined to it, however many in between.
     pub fn select_run(&mut self, id: ObjectId) {
-        let doc = self.doc();
-        self.selection = connected_run(&wall_lines(doc), id)
+        let view = self.view();
+        let run = connected_run(&wall_lines(&view), id)
             .into_iter()
-            .filter(|w| doc.object(*w).is_some_and(|o| self.pickable(o)))
+            .filter(|w| view.object(*w).is_some_and(|o| self.pickable(o)))
             .collect();
+        drop(view);
+        self.selection = run;
         self.node = None;
     }
 
@@ -444,9 +446,9 @@ impl EditorState {
             }
             return;
         }
-        let Some(id) =
-            loma_core::query::hit_test_selectable_where(self.doc(), p, tol, |o| self.pickable(o))
-        else {
+        let hit =
+            loma_core::query::hit_test_selectable_where(&self.view(), p, tol, |o| self.pickable(o));
+        let Some(id) = hit else {
             return;
         };
         self.selection = vec![id];

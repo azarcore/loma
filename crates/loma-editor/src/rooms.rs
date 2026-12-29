@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use kurbo::Vec2;
 use loma_core::command::Command;
 use loma_core::geometry::{Point, Space};
-use loma_core::model::{Document, FloorFinish, LayerId, Object, ObjectId, ObjectKind};
-use loma_core::query::house_spaces;
+use loma_core::model::{Document, FloorFinish, LayerId, Object, ObjectId, ObjectKind, StoreyId};
+use loma_core::query::{floor_view, house_spaces};
 
 use crate::house::{default_room_height, room_space, same_walls, space_shapes, wall_distance};
 use crate::strings::EN;
@@ -140,11 +140,34 @@ fn give(who: usize, wants: &[Vec<usize>], taken: &mut [Option<usize>], tried: &m
     false
 }
 
+/// `follow` on every floor there was or is.
+pub fn follow_all(before: &Document, after: &Document) -> RoomChanges {
+    let mut floors = vec![None];
+    for s in before.storeys.iter().chain(&after.storeys) {
+        if !floors.contains(&Some(s.id)) {
+            floors.push(Some(s.id));
+        }
+    }
+    let mut out = RoomChanges::default();
+    for floor in floors {
+        let changes = follow(before, after, floor);
+        out.commands.extend(changes.commands);
+        out.merged |= changes.merged;
+    }
+    out
+}
+
 /// What the rooms do when walls change from `before` to `after`: each room
 /// keeps a space its floor was in, the larger part of a split keeps the room,
 /// a room left without a space is gone, and a newly closed space becomes a
-/// room. Hand-drawn rooms are left alone.
-pub fn follow(before: &Document, after: &Document) -> RoomChanges {
+/// room. Hand-drawn rooms are left alone. Only rooms and walls on `floor`
+/// count.
+pub fn follow(before: &Document, after: &Document, floor: Option<StoreyId>) -> RoomChanges {
+    // new rooms go under every wall, whichever floor it is on
+    let index = (after.objects.iter())
+        .position(|o| o.kind.is_house() && !matches!(o.kind, ObjectKind::Room { .. }))
+        .unwrap_or(after.objects.len());
+    let (before, after) = (&*floor_view(before, floor), &*floor_view(after, floor));
     if same_walls(before, after) {
         return RoomChanges::default();
     }
@@ -210,9 +233,6 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
         .collect();
 
     let mut out = RoomChanges::default();
-    let index = (after.objects.iter())
-        .position(|o| o.kind.is_house() && !matches!(o.kind, ObjectKind::Room { .. }))
-        .unwrap_or(after.objects.len());
     for (i, space) in now.iter().enumerate() {
         if let Some(who) = taken[i] {
             // an empty space's own claim leaves it empty
@@ -233,7 +253,7 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
         } else {
             let closed: f64 = moved.iter().map(|s| s.overlap(space)).sum();
             (space.area() >= ROOM_SIZE && closed < space.area() / 2.0)
-                .then(|| new_room(after, space))
+                .then(|| new_room(after, floor, space))
                 .flatten()
         };
         out.commands
@@ -279,25 +299,30 @@ fn part_of(from: &Object, space: &Space) -> Object {
     }
     let mut o = Object::new(EN.kind_room, kind, from.layer);
     o.style = from.style.clone();
+    o.storey = from.storey;
     o
 }
 
 /// A new room in a newly closed space, on the layer of the wall beside it.
-fn new_room(doc: &Document, space: &Space) -> Option<Object> {
+fn new_room(doc: &Document, floor: Option<StoreyId>, space: &Space) -> Option<Object> {
     let edge = space.outer[0].midpoint(space.outer[1]);
     let layer = wall_beside(doc, edge)?;
-    Some(Object::new(
-        EN.kind_room,
-        room_kind(doc, space, None),
-        layer,
-    ))
+    let mut o = Object::new(EN.kind_room, room_kind(doc, floor, space, None), layer);
+    o.storey = floor;
+    Some(o)
 }
 
-/// A wooden floor filling `space`, clicked at `seed` if it was clicked.
-pub(crate) fn room_kind(doc: &Document, space: &Space, seed: Option<Point>) -> ObjectKind {
+/// A wooden floor filling `space` on `floor` (whose view `doc` is), clicked at
+/// `seed` if it was clicked.
+pub(crate) fn room_kind(
+    doc: &Document,
+    floor: Option<StoreyId>,
+    space: &Space,
+    seed: Option<Point>,
+) -> ObjectKind {
     let (shape, holes) = space_shapes(space);
     ObjectKind::Room {
-        height: default_room_height(doc, &shape),
+        height: default_room_height(doc, floor, &shape),
         shape,
         holes,
         floor: FloorFinish::Wood,

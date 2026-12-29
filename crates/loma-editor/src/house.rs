@@ -6,11 +6,8 @@ use std::collections::HashMap;
 use kurbo::Vec2;
 use loma_core::command::Command;
 use loma_core::geometry::{Point, Shape, Space};
-use loma_core::model::{Color, Document, FloorFinish, ObjectId, ObjectKind, WallAnchor};
+use loma_core::model::{Color, Document, FloorFinish, ObjectId, ObjectKind, StoreyId, WallAnchor};
 use loma_core::query::{clamp_at, house_outlines, wall_frame};
-
-/// Height given to a room with no walls around it (mm).
-pub const DEFAULT_ROOM_HEIGHT: f64 = 2500.0;
 
 /// How far from a wall's face a click still places a door or window (mm).
 const PLACE_REACH: f64 = 300.0;
@@ -104,8 +101,9 @@ pub fn space_shapes(space: &Space) -> (Shape, Vec<Shape>) {
     (ring(&space.outer), space.holes.iter().map(ring).collect())
 }
 
-/// The tallest house wall touching the room's outline, else the default.
-pub fn default_room_height(doc: &Document, room: &Shape) -> f64 {
+/// The tallest house wall touching the room's outline, else the ceiling of
+/// `floor`. `doc` is that floor's view.
+pub fn default_room_height(doc: &Document, floor: Option<StoreyId>, room: &Shape) -> f64 {
     let corners = room.vertices();
     walls(doc)
         .filter(|&(a, b, thickness, _)| {
@@ -115,7 +113,7 @@ pub fn default_room_height(doc: &Document, room: &Shape) -> f64 {
         })
         .map(|(_, _, _, h)| h)
         .fold(None, |m: Option<f64>, h| Some(m.map_or(h, |m| m.max(h))))
-        .unwrap_or(DEFAULT_ROOM_HEIGHT)
+        .unwrap_or_else(|| doc.ceiling(floor))
 }
 
 /// How far `p` is from a wall's face (0 inside it); None for other kinds.
@@ -446,7 +444,7 @@ mod tests {
         moved.kind = interior(3000.);
         d.apply(Command::Replace { object: moved }, 0).unwrap();
         let mut ups = follow_ups(&before, &d);
-        ups.extend(crate::rooms::follow(&before, &d).commands);
+        ups.extend(crate::rooms::follow(&before, &d, None).commands);
         run(&mut d, ups);
         let area = |id| match kind_of(&d, id) {
             ObjectKind::Room { shape, holes, .. } => room_area(shape, holes),
@@ -500,7 +498,7 @@ mod tests {
             Point::new(2500., 2000.),
         )
         .unwrap();
-        assert_eq!(default_room_height(&d, &r), 2500.);
+        assert_eq!(default_room_height(&d, None, &r), 2500.);
         let mut tall = outer();
         for w in &mut tall {
             if let ObjectKind::Wall { height, .. } = w {
@@ -509,7 +507,7 @@ mod tests {
         }
         add_all(&mut d, tall);
         add(&mut d, wall((9000., 0.), (9000., 4000.), 100.));
-        assert_eq!(default_room_height(&d, &r), 2700.);
+        assert_eq!(default_room_height(&d, None, &r), 2700.);
     }
 
     #[test]
