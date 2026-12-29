@@ -341,6 +341,16 @@ fn on_key_down(
         space.set(true);
         return;
     }
+    if !m.alt && matches!(key.as_str(), "PageUp" | "PageDown") {
+        e.prevent_default();
+        // nothing changes where there is no floor that way
+        if state.with_untracked(|s| s.can_step_floor(key == "PageUp")) {
+            state.update(|s| {
+                s.step_floor(key == "PageUp");
+            });
+        }
+        return;
+    }
     if m.alt || !letters {
         return;
     }
@@ -460,6 +470,7 @@ pub fn App() -> impl IntoView {
     crate::layers::provide_plan_names();
     crate::print_look::provide_print_look();
     provide_context(crate::more_menu::MoreOpen(RwSignal::new(false)));
+    provide_context(crate::floors::FloorsOpen(RwSignal::new(false)));
     let sheet = RwSignal::new(None);
     provide_context(crate::phone_bar::ToolSheet(sheet));
     crate::workspace::provide_workspace();
@@ -503,6 +514,7 @@ pub fn App() -> impl IntoView {
                 on:click=|e: ev::MouseEvent| release_clicked_button(&e)>
                 <TopBar />
                 <crate::more_menu::MoreMenu />
+                <crate::floors::FloorMenu />
                 <crate::library::MyDesigns />
                 <Show when=design><ToolPanel /></Show>
                 <main class="plan-cell">

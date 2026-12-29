@@ -154,6 +154,8 @@ pub struct EditorState {
     pub(crate) notice: Option<&'static str>,
     /// Garden or House: what is being worked on.
     pub(crate) part: crate::part::Part,
+    /// The floor last worked on in House; see `floor()`.
+    pub(crate) floor: Option<loma_core::model::StoreyId>,
 }
 
 impl EditorState {
@@ -180,6 +182,7 @@ impl EditorState {
             mode: Mode::Design,
             notice: None,
             part: crate::part::Part::Garden,
+            floor: None,
         };
         s.fit_to_content();
         s
@@ -243,7 +246,7 @@ impl EditorState {
             return;
         }
         let tolerance = self.viewport.px_to_mm(self.hit_radius_px);
-        let hit = loma_core::query::hit_test_where(self.editor.doc(), p, tolerance, |o| {
+        let hit = loma_core::query::hit_test_where(&self.view(), p, tolerance, |o| {
             crate::care::is_gardenable(o)
                 || matches!(o.kind, loma_core::model::ObjectKind::Sensor { .. })
         });
@@ -357,6 +360,7 @@ impl EditorState {
         self.editor = Editor::new(doc);
         self.selection.clear();
         self.node = None;
+        self.floor = None;
         self.active = None;
         self.cancel_gesture();
         self.fit_to_content();
@@ -393,9 +397,11 @@ impl EditorState {
         {
             return false;
         }
+        let before = self.before_change();
         let done = self.editor.undo(now_ms);
         if done {
             self.changes += 1;
+            self.go_to_change(&before);
         }
         self.after_history_change();
         done
@@ -407,9 +413,11 @@ impl EditorState {
         {
             return false;
         }
+        let before = self.before_change();
         let done = self.editor.redo(now_ms);
         if done {
             self.changes += 1;
+            self.go_to_change(&before);
         }
         self.after_history_change();
         done
@@ -464,7 +472,7 @@ impl EditorState {
     /// lying across another would cut up its rooms.
     fn copy_offset(&self, originals: &[Object]) -> Vec2 {
         let copied = |id: ObjectId| originals.iter().any(|o| o.id == id);
-        let lines = wall_lines(self.doc());
+        let lines = wall_lines(&self.view());
         let outlines = wall_outlines(&lines);
         let boxes = |of_copy: bool| {
             (lines.iter().zip(&outlines))
@@ -575,7 +583,8 @@ impl EditorState {
         walls: &mut Vec<Object>,
         free: impl Fn(&Object) -> bool,
     ) {
-        let doc = self.doc();
+        let view = self.view();
+        let doc = &*view;
         let lines = wall_lines(doc);
         let tees = wall_tees(&lines);
         if tees.is_empty() {
@@ -636,7 +645,8 @@ impl EditorState {
                 _ => None,
             }
         }
-        let doc = self.doc();
+        let view = self.view();
+        let doc = &*view;
         // where each moved wall end goes
         let mut moved: HashMap<(ObjectId, usize), Point> = HashMap::new();
         for (id, new) in changed {
@@ -985,7 +995,8 @@ impl EditorState {
 
     /// Zoom to show every visible object (or a 20 × 20 m area when empty).
     pub fn fit_to_content(&mut self) {
-        let doc = self.editor.doc();
+        let view = self.view();
+        let doc = &*view;
         let bounds = doc
             .objects
             .iter()
@@ -994,6 +1005,7 @@ impl EditorState {
             .map(|o| object_bounds(&o.kind))
             .reduce(|a, b| a.union(b))
             .unwrap_or(Rect::new(0.0, 0.0, 20_000.0, 20_000.0));
+        drop(view);
         // never closer than 10 m across, so a single pin or plant has ground around it
         let grow = |size: f64| ((MIN_FIT_MM - size) / 2.0).max(0.0);
         let bounds = bounds.inflate(grow(bounds.width()), grow(bounds.height()));
@@ -1007,7 +1019,8 @@ impl EditorState {
 
     /// Bounds of every object on a visible layer except `exclude`, and the plot's bounds.
     pub(crate) fn guide_context(&self, exclude: &[ObjectId]) -> (Vec<Rect>, Option<Rect>) {
-        let doc = self.doc();
+        let view = self.view();
+        let doc = &*view;
         let mut plot = None;
         let others = doc
             .objects
@@ -1037,7 +1050,7 @@ impl EditorState {
             objects: self.snap_objects,
             radius: self.viewport.px_to_mm(self.snap_radius_px),
         };
-        snap(self.doc(), p, &settings, exclude)
+        snap(&self.snap_view(), p, &settings, exclude)
     }
 
     pub(crate) fn execute(&mut self, cmd: Command, now_ms: i64) -> bool {
@@ -1054,6 +1067,7 @@ impl EditorState {
         if self.mode == Mode::Garden && !cmd.is_layout_free() {
             return Err(CommandError::LayoutLocked);
         }
+        let cmd = self.on_this_floor(cmd);
         let (cmd, notice) = self.with_house_follow_ups(cmd, now_ms, rooms_follow)?;
         self.editor.execute(cmd, now_ms)?;
         self.changes += 1;
@@ -1091,7 +1105,8 @@ impl EditorState {
                     return;
                 }
                 let tol = self.viewport.px_to_mm(self.hit_radius_px);
-                match hit_test_selectable_where(self.doc(), p, tol, |o| self.pickable(o)) {
+                let hit = hit_test_selectable_where(&self.view(), p, tol, |o| self.pickable(o));
+                match hit {
                     Some(id) if m.shift => {
                         if let Some(i) = self.selection.iter().position(|s| *s == id) {
                             self.selection.remove(i);
@@ -1142,7 +1157,8 @@ impl EditorState {
                         additive,
                     } => {
                         let rect = Rect::from_points(start, current);
-                        let doc = self.doc();
+                        let view = self.view();
+                        let doc = &*view;
                         let inside: Vec<ObjectId> = doc
                             .objects
                             .iter()
@@ -1154,6 +1170,7 @@ impl EditorState {
                             .filter(|o| rect.contains_rect(object_bounds_in(doc, &o.kind)))
                             .map(|o| o.id)
                             .collect();
+                        drop(view);
                         if !additive {
                             self.selection.clear();
                         }
@@ -1341,7 +1358,7 @@ impl EditorState {
         });
         extra.extend(openings);
         let rooms = if rooms_follow {
-            crate::rooms::follow(before, &after)
+            crate::rooms::follow_all(before, &after)
         } else {
             Default::default()
         };

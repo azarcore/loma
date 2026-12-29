@@ -27,6 +27,18 @@ impl LayerId {
     }
 }
 
+/// Identity of a floor above the ground.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StoreyId(pub Uuid);
+
+impl StoreyId {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        StoreyId(Uuid::new_v4())
+    }
+}
+
 /// Identity of a product in the products library.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

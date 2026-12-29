@@ -27,7 +27,7 @@ enum Choice {
 /// Everything drawn, framed with a little room around it.
 pub(crate) fn plan_bounds(state: RwSignal<EditorState>) -> Option<kurbo::Rect> {
     state.with_untracked(|s| {
-        s.doc()
+        s.view()
             .objects
             .iter()
             .map(|o| loma_editor::objects::object_bounds_in(s.doc(), &o.kind))
@@ -131,7 +131,7 @@ fn print_now(state: RwSignal<EditorState>, paper: Paper, layout: Layout, style: 
         return;
     };
     let (name, units, north) =
-        state.with_untracked(|s| (s.doc().name.clone(), s.doc().units, s.doc().north));
+        state.with_untracked(|s| (s.plan_title(), s.doc().units, s.doc().north));
     let date =
         js_sys::Date::new_0().to_locale_date_string("default", &wasm_bindgen::JsValue::UNDEFINED);
     let scale = format!("1:{:.0}", layout.scale);
@@ -180,7 +180,7 @@ fn print_tiled(
         return;
     };
     let (name, units, north) =
-        state.with_untracked(|s| (s.doc().name.clone(), s.doc().units, s.doc().north));
+        state.with_untracked(|s| (s.plan_title(), s.doc().units, s.doc().north));
     let name = html_escape(&name);
     let scale = format!("1:{:.0}", tiling.scale);
     let rows = rows_for(state, style);

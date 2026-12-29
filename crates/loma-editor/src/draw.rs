@@ -194,7 +194,7 @@ fn line_preview(s: &mut EditorState, a: Point, b: Point) {
 fn closed_kind(s: &EditorState, target: &DrawTarget, shape: Shape) -> ObjectKind {
     match target {
         DrawTarget::Room(floor) => ObjectKind::Room {
-            height: crate::house::default_room_height(s.doc(), &shape),
+            height: crate::house::default_room_height(&s.view(), s.floor(), &shape),
             shape,
             holes: vec![],
             floor: *floor,

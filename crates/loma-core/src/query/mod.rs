@@ -1,9 +1,11 @@
 //! Read-only questions about a document: what is under the cursor, where to snap.
 
+mod floors;
 mod hit;
 mod house;
 mod snap;
 
+pub use floors::{floor_below, floor_view, outer_walls, up_to};
 pub use hit::{
     SENSOR_RADIUS, dimension_line, hit_test, hit_test_selectable, hit_test_selectable_where,
     hit_test_where,

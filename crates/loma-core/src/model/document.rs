@@ -4,6 +4,7 @@ use uuid::Uuid;
 
 use super::{
     BackgroundImage, CareTask, LayerId, LogEntry, Object, ObjectId, PlantCare, PlantDef, Product,
+    Storey, mend_ceiling,
 };
 use crate::io::SCHEMA_VERSION;
 use crate::units::UnitSystem;
@@ -49,6 +50,12 @@ pub struct Document {
     pub modified: i64,
     pub units: UnitSystem,
     pub layers: Vec<Layer>,
+    /// The floors above the ground, lowest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub storeys: Vec<Storey>,
+    /// The ground floor's ceiling height (mm), once there is a floor above it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ground_ceiling: Option<f64>,
     /// Drawing order: first is bottom.
     pub objects: Vec<Object>,
     pub tombstones: Vec<Tombstone>,
@@ -137,6 +144,8 @@ impl Document {
             modified: now_ms,
             units: UnitSystem::default(),
             layers: vec![Layer::default_layer()],
+            storeys: Vec::new(),
+            ground_ceiling: None,
             objects: Vec::new(),
             tombstones: Vec::new(),
             background: None,
@@ -169,8 +178,8 @@ impl Document {
 
     /// Fix a document that came from outside (a file, storage): give it a
     /// layer if it has none, move objects on missing layers to the first
-    /// layer, and drop openings whose wall is gone. Returns true when
-    /// anything changed.
+    /// layer, drop openings whose wall is gone, and bring what is on a missing
+    /// floor down to the ground. Returns true when anything changed.
     pub fn repair(&mut self) -> bool {
         let mut changed = false;
         if self.layers.is_empty() {
@@ -217,6 +226,46 @@ impl Document {
                 changed = true;
             }
         }
+        self.repair_floors() || changed
+    }
+
+    /// The part of [`Document::repair`] about floors.
+    fn repair_floors(&mut self) -> bool {
+        let mut changed = false;
+        let mut seen = std::collections::HashSet::new();
+        let before = self.storeys.len();
+        self.storeys.retain(|s| seen.insert(s.id));
+        changed |= self.storeys.len() != before;
+        let ceilings = self.storeys.iter_mut().map(|s| &mut s.ceiling);
+        for c in ceilings.chain(&mut self.ground_ceiling) {
+            let mended = mend_ceiling(*c);
+            if mended != *c {
+                *c = mended;
+                changed = true;
+            }
+        }
+        for o in &mut self.objects {
+            if o.storey.is_some_and(|s| !seen.contains(&s)) {
+                o.storey = None;
+                changed = true;
+            }
+        }
+        // a door is on the floor its wall is on
+        let walls: std::collections::HashMap<ObjectId, _> = self
+            .objects
+            .iter()
+            .filter(|o| matches!(o.kind, super::ObjectKind::Wall { .. }))
+            .map(|o| (o.id, o.storey))
+            .collect();
+        for o in &mut self.objects {
+            if let super::ObjectKind::Opening { on, .. } = &o.kind
+                && let Some(floor) = walls.get(&on.wall)
+                && o.storey != *floor
+            {
+                o.storey = *floor;
+                changed = true;
+            }
+        }
         changed
     }
 
@@ -228,6 +277,12 @@ impl Document {
                 .as_ref()
                 .is_none_or(BackgroundImage::is_finite)
             && self.custom_plants.iter().all(PlantDef::is_finite)
+            && self
+                .storeys
+                .iter()
+                .map(|s| s.ceiling)
+                .chain(self.ground_ceiling)
+                .all(f64::is_finite)
     }
 
     pub fn object(&self, id: ObjectId) -> Option<&Object> {

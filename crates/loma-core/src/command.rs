@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::{
     BackgroundImage, CareTask, Document, Layer, LayerId, LogEntry, LogId, Object, ObjectId,
-    PlantCare, PlantDef, Product, ProductId, TaskId, Tombstone,
+    PlantCare, PlantDef, Product, ProductId, Storey, TaskId, Tombstone, ceiling_ok,
 };
 use crate::units::UnitSystem;
 
@@ -34,6 +34,12 @@ pub enum Command {
     /// Fails if any object uses the layer or it is the last one.
     RemoveLayer {
         id: LayerId,
+    },
+    /// The floors above the ground and the ground floor's ceiling. Fails if
+    /// something is on a floor that would go.
+    SetStoreys {
+        ground_ceiling: Option<f64>,
+        storeys: Vec<Storey>,
     },
     SetUnits {
         units: UnitSystem,
@@ -121,6 +127,10 @@ pub enum CommandError {
     UnknownLayer,
     #[error("layer in use")]
     LayerInUse,
+    #[error("unknown floor")]
+    UnknownStorey,
+    #[error("floor in use")]
+    StoreyInUse,
     #[error("last layer")]
     LastLayer,
     #[error("a number is not finite")]
@@ -202,6 +212,18 @@ impl Document {
             Command::SetPrice { price: Some(p), .. } => p.is_finite() && *p >= 0.0,
             Command::SetGravelDepth { depth: Some(d) } => d.is_finite() && *d > 0.0,
             Command::SetNorth { degrees } => degrees.is_finite(),
+            Command::SetStoreys {
+                ground_ceiling,
+                storeys,
+            } => {
+                let ids: std::collections::HashSet<_> = storeys.iter().map(|s| s.id).collect();
+                ids.len() == storeys.len()
+                    && storeys
+                        .iter()
+                        .map(|s| s.ceiling)
+                        .chain(*ground_ceiling)
+                        .all(ceiling_ok)
+            }
             Command::SetTimeZone { zone: Some(z) } => !z.trim().is_empty(),
             Command::SetLocation { location: Some(p) } => {
                 crate::model::GeoPoint::new(p.lat, p.lon).is_some()
@@ -244,6 +266,9 @@ impl Document {
                 if self.layer(object.layer).is_none() {
                     return Err(CommandError::UnknownLayer);
                 }
+                if object.storey.is_some_and(|f| self.storey(f).is_none()) {
+                    return Err(CommandError::UnknownStorey);
+                }
                 object.revision = object
                     .revision
                     .max(self.tombstone_revision(object.id))
@@ -270,6 +295,9 @@ impl Document {
                 let index = self.index_of(object.id).ok_or(CommandError::NotFound)?;
                 if self.layer(object.layer).is_none() {
                     return Err(CommandError::UnknownLayer);
+                }
+                if object.storey.is_some_and(|f| self.storey(f).is_none()) {
+                    return Err(CommandError::UnknownStorey);
                 }
                 let old = self.objects[index].clone();
                 object.revision = object.revision.max(old.revision).saturating_add(1);
@@ -310,6 +338,20 @@ impl Document {
                 }
                 Command::UpsertLayer {
                     layer: self.layers.remove(index),
+                }
+            }
+            Command::SetStoreys {
+                ground_ceiling,
+                storeys,
+            } => {
+                let gone =
+                    |o: &Object| (o.storey).is_some_and(|f| storeys.iter().all(|s| s.id != f));
+                if self.objects.iter().any(gone) {
+                    return Err(CommandError::StoreyInUse);
+                }
+                Command::SetStoreys {
+                    ground_ceiling: std::mem::replace(&mut self.ground_ceiling, ground_ceiling),
+                    storeys: std::mem::replace(&mut self.storeys, storeys),
                 }
             }
             Command::SetUnits { units } => Command::SetUnits {

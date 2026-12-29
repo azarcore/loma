@@ -97,6 +97,7 @@ pub fn TopBar() -> impl IntoView {
             <Show when=move || part.get() == Part::Garden>
                 <crate::garden::ModeSwitch />
             </Show>
+            <crate::floors::FloorSwitch />
             <span class="bar-space"></span>
             <button class="icon-btn" data-tip=EN.undo aria-label=EN.undo disabled=move || !can_undo.get()
                 on:click=move |_| state.update(|s| { s.undo(now()); })>{icon(Icon::Undo)}</button>

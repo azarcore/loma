@@ -309,14 +309,16 @@ pub fn build(doc: &Document) -> Scene {
                 holes,
                 floor,
                 ..
-            } => house::add_floor(&mut mb, shape, holes).map(|_| {
+            } => house::add_floor(&mut mb, doc, o.storey, shape, holes).map(|_| {
                 (
                     SurfaceKind::Floor,
                     own_color(o, loma_editor::house::floor_color(*floor)),
                 )
             }),
-            ObjectKind::Furniture { .. } => house::add_furniture(&mut mb, &o.kind)
-                .map(|_| (SurfaceKind::Furniture, own_color(o, house::FURNITURE_COLOR))),
+            ObjectKind::Furniture { .. } => {
+                house::add_furniture(&mut mb, &o.kind, doc.level(o.storey) / 1000.0)
+                    .map(|_| (SurfaceKind::Furniture, own_color(o, house::FURNITURE_COLOR)))
+            }
             // cut into their walls
             ObjectKind::Opening { .. } => continue,
         };
@@ -355,21 +357,35 @@ pub fn build(doc: &Document) -> Scene {
         });
     }
     scene.meshes.insert(0, ground(bounds));
-    scene.camera = Some(camera(bounds));
+    let top = doc.storeys.last().map(|s| Some(s.id));
+    let tall = top.map_or(0.0, |top| doc.level(top) + doc.ceiling(top));
+    scene.camera = Some(camera(bounds, tall));
     scene
 }
 
 /// Looking at the middle of the design from the bottom of the plan, far enough
-/// back to see all of it.
-fn camera(bounds: Option<Rect>) -> CameraStart {
+/// back to see all of it. `tall` is the height (mm) of a house with floors
+/// above the ground, else 0.
+fn camera(bounds: Option<Rect>, tall: f64) -> CameraStart {
     let framed = bounds.filter(|b| [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()));
     let (target, radius) = match framed {
         Some(b) => {
             let c = b.center();
             let diagonal = (b.width().hypot(b.height())) / 1000.0;
+            let tall = tall / 1000.0;
+            let back = if tall > 0.0 {
+                // the ball round it all just fits a view 45 degrees high
+                diagonal.hypot(tall) / 2.0 / 22.5_f64.to_radians().sin()
+            } else {
+                1.2 * diagonal
+            };
             (
-                [(c.x / 1000.0) as f32, 0.0, (c.y / 1000.0) as f32],
-                (1.2 * diagonal).max(MIN_CAMERA_RADIUS_M),
+                [
+                    (c.x / 1000.0) as f32,
+                    (tall / 2.0) as f32,
+                    (c.y / 1000.0) as f32,
+                ],
+                back.max(MIN_CAMERA_RADIUS_M),
             )
         }
         None => ([0.0; 3], EMPTY_CAMERA_RADIUS_M),

@@ -395,7 +395,7 @@ fn content_view(
     mm_per_px: f64,
     line: bool,
 ) -> impl IntoView + use<> {
-    loma_editor::render::scene_in(s.doc(), selection, Some(s.part()))
+    loma_editor::render::scene_in(&s.view(), selection, Some(s.part()))
         .into_iter()
         .map(|it| item_view(it, mm_per_px, line))
         .collect_view()
@@ -768,6 +768,14 @@ pub fn Canvas() -> impl IntoView {
     let handles = move || state.with(handles_view);
     let content =
         move || state.with(|s| content_view(s, &s.selection, s.viewport.px_to_mm(1.0), false));
+    // the walls of the floor below, to line up with
+    let below = move || {
+        state.with(|s| {
+            let mm = s.viewport.px_to_mm(1.0);
+            let items = s.walls_below().into_iter();
+            items.map(|it| item_view(it, mm, false)).collect_view()
+        })
+    };
     PLAN_OWNER.with(|o| *o.borrow_mut() = Owner::current());
     let crate::layers::PlanNames(names) = expect_context::<crate::layers::PlanNames>();
     let labels = Memo::new(move |_| {
@@ -784,7 +792,7 @@ pub fn Canvas() -> impl IntoView {
             } else {
                 Vec::new()
             };
-            let mut labels = plan_labels(s.doc(), &s.selection, s.part(), mm, &marks);
+            let mut labels = plan_labels(&s.view(), &s.selection, s.part(), mm, &marks);
             // a single selected object has its name in the tag
             if s.selection.len() == 1 {
                 labels.retain(|l| l.ids != s.selection);
@@ -818,6 +826,7 @@ pub fn Canvas() -> impl IntoView {
                 {grid}
                 {photo}
                 <g class="plan-content">{content}</g>
+                <g class="plan-below">{below}</g>
                 <g class="plan-labels" data-names=move || if names.get() { "on" } else { "off" }
                     inner_html=move || labels.get()></g>
                 {crate::sunmap::layer(expect_context::<crate::sunmap::SunMap>())}

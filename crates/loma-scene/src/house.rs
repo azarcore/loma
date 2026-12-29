@@ -2,7 +2,7 @@
 //! and furniture as simple blocks.
 
 use loma_core::geometry::{Point, Shape, WallOutline};
-use loma_core::model::{Color, Document, Object, ObjectKind, OpeningKind};
+use loma_core::model::{Color, Document, FLOOR_MM, Object, ObjectKind, OpeningKind, StoreyId};
 use loma_core::query::clamp_at;
 
 use crate::{MeshBuilder, surfaces};
@@ -35,7 +35,10 @@ pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joine
         return;
     };
     let len = start.distance(*end);
-    let top = height.max(1.0) / 1000.0;
+    // over the floor it stands on, up to the floor above
+    let (foot, top) = doc.reach(wall.storey, height.max(1.0));
+    let (foot, top) = (foot / 1000.0, top / 1000.0);
+    let level = doc.level(wall.storey) / 1000.0;
     // (from, to, hole bottom m, hole top m)
     let mut holes: Vec<(f64, f64, f64, f64)> = doc
         .objects
@@ -48,8 +51,8 @@ pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joine
                     OpeningKind::Window { sill, head } => (*sill, *head),
                 };
                 let (lo, hi) = (
-                    lo.clamp(0.0, *height) / 1000.0,
-                    hi.clamp(0.0, *height) / 1000.0,
+                    (level + lo.max(0.0) / 1000.0).min(top),
+                    (level + hi.max(0.0) / 1000.0).min(top),
                 );
                 (hi > lo).then_some((c - width / 2.0, c + width / 2.0, lo, hi))
             }
@@ -63,22 +66,35 @@ pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joine
         if h1 <= h0 {
             continue;
         }
-        wall_piece(b, &joined.slice(from, h0), 0.0, top);
+        wall_piece(b, &joined.slice(from, h0), foot, top);
         let over = joined.slice(h0, h1);
-        wall_piece(b, &over, 0.0, lo);
+        wall_piece(b, &over, foot, lo);
         wall_piece(b, &over, hi, top);
         from = h1;
     }
-    wall_piece(b, &joined.slice(from, f64::INFINITY), 0.0, top);
+    wall_piece(b, &joined.slice(from, f64::INFINITY), foot, top);
 }
 
-/// A room's floor, just above the ground, without its holes.
-pub(crate) fn add_floor(b: &mut MeshBuilder, shape: &Shape, holes: &[Shape]) -> Option<()> {
-    surfaces::add_top_with_holes(b, shape, holes, FLOOR_M)
+/// A room's floor without its holes: just above the ground, or a slab between
+/// two floors when upstairs.
+pub(crate) fn add_floor(
+    b: &mut MeshBuilder,
+    doc: &Document,
+    storey: Option<StoreyId>,
+    shape: &Shape,
+    holes: &[Shape],
+) -> Option<()> {
+    let level = doc.level(storey);
+    let top = level / 1000.0 + FLOOR_M;
+    if storey.is_none() {
+        return surfaces::add_top_with_holes(b, shape, holes, top);
+    }
+    surfaces::add_slab(b, shape, holes, (level - FLOOR_MM) / 1000.0, top)
 }
 
-/// A piece of furniture as a block on its (turned) footprint.
-pub(crate) fn add_furniture(b: &mut MeshBuilder, kind: &ObjectKind) -> Option<()> {
+/// A piece of furniture as a block on its (turned) footprint, standing at
+/// `level` metres.
+pub(crate) fn add_furniture(b: &mut MeshBuilder, kind: &ObjectKind, level: f64) -> Option<()> {
     let ObjectKind::Furniture {
         height,
         catalog_id,
@@ -107,8 +123,8 @@ pub(crate) fn add_furniture(b: &mut MeshBuilder, kind: &ObjectKind) -> Option<()
     surfaces::add_prism(
         b,
         &Shape::polyline(&outline, true),
-        FLOOR_M,
-        FLOOR_M + height.max(1.0) / 1000.0,
+        level + FLOOR_M,
+        level + FLOOR_M + height.max(1.0) / 1000.0,
     )
 }
 
@@ -119,7 +135,8 @@ mod tests {
     use loma_core::command::Command;
     use loma_core::geometry::{Point, Shape};
     use loma_core::model::{
-        Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind,
+        Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind, Storey,
+        StoreyId,
     };
 
     fn add(d: &mut Document, kind: ObjectKind) -> ObjectId {
@@ -365,7 +382,14 @@ mod tests {
     fn the_floor_has_its_holes() {
         let mut b = crate::MeshBuilder::default();
         let hole = Shape::rect(Point::new(1500., 1250.), 1000., 500.);
-        crate::house::add_floor(&mut b, &Shape::rect(Point::ZERO, 4000., 3000.), &[hole]).unwrap();
+        crate::house::add_floor(
+            &mut b,
+            &Document::new("g", 0),
+            None,
+            &Shape::rect(Point::ZERO, 4000., 3000.),
+            &[hole],
+        )
+        .unwrap();
         let at = |i: u32| b.positions[i as usize];
         let area: f32 = b
             .indices
@@ -376,5 +400,227 @@ mod tests {
             })
             .sum();
         assert!((area - 11.5).abs() < 1e-3, "{area}");
+    }
+
+    /// Lowest and highest point (m).
+    fn span(m: &MeshData) -> (f32, f32) {
+        let ys = m.positions.iter().map(|p| p[1]);
+        (
+            ys.clone().fold(f32::MAX, f32::min),
+            ys.fold(f32::MIN, f32::max),
+        )
+    }
+
+    fn same_span(a: (f32, f32), b: (f32, f32)) -> bool {
+        (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4
+    }
+
+    fn wall(x: f64, height: f64) -> ObjectKind {
+        ObjectKind::Wall {
+            start: Point::new(x, 0.),
+            end: Point::new(x + 4000., 0.),
+            thickness: 200.,
+            height,
+        }
+    }
+
+    /// `ground` on the ground, `upstairs` on a first floor; ceilings 2.50 m.
+    fn stacked(ground: Vec<ObjectKind>, upstairs: Vec<ObjectKind>) -> Document {
+        let mut d = Document::new("g", 0);
+        ground.into_iter().for_each(|k| {
+            add(&mut d, k);
+        });
+        let id = StoreyId::new();
+        let storeys = vec![Storey {
+            id,
+            name: String::new(),
+            ceiling: 2500.,
+        }];
+        let ground_ceiling = Some(2500.);
+        d.apply(
+            Command::SetStoreys {
+                ground_ceiling,
+                storeys,
+            },
+            0,
+        )
+        .unwrap();
+        for k in upstairs {
+            let on = add(&mut d, k);
+            d.objects.iter_mut().find(|o| o.id == on).unwrap().storey = Some(id);
+        }
+        d
+    }
+
+    fn of(d: &Document, kind: SurfaceKind) -> Vec<MeshData> {
+        let all = build(d).meshes.into_iter();
+        all.filter(|m| m.kind == kind).collect()
+    }
+
+    #[test]
+    fn floors_stand_on_each_other() {
+        let sofa = loma_editor::catalog::furniture_def("sofa-3").unwrap();
+        let mut d = stacked(
+            vec![wall(0., 2500.)],
+            vec![wall(0., 2500.), sofa.kind_at(Point::new(2000., 2000.))],
+        );
+        let walls = of(&d, SurfaceKind::HouseWall);
+        assert!(same_span(span(&walls[0]), (0., 2.5)));
+        assert!(same_span(span(&walls[1]), (2.5, 5.3)));
+        assert!((span(&of(&d, SurfaceKind::Furniture)[0]).0 - 2.82).abs() < 1e-4);
+        // a window's sill is measured from its own floor
+        let (w, storey) = (d.objects[1].id, d.objects[1].storey);
+        let kind = OpeningKind::Window {
+            sill: 900.,
+            head: 2100.,
+        };
+        let on = loma_core::model::WallAnchor { wall: w, at: 2000. };
+        add(
+            &mut d,
+            ObjectKind::Opening {
+                on,
+                width: 1000.,
+                kind,
+            },
+        );
+        d.objects.last_mut().unwrap().storey = storey;
+        let ys: Vec<f32> = of(&d, SurfaceKind::HouseWall)[1]
+            .positions
+            .iter()
+            .filter(|p| p[0] > 1.6 && p[0] < 2.4 || (p[0] - 1.5).abs() < 1e-3)
+            .map(|p| p[1])
+            .collect();
+        for want in [2.5, 3.7, 4.9, 5.3] {
+            assert!(ys.iter().any(|y| (y - want).abs() < 1e-4), "{want}");
+        }
+    }
+
+    #[test]
+    fn a_door_upstairs_has_the_floor_under_it() {
+        let mut d = stacked(vec![], vec![wall(0., 2500.)]);
+        let (w, storey) = (d.objects[0].id, d.objects[0].storey);
+        let on = loma_core::model::WallAnchor { wall: w, at: 2000. };
+        let kind = OpeningKind::Door {
+            style: DoorStyle::Single,
+            height: 2100.,
+            flip_hinge: false,
+            flip_side: false,
+        };
+        add(
+            &mut d,
+            ObjectKind::Opening {
+                on,
+                width: 1000.,
+                kind,
+            },
+        );
+        d.objects.last_mut().unwrap().storey = storey;
+        // both faces: 4 × 2.8 m less a 1 × 2.1 m door
+        let faces = area_facing(&of(&d, SurfaceKind::HouseWall)[0], [0., 0., 1.]);
+        assert!((faces - 2. * (4. * 2.8 - 2.1)).abs() < 1e-3, "{faces}");
+    }
+
+    #[test]
+    fn an_upper_floor_is_a_slab() {
+        let room = |holes| ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            holes,
+            floor: FloorFinish::Wood,
+            height: 2500.,
+            seed: None,
+        };
+        let hole = Shape::rect(Point::new(1000., 1000.), 1000., 500.);
+        let d = stacked(vec![room(vec![])], vec![room(vec![hole])]);
+        let floors = of(&d, SurfaceKind::Floor);
+        assert!(same_span(span(&floors[0]), (0.02, 0.02)));
+        assert!(same_span(span(&floors[1]), (2.5, 2.82)));
+        // top and underside, both without the hole
+        let flat = area_facing(&floors[1], [0., 1., 0.]);
+        assert!((flat - 2. * 11.5).abs() < 1e-3, "{flat}");
+        // the edges outside (14 m) and round the hole (3 m), 0.32 m high
+        let sides = area_facing(&floors[1], [1., 0., 0.]) + area_facing(&floors[1], [0., 0., 1.]);
+        assert!((sides - 17. * 0.32).abs() < 1e-3, "{sides}");
+        // the hole's edges face into it
+        let m = &floors[1];
+        let at = (m.positions.iter().zip(&m.normals))
+            .find(|(p, n)| (p[0] - 1.).abs() < 1e-4 && n[0].abs() > 0.9)
+            .unwrap();
+        assert!(at.1[0] > 0.9, "{:?}", at.1);
+    }
+
+    #[test]
+    fn a_wall_never_passes_the_floor_above() {
+        let d = stacked(vec![wall(0., 4000.)], vec![wall(0., 4000.)]);
+        let walls = of(&d, SurfaceKind::HouseWall);
+        assert!(same_span(span(&walls[0]), (0., 2.5)));
+        assert!(
+            same_span(span(&walls[1]), (2.5, 6.8)),
+            "the top one is free"
+        );
+    }
+
+    #[test]
+    fn the_ground_floor_is_unchanged() {
+        let text = include_str!("../../loma-core/tests/fixtures/house_v4.loma.json");
+        let d = loma_core::io::from_json(text).unwrap();
+        let got: Vec<(SurfaceKind, usize, f64)> = build(&d)
+            .meshes
+            .iter()
+            .map(|m| {
+                let sum: f64 = (m.positions.iter().zip(&m.normals))
+                    .flat_map(|(p, n)| [p[0] + 2. * p[1] + 3. * p[2], n[0] + 5. * n[1] + 7. * n[2]])
+                    .map(f64::from)
+                    .sum();
+                (m.kind, m.positions.len(), (sum * 100.).round() / 100.)
+            })
+            .collect();
+        // as before there were floors
+        use SurfaceKind::{Floor, Ground, HouseWall};
+        let want = [
+            (Ground, 6, 82.68),
+            (HouseWall, 30, 252.13),
+            (HouseWall, 30, 454.01),
+            (HouseWall, 30, 502.47),
+            (HouseWall, 30, 309.39),
+            (HouseWall, 96, 1023.6),
+            (Floor, 6, 74.04),
+            (Floor, 6, 89.06),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn the_camera_sees_a_tall_house_whole() {
+        let mut d = stacked(vec![wall(0., 2500.)], vec![wall(0., 2500.)]);
+        let mut storeys = d.storeys.clone();
+        for _ in 0..2 {
+            storeys.push(Storey {
+                id: StoreyId::new(),
+                name: String::new(),
+                ceiling: 2500.,
+            });
+        }
+        let ground_ceiling = d.ground_ceiling;
+        let up = Command::SetStoreys {
+            ground_ceiling,
+            storeys,
+        };
+        d.apply(up, 0).unwrap();
+        let scene = build(&d);
+        let c = scene.camera.unwrap();
+        // the viewer looks 45 degrees high, 22.5 to each side of the middle
+        let (back, up) = (c.pitch.cos(), c.pitch.sin());
+        let top = 4.0 * 2.5 + 3.0 * 0.3;
+        for (x, y, z) in [
+            (0., top, -0.1),
+            (4., top, -0.1),
+            (0., 0., 0.1),
+            (4., top, 0.1),
+        ] {
+            let (x, y, z) = (x - c.target[0], y - c.target[1], z - c.target[2]);
+            let away = c.radius - (y * up + z * back);
+            let high = (y * back - z * up).hypot(x);
+            assert!(high < away * 22.5_f32.to_radians().tan(), "{x} {y} {z}");
+        }
     }
 }

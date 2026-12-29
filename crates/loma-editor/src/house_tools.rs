@@ -50,6 +50,12 @@ pub(crate) fn insert_walls(
     now_ms: i64,
 ) {
     let (layer, make) = house_layer(s);
+    // a house with floors has walls as high as the floor
+    let height = if s.doc().storeys.is_empty() {
+        height
+    } else {
+        s.doc().ceiling(s.floor())
+    };
     let back = closed.then(|| (points[points.len() - 1], points[0]));
     let walls: Vec<Object> = points
         .windows(2)
@@ -127,7 +133,7 @@ pub(crate) fn opening_tool(
     width: f64,
 ) {
     let at_point = |s: &EditorState, p: Point| {
-        place_on_wall(s.doc(), p, width).map(|on| ObjectKind::Opening { on, width, kind })
+        place_on_wall(&s.view(), p, width).map(|on| ObjectKind::Opening { on, width, kind })
     };
     match input {
         Input::Move(p, _) => {
@@ -154,10 +160,11 @@ pub(crate) fn opening_tool(
 /// Fill-room tool: a click inside walls makes a room that follows them.
 pub(crate) fn fill_tool(s: &mut EditorState, input: Input, now_ms: i64) {
     if let Input::Up(p, _) = input {
-        match space_at(s.doc(), p) {
+        let space = space_at(&s.view(), p);
+        match space {
             Some(space) => {
-                let id = room_in(s.doc(), &space).or_else(|| {
-                    let kind = room_kind(s.doc(), &space, Some(p));
+                let id = room_in(&s.view(), &space).or_else(|| {
+                    let kind = room_kind(&s.view(), s.floor(), &space, Some(p));
                     insert_house(s, kind, EN.kind_room, now_ms)
                 });
                 if let Some(id) = id {

@@ -2,6 +2,7 @@
 
 use loma_core::geometry::{EdgeEditError, Segment, SegmentKind, Shape};
 use loma_core::model::{Document, DoorStyle, FloorFinish, Object, ObjectKind, OpeningKind};
+use loma_core::query::floor_view;
 use loma_core::units::{UnitSystem, format_area, format_length, parse_length};
 
 use crate::objects::{kind_shape, with_shape};
@@ -404,7 +405,7 @@ pub fn flipped(object: &Object, side: bool) -> Object {
 
 /// True for a room that follows its walls but they no longer enclose it.
 pub fn room_open(doc: &Document, object: &Object) -> bool {
-    matches!(&object.kind, ObjectKind::Room { seed: Some(p), .. } if crate::rooms::space_at(doc, *p).is_none())
+    matches!(&object.kind, ObjectKind::Room { seed: Some(p), .. } if crate::rooms::space_at(&floor_view(doc, object.storey), *p).is_none())
 }
 
 #[cfg(test)]

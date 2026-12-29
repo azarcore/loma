@@ -435,12 +435,12 @@ pub async fn download_design(lib: Library, state: RwSignal<EditorState>) {
 pub async fn export_image(state: RwSignal<EditorState>, png: bool, style: PlanStyle) {
     let (name, bounds, north) = state.with_untracked(|s| {
         let b = s
-            .doc()
+            .view()
             .objects
             .iter()
             .map(|o| loma_editor::objects::object_bounds_in(s.doc(), &o.kind))
             .reduce(|a, b| a.union(b));
-        (s.doc().name.clone(), b, s.doc().north)
+        (s.plan_title(), b, s.doc().north)
     });
     let Some(bounds) = bounds else { return };
     let framed = bounds.inflate(1000.0, 1000.0);

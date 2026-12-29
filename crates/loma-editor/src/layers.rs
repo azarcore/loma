@@ -1,6 +1,8 @@
 //! Layers (which one new objects go on, adding, changing and deleting them)
 //! and stacking order of the selection.
 
+use std::collections::HashSet;
+
 use kurbo::Vec2;
 use loma_core::command::{Command, CommandError};
 use loma_core::model::{Layer, LayerId, Object, ObjectId};
@@ -155,16 +157,17 @@ impl EditorState {
     /// Move the selected (unlocked) objects in the stacking order, keeping
     /// their order among themselves, as one undo step.
     pub fn reorder_selection(&mut self, to: ZOrder, now_ms: i64) {
-        let doc = self.doc();
-        let current: Vec<ObjectId> = doc.objects.iter().map(|o| o.id).collect();
+        let view = self.view();
+        let doc = &*view;
+        let seen: Vec<ObjectId> = doc.objects.iter().map(|o| o.id).collect();
         let picked = |id: &ObjectId| {
             self.selection.contains(id) && doc.object(*id).is_some_and(|o| !o.locked)
         };
-        let mut target = current.clone();
+        let mut target = seen.clone();
         match to {
             ZOrder::Front | ZOrder::Back => {
                 let (sel, rest): (Vec<ObjectId>, Vec<ObjectId>) =
-                    current.iter().partition(|id| picked(id));
+                    seen.iter().partition(|id| picked(id));
                 target = if to == ZOrder::Front {
                     [rest, sel].concat()
                 } else {
@@ -186,6 +189,20 @@ impl EditorState {
                 }
             }
         }
+        // things on other floors keep their places
+        let current: Vec<ObjectId> = self.doc().objects.iter().map(|o| o.id).collect();
+        let shown: HashSet<ObjectId> = seen.into_iter().collect();
+        let mut next = target.into_iter();
+        let target: Vec<ObjectId> = (current.iter())
+            .map(|id| {
+                if shown.contains(id) {
+                    next.next().unwrap_or(*id)
+                } else {
+                    *id
+                }
+            })
+            .collect();
+        drop(view);
         let commands = reorder_commands(current, &target);
         if !commands.is_empty() {
             self.execute(Command::Batch { commands }, now_ms);

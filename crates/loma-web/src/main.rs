@@ -8,6 +8,7 @@ mod care;
 mod catalog;
 mod devices;
 mod files;
+mod floors;
 mod garden;
 mod hub;
 mod icons;
