@@ -1578,7 +1578,6 @@ button.title-card {
   grid-row: span 2;
   width: 38px;
   height: 38px;
-  filter: drop-shadow(2px 3px 2px rgba(27, 42, 18, 0.25));
 }
 
 .specimen-name {
@@ -1590,38 +1589,6 @@ button.title-card {
 .specimen-size {
   font-size: 11.5px;
   color: var(--muted);
-}
-
-.swatch {
-  --sw-fill: #9ebb8a;
-  --sw-edge: #546e46;
-}
-
-.swatch.cat-tree,
-.swatch.cat-fruit-tree { --sw-fill: #6ea456; --sw-edge: #2f5230; }
-.swatch.cat-shrub { --sw-fill: #8dbf68; --sw-edge: #3c6630; }
-.swatch.cat-perennial { --sw-fill: #b49ad0; --sw-edge: #6e5596; }
-.swatch.cat-annual { --sw-fill: #ee8e7a; --sw-edge: #b0503f; }
-.swatch.cat-grass { --sw-fill: #d8c97c; --sw-edge: #8e7f35; }
-.swatch.cat-climber { --sw-fill: #e09ac0; --sw-edge: #a45683; }
-.swatch.cat-vegetable { --sw-fill: #8cc063; --sw-edge: #4a7a2e; }
-.swatch.cat-herb { --sw-fill: #a7b9a0; --sw-edge: #5e7158; }
-
-.swatch-fill {
-  fill: var(--sw-fill);
-  stroke: var(--sw-edge);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-
-.swatch-marks {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.45);
-  stroke-width: 1.5;
-}
-
-.swatch-dot {
-  fill: var(--sw-edge);
 }
 
 /* ---------- inspector (right card) ---------- */
@@ -1649,71 +1616,60 @@ button.title-card {
   overflow: hidden;
 }
 
+/* what the thing looks like on the plan */
 .hero-plant {
-  background: radial-gradient(circle at 50% 120%, rgba(95, 155, 71, 0.25), transparent 60%),
-    linear-gradient(160deg, #eef6e8, #dcebd3);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .hero-plant {
-    background: radial-gradient(circle at 50% 120%, rgba(95, 155, 71, 0.3), transparent 60%),
-      linear-gradient(160deg, #26332a, #1c2620);
-  }
-}
-
-:root[data-theme="dark"] .hero-plant {
-  background: radial-gradient(circle at 50% 120%, rgba(95, 155, 71, 0.3), transparent 60%),
-    linear-gradient(160deg, #26332a, #1c2620);
+  background: var(--g-lawn);
 }
 
 .hero-plant .swatch {
   width: 104px;
   height: 104px;
-  filter: drop-shadow(8px 10px 6px rgba(27, 42, 18, 0.28));
 }
 
 .sample-lawn {
-  background: repeating-linear-gradient(-20deg, rgba(255, 255, 255, 0.12) 0 26px, transparent 26px 52px),
-    linear-gradient(135deg, #a2d070, #7db353);
+  background: var(--g-lawn);
 }
 
 .sample-bed {
-  background: radial-gradient(circle at 20% 30%, #4f3526 0 3px, transparent 4px) 0 0 / 22px 18px,
-    radial-gradient(circle at 70% 60%, #8a654b 0 3px, transparent 4px) 0 0 / 26px 20px, #6e4b35;
+  background: radial-gradient(circle at 20% 30%, var(--g-soil-dot) 0 1px, transparent 1.5px) 0 0 / 31px 27px,
+    radial-gradient(circle at 70% 60%, var(--g-soil-dot) 0 1px, transparent 1.5px) 0 0 / 37px 33px, var(--g-soil);
 }
 
 .sample-paving {
-  background: repeating-linear-gradient(0deg, #e2dbce 0 46px, #cbc2b2 46px 49px),
-    #e2dbce;
+  background: repeating-linear-gradient(0deg, transparent 0 43px, var(--g-joint) 43px 44px),
+    repeating-linear-gradient(90deg, transparent 0 65px, var(--g-joint) 65px 66px), var(--g-paving);
 }
 
 .sample-gravel {
-  background: radial-gradient(circle, #c9bea4 0 4px, transparent 5px) 0 0 / 16px 14px,
-    radial-gradient(circle, #d8ceb8 0 3px, transparent 4px) 7px 6px / 18px 16px, #e8e0cd;
+  background: radial-gradient(circle, var(--g-gravel-dot) 0 1.5px, transparent 2px) 0 0 / 19px 17px,
+    radial-gradient(circle, var(--g-gravel-dot) 0 1.5px, transparent 2px) 7px 6px / 23px 21px, var(--g-gravel);
 }
 
 .sample-water {
-  background: radial-gradient(circle at 45% 40%, #86cbe0, #4396b8 70%, #2c7495);
+  background: var(--g-water);
+  box-shadow: inset 0 0 0 9px var(--g-water), inset 0 0 0 10px var(--g-water-line);
 }
 
 .sample-structure {
-  background: repeating-linear-gradient(0deg, #a9784f 0 18px, #8a5f3e 18px 21px);
+  background: repeating-linear-gradient(0deg, transparent 0 21px, var(--g-joint) 21px 22px), var(--g-shed);
 }
 
 .sample-path {
-  background: linear-gradient(#efe4c9, #efe4c9) center / 100% 44% no-repeat, #d6c59f;
+  background: linear-gradient(var(--g-path), var(--g-path)) center / 100% 44% no-repeat, var(--g-lawn);
 }
 
 .sample-hedge {
-  background: radial-gradient(circle, #6fae5f 0 3px, transparent 4px) 0 0 / 18px 18px, #2f6a3a;
+  background: linear-gradient(var(--p-shrub), var(--p-shrub)) center / 100% 40% no-repeat, var(--g-lawn);
 }
 
 .sample-fence {
-  background: repeating-linear-gradient(90deg, #6e4b30 0 6px, #a37a52 6px 40px);
+  background: repeating-linear-gradient(90deg, var(--plan-ink) 0 6px, transparent 6px 44px) center / 100% 6px no-repeat,
+    linear-gradient(var(--plan-ink), var(--plan-ink)) center / 100% 1px no-repeat, var(--g-lawn);
 }
 
 .sample-wall {
-  background: repeating-linear-gradient(0deg, #bfb9ad 0 22px, #8d877b 22px 25px);
+  background: linear-gradient(var(--sample-wall), var(--sample-wall)) center / 100% 22% no-repeat, var(--g-lawn);
+  --sample-wall: color-mix(in srgb, var(--house-ink) 60%, var(--plot));
 }
 
 .sample-plot,

@@ -2,9 +2,6 @@
 //! fine lines. Plants are symbols by type, grounds are pale and quiet, the
 //! plot boundary is a property line. Everything here is world-space SVG (millimetres).
 
-use std::f64::consts::TAU;
-use std::fmt::Write as _;
-
 use leptos::prelude::*;
 use loma_core::geometry::Point;
 use loma_core::model::{Color, PlantCategory, PlantSymbol};
@@ -19,106 +16,6 @@ const DETAIL_PX: f64 = 12.0;
 
 fn css(c: Option<Color>) -> String {
     c.map(color_css).unwrap_or_else(|| "none".to_string())
-}
-
-fn polar(c: Point, r: f64, a: f64) -> Point {
-    Point::new(c.x + r * a.cos(), c.y + r * a.sin())
-}
-
-/// A deterministic small wobble so symbols look hand-drawn but stay stable.
-fn wobble(seed: f64, i: usize) -> f64 {
-    let x = ((seed * 0.000_37 + i as f64 * 12.9898).sin() * 43_758.545_3).fract();
-    x.abs()
-}
-
-/// Outline path of a plant canopy symbol.
-pub fn canopy_path(center: Point, r: f64, symbol: PlantSymbol) -> String {
-    let seed = center.x * 3.1 + center.y * 1.7;
-    let mut d = String::new();
-    match symbol {
-        PlantSymbol::Round | PlantSymbol::Leafy => {
-            // scalloped outline: lobes bulge outwards
-            let lobes = if symbol == PlantSymbol::Leafy { 7 } else { 11 };
-            let inner = if symbol == PlantSymbol::Leafy {
-                0.8
-            } else {
-                0.88
-            };
-            let start = wobble(seed, 0) * TAU;
-            for i in 0..=lobes {
-                let a = start + i as f64 / lobes as f64 * TAU;
-                let p = polar(center, r * inner, a);
-                if i == 0 {
-                    let _ = write!(d, "M{:.1} {:.1}", p.x, p.y);
-                } else {
-                    let mid = a - TAU / lobes as f64 / 2.0;
-                    let bulge = r * (1.06 + 0.06 * wobble(seed, i));
-                    let c = polar(center, bulge, mid);
-                    let _ = write!(d, " Q{:.1} {:.1} {:.1} {:.1}", c.x, c.y, p.x, p.y);
-                }
-            }
-            d.push('Z');
-        }
-        PlantSymbol::Spiky | PlantSymbol::Star => {
-            let points = if symbol == PlantSymbol::Star { 5 } else { 13 };
-            let inner = if symbol == PlantSymbol::Star {
-                0.45
-            } else {
-                0.55
-            };
-            let start = wobble(seed, 0) * TAU;
-            for i in 0..points * 2 {
-                let a = start + i as f64 / (points * 2) as f64 * TAU;
-                let rr = if i % 2 == 0 { r } else { r * inner };
-                let p = polar(center, rr, a);
-                let _ = write!(
-                    d,
-                    "{}{:.1} {:.1} ",
-                    if i == 0 { "M" } else { "L" },
-                    p.x,
-                    p.y
-                );
-            }
-            d.push('Z');
-        }
-        PlantSymbol::Conifer => {
-            let _ = write!(
-                d,
-                "M{:.1} {:.1} A{r:.1} {r:.1} 0 1 0 {:.1} {:.1} A{r:.1} {r:.1} 0 1 0 {:.1} {:.1}Z",
-                center.x + r,
-                center.y,
-                center.x - r,
-                center.y,
-                center.x + r,
-                center.y
-            );
-        }
-    }
-    d
-}
-
-/// Inner marks of a symbol: branch spokes for conifers and trees, veins for leafy plants.
-fn canopy_marks(center: Point, r: f64, symbol: PlantSymbol, category: PlantCategory) -> String {
-    let seed = center.x * 1.3 + center.y * 2.9;
-    let mut d = String::new();
-    let spokes = match (symbol, category) {
-        (PlantSymbol::Conifer, _) => 16,
-        (_, PlantCategory::Tree | PlantCategory::FruitTree) => 6,
-        (PlantSymbol::Leafy, _) => 3,
-        _ => 0,
-    };
-    let reach = if symbol == PlantSymbol::Conifer {
-        0.95
-    } else {
-        0.55
-    };
-    let start = wobble(seed, 1) * TAU;
-    for i in 0..spokes {
-        let a = start + i as f64 / spokes as f64 * TAU;
-        let p = polar(center, r * reach, a);
-        let _ = write!(d, "M{:.1} {:.1}L{:.1} {:.1}", center.x, center.y, p.x, p.y);
-    }
-    d
 }
 
 /// The ground patterns shared by the plan (world millimetres).
@@ -306,16 +203,6 @@ pub fn item_view(it: RenderItem, mm_per_px: f64) -> AnyView {
     }
     let highlight = highlight_view(&it.shape, mm_per_px, "selection");
     view! { <g>{main}{highlight}</g> }.into_any()
-}
-
-fn symbol_class(s: PlantSymbol) -> &'static str {
-    match s {
-        PlantSymbol::Round => "sym-round",
-        PlantSymbol::Leafy => "sym-leafy",
-        PlantSymbol::Spiky => "sym-spiky",
-        PlantSymbol::Star => "sym-star",
-        PlantSymbol::Conifer => "sym-conifer",
-    }
 }
 
 /// The classes that colour a plant's symbol.
@@ -535,22 +422,19 @@ fn guide_view(g: loma_editor::guides::GuideLine, mm_per_px: f64) -> AnyView {
     .into_any()
 }
 
-/// Small stand-alone plant symbol for the picker (viewBox centred on 0,0).
-pub fn plant_swatch(symbol: PlantSymbol, category: PlantCategory) -> impl IntoView {
-    let r = 40.0;
-    let c = Point::ZERO;
-    let outline = canopy_path(c, r, symbol);
-    let marks = canopy_marks(c, r, symbol, category);
-    let class = format!(
-        "swatch {} cat-{}",
-        symbol_class(symbol),
-        category_key(category)
-    );
+/// A plant's symbol on its own, for the catalog and the properties card:
+/// drawn exactly as on the plan.
+pub fn plant_swatch(
+    symbol: PlantSymbol,
+    category: PlantCategory,
+    flower: Option<Color>,
+) -> impl IntoView {
+    // as a plant 400 mm across, so its flowers have the plan's proportions
+    let art = plant_art(Point::ZERO, 200.0, symbol, category);
+    let class = format!("swatch {}", plant_class(symbol, category));
     view! {
-        <svg viewBox="-48 -48 96 96" class=class aria-hidden="true">
-            <path d=outline class="swatch-fill" />
-            <path d=marks class="swatch-marks" />
-            <circle cx="0" cy="0" r="3" class="swatch-dot" />
+        <svg viewBox="-240 -240 480 480" class=class aria-hidden="true">
+            {plant_body(art, flower, true)}
         </svg>
     }
 }

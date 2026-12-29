@@ -4,7 +4,8 @@ use leptos::prelude::*;
 use loma_core::model::{PlantCategory, PlantDef, PlantSymbol};
 use loma_core::units::format_length;
 use loma_editor::catalog::{
-    EntryKind, FeatureId, Group, HouseTool, builtin_plants, catalog_with, feature_tool, house_tool,
+    EntryKind, FeatureId, Group, HouseTool, builtin_plants, catalog_with, feature_tool,
+    flower_colour, house_tool,
 };
 use loma_editor::custom_plants::{FormError, PlantForm, form_from_plant, plant_from_form};
 use loma_editor::search::{recent_entries, remember, search};
@@ -409,7 +410,7 @@ pub fn CatalogPanel() -> impl IntoView {
                 let button = view! {
                     <button class="specimen" aria-pressed=selected title=title class:highlight=is_hl
                         on:click=move |_| pick(i)>
-                        {plant_swatch(p.symbol, p.category)}
+                        {plant_swatch(p.symbol, p.category, flower_colour(Some(&p.id), p.category))}
                         <span class="specimen-name">{p.name.clone()}{mine}</span>
                         <span class="specimen-size">{size}</span>
                     </button>
@@ -589,7 +590,7 @@ pub fn CatalogPanel() -> impl IntoView {
                 view! {
                     <button type="button" class="symbol-choice" aria-pressed=chosen
                         on:click=move |_| editing.update(|x| if let Some(x) = x { x.form.symbol = sym; })>
-                        {plant_swatch(sym, category)}
+                        {plant_swatch(sym, category, flower_colour(None, category))}
                     </button>
                 }
             })
