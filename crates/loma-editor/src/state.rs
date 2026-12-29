@@ -87,6 +87,9 @@ pub(crate) enum Gesture {
     Poly {
         points: Vec<Point>,
         pressed: Option<Point>,
+        /// Where and when a click placed a typed size: the second click of a
+        /// double-click there adds nothing.
+        typed_click: Option<(Point, i64)>,
     },
     /// Set-scale tool: up to two points clicked on the traced photo (world mm).
     Scale {
@@ -128,6 +131,13 @@ pub struct EditorState {
     pub(crate) tool: ToolKind,
     pub(crate) gesture: Gesture,
     pub(crate) preview: Preview,
+    /// Where the pointer last was while drawing (world mm, unsnapped). None
+    /// after a click, until it moves: a finger has no direction then.
+    pub(crate) aim: Option<(Point, Modifiers)>,
+    /// The size box: what is typed, while it is open.
+    pub(crate) size: Option<crate::sizing::SizeEntry>,
+    /// What the pointer gives now, for the box's empty fields.
+    pub(crate) live_size: Option<(String, String)>,
     /// Point editing of one object, if active.
     pub(crate) node: Option<crate::handles::NodeEdit>,
     /// The layer the person chose for new objects.
@@ -156,6 +166,9 @@ impl EditorState {
             tool: ToolKind::Select,
             gesture: Gesture::Idle,
             preview: Preview::default(),
+            aim: None,
+            size: None,
+            live_size: None,
             node: None,
             active: None,
             changes: 0,
@@ -267,6 +280,9 @@ impl EditorState {
     /// finished first (if it has enough points), not thrown away.
     pub fn switch_tool(&mut self, tool: ToolKind, now_ms: i64) {
         if self.points_placed() > 0 {
+            if self.checked_size().is_none() {
+                self.size = None; // a wrong size must not lose the rest
+            }
             self.handle(Input::Key(Key::Enter, Modifiers::default()), now_ms);
         }
         self.set_tool(tool);
@@ -290,6 +306,9 @@ impl EditorState {
     pub(crate) fn cancel_gesture(&mut self) {
         self.gesture = Gesture::Idle;
         self.preview = Preview::default();
+        self.aim = None;
+        self.size = None;
+        self.live_size = None;
     }
 
     pub fn handle(&mut self, input: Input, now_ms: i64) {
@@ -338,8 +357,12 @@ impl EditorState {
         if let Gesture::Poly { points, .. } = &mut self.gesture
             && points.pop().is_some()
         {
+            self.size = None;
             self.preview.shapes.clear();
             self.preview.dims.clear();
+            if self.points_placed() > 0 {
+                crate::draw::refresh(self);
+            }
             return true;
         }
         // half-placed dimension or measurement: undo drops that point
