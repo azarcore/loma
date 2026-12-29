@@ -152,6 +152,8 @@ app itself stays quick to load.
 </tr>
 </table>
 
+<img src="docs/screenshots/black-line.png" alt="A cottage garden as a black-line plan, with plant codes and the plant key below it" />
+
 ### Look after every plant
 
 <p><img src="docs/screenshots/garden-mode.png" alt="Garden mode: the This week list on the left and a shrub rose's card on the right" /></p>
