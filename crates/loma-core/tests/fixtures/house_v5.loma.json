@@ -1,0 +1,429 @@
+{
+  "background": null,
+  "created": 0,
+  "custom_plants": [],
+  "id": "1ae22c4c-1030-414b-ae01-02eef1553735",
+  "layers": [
+    {
+      "id": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "name": "Garden",
+      "visible": true
+    }
+  ],
+  "modified": 0,
+  "name": "A house with a first floor",
+  "objects": [
+    {
+      "id": "4b0e1fe9-29cc-4e5c-87f7-84e2ddf1233d",
+      "kind": {
+        "end": {
+          "x": 5000.0,
+          "y": 0.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "thickness": 300.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      }
+    },
+    {
+      "id": "664b383a-f59e-45a1-b4b1-19a7dd441d06",
+      "kind": {
+        "end": {
+          "x": 5600.0,
+          "y": 4000.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 5000.0,
+          "y": 0.0
+        },
+        "thickness": 300.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      }
+    },
+    {
+      "id": "0e562a7b-fe35-4e62-ac7c-7bc1feb99f6b",
+      "kind": {
+        "end": {
+          "x": 0.0,
+          "y": 4000.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 5600.0,
+          "y": 4000.0
+        },
+        "thickness": 300.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      }
+    },
+    {
+      "id": "e103a3ed-9fef-435a-9acc-6494899b7cc0",
+      "kind": {
+        "end": {
+          "x": 0.0,
+          "y": 10.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 0.0,
+          "y": 4000.0
+        },
+        "thickness": 300.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      }
+    },
+    {
+      "id": "38ba07cc-cba0-41ca-8e41-4ecea972510a",
+      "kind": {
+        "end": {
+          "x": 2500.0,
+          "y": 4000.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 2500.0,
+          "y": 0.0
+        },
+        "thickness": 100.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      }
+    },
+    {
+      "id": "616bfcee-4258-45d0-9543-fe2e89fa4cee",
+      "kind": {
+        "kind": {
+          "flip_hinge": false,
+          "flip_side": false,
+          "height": 2100.0,
+          "style": "single",
+          "type": "door"
+        },
+        "on": {
+          "at": 1000.0,
+          "wall": "38ba07cc-cba0-41ca-8e41-4ecea972510a"
+        },
+        "type": "opening",
+        "width": 800.0
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      }
+    },
+    {
+      "id": "79fc82be-483b-4c6f-91e9-ea59281f9fbe",
+      "kind": {
+        "floor": "tile",
+        "height": 2500.0,
+        "seed": {
+          "x": 1000.0,
+          "y": 2000.0
+        },
+        "shape": {
+          "closed": true,
+          "hint": null,
+          "segments": [
+            {
+              "to": {
+                "x": 150.0,
+                "y": 3850.0
+              },
+              "type": "line"
+            },
+            {
+              "to": {
+                "x": 2450.0,
+                "y": 3850.0
+              },
+              "type": "line"
+            },
+            {
+              "to": {
+                "x": 2450.0,
+                "y": 150.0
+              },
+              "type": "line"
+            }
+          ],
+          "start": {
+            "x": 150.0,
+            "y": 150.0
+          }
+        },
+        "type": "room"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "Kitchen",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      }
+    },
+    {
+      "id": "286a5b2c-20c6-4e6f-84b2-12a46a64f3eb",
+      "kind": {
+        "floor": "wood",
+        "height": 2500.0,
+        "seed": {
+          "x": 4000.0,
+          "y": 2000.0
+        },
+        "shape": {
+          "closed": true,
+          "hint": null,
+          "segments": [
+            {
+              "to": {
+                "x": 2550.0,
+                "y": 3850.0
+              },
+              "type": "line"
+            },
+            {
+              "to": {
+                "x": 5425.821886878825,
+                "y": 3850.0
+              },
+              "type": "line"
+            },
+            {
+              "to": {
+                "x": 4870.821886878825,
+                "y": 150.0
+              },
+              "type": "line"
+            }
+          ],
+          "start": {
+            "x": 2550.0,
+            "y": 150.0
+          }
+        },
+        "type": "room"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "Dining",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      }
+    },
+    {
+      "id": "f6430673-0fe5-5094-8d75-a417719380c1",
+      "kind": {
+        "end": {
+          "x": 5000.0,
+          "y": 0.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "thickness": 300.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      },
+      "storey": "73c855f1-b888-5588-adef-f3bb0a4428f7"
+    },
+    {
+      "id": "7692aa92-571d-5014-b45a-64d2210fd337",
+      "kind": {
+        "end": {
+          "x": 5600.0,
+          "y": 4000.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 5000.0,
+          "y": 0.0
+        },
+        "thickness": 300.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      },
+      "storey": "73c855f1-b888-5588-adef-f3bb0a4428f7"
+    },
+    {
+      "id": "25b2aea4-4b07-5658-8b05-1ee6d573cb56",
+      "kind": {
+        "end": {
+          "x": 0.0,
+          "y": 4000.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 5600.0,
+          "y": 4000.0
+        },
+        "thickness": 300.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      },
+      "storey": "73c855f1-b888-5588-adef-f3bb0a4428f7"
+    },
+    {
+      "id": "0f2c6532-095e-5417-92d3-ec49c402924f",
+      "kind": {
+        "end": {
+          "x": 0.0,
+          "y": 10.0
+        },
+        "height": 2500.0,
+        "start": {
+          "x": 0.0,
+          "y": 4000.0
+        },
+        "thickness": 300.0,
+        "type": "wall"
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      },
+      "storey": "73c855f1-b888-5588-adef-f3bb0a4428f7"
+    },
+    {
+      "id": "0d3d2c45-0186-534b-92cd-bc8f08765ea5",
+      "kind": {
+        "kind": {
+          "flip_hinge": false,
+          "flip_side": false,
+          "height": 2100.0,
+          "style": "single",
+          "type": "door"
+        },
+        "on": {
+          "wall": "f6430673-0fe5-5094-8d75-a417719380c1",
+          "at": 2000.0
+        },
+        "type": "opening",
+        "width": 800.0
+      },
+      "layer": "d56b3530-8be7-407a-95e6-fe1994eff70f",
+      "locked": false,
+      "modified": 0,
+      "name": "x",
+      "revision": 1,
+      "style": {
+        "fill": null,
+        "material": null,
+        "stroke": null
+      },
+      "storey": "73c855f1-b888-5588-adef-f3bb0a4428f7"
+    }
+  ],
+  "schema_version": 5,
+  "tombstones": [],
+  "units": "metric",
+  "storeys": [
+    {
+      "id": "73c855f1-b888-5588-adef-f3bb0a4428f7",
+      "ceiling": 2400.0
+    }
+  ],
+  "ground_ceiling": 2500.0
+}

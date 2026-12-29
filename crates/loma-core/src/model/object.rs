@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::{LayerId, ObjectId, PlantCategory, PlantSymbol};
+use super::{LayerId, ObjectId, PlantCategory, PlantSymbol, StoreyId};
 use crate::geometry::{Point, Shape};
 
 /// RGBA colour.
@@ -210,6 +210,9 @@ pub struct Object {
     pub kind: ObjectKind,
     pub style: Style,
     pub layer: LayerId,
+    /// The floor it is on; None: the ground (or the garden).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storey: Option<StoreyId>,
     pub locked: bool,
     pub revision: u64,
     /// Unix epoch milliseconds of the last change.
@@ -321,6 +324,7 @@ impl Object {
             kind,
             style: Style::default(),
             layer,
+            storey: None,
             locked: false,
             revision: 0,
             modified: 0,

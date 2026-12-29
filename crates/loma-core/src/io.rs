@@ -6,12 +6,15 @@ use serde_json::Value;
 use crate::model::{Document, PlantDef};
 
 /// Version of the JSON save format written by this build.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 /// The oldest version that can hold `doc`, so older apps still open files
-/// that don't use newer things: 1 for a garden, 3 with sensors, 4 with a house.
+/// that don't use newer things: 1 for a garden, 3 with sensors, 4 with a house, 5 when it
+/// has floors above the ground.
 fn needed_version(doc: &Document) -> u32 {
-    if doc.has_house() {
+    if !doc.storeys.is_empty() {
+        5
+    } else if doc.has_house() {
         4
     } else if doc.has_sensors() {
         3
@@ -178,6 +181,8 @@ const MIGRATIONS: &[Migration] = &[
     Ok, // 2 → 3: sensors added; nothing in a version 2 file changes
     Ok, // 3 → 4: one wall per straight piece
     crate::upgrade::walls_to_pieces,
+    // 4 → 5: floors above the ground added; nothing in a version 4 file changes
+    Ok,
 ];
 
 fn migrate(mut value: Value, from: u32) -> Result<Value, LoadError> {
