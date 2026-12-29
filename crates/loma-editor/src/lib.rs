@@ -126,6 +126,7 @@ pub mod list;
 pub mod objects;
 pub mod part;
 pub mod plan_labels;
+pub mod plant_key;
 pub mod print;
 pub mod reminders;
 pub mod search;
