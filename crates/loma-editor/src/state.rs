@@ -104,6 +104,11 @@ pub(crate) enum Gesture {
     TwoPoints {
         points: Vec<Point>,
     },
+    /// Stairs tool: where they start, and where the pointer went down.
+    Stairs {
+        foot: Point,
+        press: Point,
+    },
     /// Dragging a handle of the selected object. `at` is where the handle was,
     /// `press` where the pointer went down; `result` is the reshaped object so far.
     Handle {
@@ -1274,6 +1279,18 @@ impl EditorState {
                         plot,
                         self.doc().units,
                     ));
+                }
+                let mut snapped = snapped;
+                if let ([_], [o]) = (self.selection.as_slice(), &self.unlocked_selection()[..])
+                    && matches!(o.kind, ObjectKind::Stairs { .. })
+                {
+                    let by = self.flush(&self.moved_kind(o, delta), m);
+                    if by.hypot() > 1e-6 {
+                        // against a wall wins over everything else
+                        delta += by;
+                        guides.clear();
+                        snapped.kind = SnapKind::None;
+                    }
                 }
                 self.preview = Preview {
                     guides,

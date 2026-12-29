@@ -191,9 +191,9 @@ pub fn stair_plan(kind: &ObjectKind, climb: f64) -> Option<StairPlan> {
     })
 }
 
-/// Bring the numbers of stairs from outside (a file) into range. True if any
+/// Bring the numbers of stairs from outside (a file, a person) into range. True if any
 /// changed.
-pub(crate) fn mend_stairs(kind: &mut ObjectKind) -> bool {
+pub fn mend_stairs(kind: &mut ObjectKind) -> bool {
     let before = kind.clone();
     if let ObjectKind::Stairs {
         rotation,

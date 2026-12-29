@@ -206,6 +206,12 @@ impl EditorState {
             let offset = self.viewport.px_to_mm(ROTATE_OFFSET_PX);
             return crate::house_tools::furniture_handles(&o.kind, offset);
         }
+        if let Some(plan) = loma_core::query::stairs_of(self.doc(), o) {
+            let offset = self.viewport.px_to_mm(ROTATE_OFFSET_PX);
+            return crate::stairs::stair_handle(&o.kind, &plan, offset)
+                .into_iter()
+                .collect();
+        }
         let Some(shape) = kind_shape(&o.kind) else {
             return Vec::new();
         };
@@ -289,6 +295,10 @@ impl EditorState {
             let new =
                 crate::house_tools::reshape_furniture(&o.kind, kind, at, point, m.shift, min)?;
             return Some((new, snap));
+        }
+        if matches!(o.kind, ObjectKind::Stairs { .. }) {
+            let new = crate::stairs::turned(&o.kind, at, target, m.shift);
+            return new.is_finite().then_some((new, None));
         }
         let shape: &Shape = kind_shape(&o.kind)?;
         let (new, snap) = match kind {

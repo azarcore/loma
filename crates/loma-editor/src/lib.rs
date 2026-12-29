@@ -135,6 +135,7 @@ pub mod rooms;
 pub mod search;
 pub mod sensors;
 pub mod sizing;
+pub mod stairs;
 pub mod state;
 pub mod sunmap;
 pub mod symbols;

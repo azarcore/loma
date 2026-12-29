@@ -31,6 +31,9 @@ fn field_label(f: Field) -> &'static str {
         Field::Sill => EN.field_sill,
         Field::Head => EN.field_head,
         Field::Rotation => EN.field_rotation,
+        Field::Going => EN.field_going,
+        Field::Steps => EN.field_steps,
+        Field::TurnAfter => EN.field_turn_after,
     }
 }
 

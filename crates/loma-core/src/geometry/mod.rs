@@ -10,9 +10,8 @@ pub use edit::{EdgeEditError, SegmentKind};
 pub use kurbo::Point;
 pub use shape::{PrimitiveHint, Segment, Shape};
 pub use spaces::{Space, spaces};
-pub(crate) use stairs::mend_stairs;
 pub use stairs::{
     GOING_MAX, GOING_MIN, STAIR_GOING, STAIR_WIDTH, STAIR_WIDTH_MAX, STAIR_WIDTH_MIN, STEPS_MAX,
-    StairPlan, Tread, fewest_steps, stair_plan,
+    StairPlan, Tread, fewest_steps, mend_stairs, stair_plan,
 };
 pub use walls::{WallLine, WallOutline, connected_run, wall_corners, wall_outlines, wall_tees};

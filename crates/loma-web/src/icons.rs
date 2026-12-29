@@ -7,6 +7,7 @@ use loma_editor::tool_list::ToolId;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Select,
+    Stairs,
     Fence,
     Wall,
     Hedge,
@@ -96,6 +97,7 @@ fn body(icon: Icon) -> AnyView {
         Icon::Room => view! { <path d="M11.5 17H17V3H3v14h4.5" /> }.into_any(),
         Icon::FillRoom => view! { <path d="M3 3h14v14H3zM3 10l7-7M3 17L17 3M10 17l7-7" /> }.into_any(),
         Icon::InteriorWall => view! { <path d="M3 3h14v14H3zM10 3v8.5" /> }.into_any(),
+        Icon::Stairs => view! { <path d="M3 17h14V4h-3.5v3.25H10v3.25H6.5v3.25H3z" /> }.into_any(),
         Icon::Sofa => view! { <path d="M5 9V6.5A1.5 1.5 0 0 1 6.5 5h7A1.5 1.5 0 0 1 15 6.5V9M3 9h2.5v3.5h9V9H17v6.5H3z" /> }.into_any(),
         Icon::Calendar => view! { <path d="M3.5 5h13v12h-13zM3.5 8.5h13M7 3v3.5M13 3v3.5M7 12h2M11 12h2" /> }.into_any(),
         Icon::Bottle => view! { <path d="M8 3h4M8.5 3v3.5L6 9.5V17h8V9.5l-2.5-3V3M6 12h8" /> }.into_any(),
@@ -176,6 +178,7 @@ pub fn tool_icon(id: ToolId) -> AnyView {
         ToolId::Window => Icon::Window,
         ToolId::Room => Icon::Room,
         ToolId::FillRoom => Icon::FillRoom,
+        ToolId::Stairs => Icon::Stairs,
         ToolId::Furniture => Icon::Sofa,
         _ => Icon::Select,
     };
