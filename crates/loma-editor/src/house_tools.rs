@@ -1001,4 +1001,171 @@ mod tests {
             "the same side of the copy"
         );
     }
+
+    /// The house with a 100 wall from `a` to `b`.
+    fn with_inner(a: (f64, f64), b: (f64, f64)) -> crate::state::EditorState {
+        let mut k = outer();
+        k.push(wall(a, b, 100.));
+        house_state(k)
+    }
+
+    fn near(a: (f64, f64), b: (f64, f64)) -> bool {
+        (a.0 - b.0).abs() < 0.01 && (a.1 - b.1).abs() < 0.01
+    }
+
+    #[test]
+    fn an_inner_wall_follows_the_outer_wall() {
+        // one end on the centreline, one at the face
+        let mut s = with_inner((2500., 0.), (2500., 3850.));
+        s.set_tool(house_tool(HouseTool::Door));
+        click(&mut s, Point::new(2500., 2000.), NO);
+        s.set_tool(house_tool(HouseTool::FillRoom));
+        click(&mut s, Point::new(1000., 2000.), NO);
+        click(&mut s, Point::new(4000., 2000.), NO);
+        s.set_tool(ToolKind::Select);
+        s.selection.clear();
+        let door = |s: &crate::state::EditorState| {
+            let k = kinds(s, |k| matches!(k, ObjectKind::Opening { .. }))[0];
+            loma_core::query::opening_span(s.doc(), k).unwrap().a
+        };
+        let was = door(&s);
+        for (from, to, ends) in [
+            // up, and down: longer and shorter
+            (
+                (1000., 0.),
+                (1000., -1000.),
+                ((2500., -1000.), (2500., 3850.)),
+            ),
+            (
+                (1000., 0.),
+                (1000., 1000.),
+                ((2500., 1000.), (2500., 3850.)),
+            ),
+            // the end at a face stays at the face
+            (
+                (1000., 4000.),
+                (1000., 5000.),
+                ((2500., 0.), (2500., 4850.)),
+            ),
+        ] {
+            drag(
+                &mut s,
+                Point::new(from.0, from.1),
+                Point::new(to.0, to.1),
+                ALT,
+            );
+            let got = wall_ends(&s)[4];
+            assert!(near(got.0, ends.0) && near(got.1, ends.1), "{got:?}");
+            assert!(door(&s).distance(was) < 0.01, "the door stays put");
+            let grown = 3700. + (to.1 - from.1) * if from.1 == 0. { -1. } else { 1. };
+            for k in kinds(&s, |k| matches!(k, ObjectKind::Room { .. })) {
+                let a = crate::house::room_space(k).unwrap().area();
+                assert!((a - 2300. * grown).abs() < 100., "{a}");
+            }
+            assert!(s.undo(3), "one step");
+            assert_eq!(wall_ends(&s)[4], ((2500., 0.), (2500., 3850.)));
+            s.selection.clear();
+        }
+    }
+
+    #[test]
+    fn a_slanted_inner_wall_keeps_its_direction() {
+        let mut s = with_inner((2000., 0.), (3000., 4000.));
+        drag(
+            &mut s,
+            Point::new(1000., 0.),
+            Point::new(1000., -1000.),
+            ALT,
+        );
+        let got = wall_ends(&s)[4];
+        assert!(
+            near(got.0, (1750., -1000.)) && near(got.1, (3000., 4000.)),
+            "{got:?}"
+        );
+    }
+
+    #[test]
+    fn an_inner_wall_stays_when_it_cant_follow() {
+        // it would be left with under 10 cm
+        let mut s = with_inner((2500., 0.), (2500., 1000.));
+        drag(&mut s, Point::new(1000., 0.), Point::new(1000., 950.), ALT);
+        assert_eq!(wall_ends(&s)[4], ((2500., 0.), (2500., 1000.)));
+        // its line misses the wall's new place
+        let mut s = house_state(vec![
+            wall((0., 0.), (5000., 0.), 300.),
+            wall((4500., 0.), (4500., 3000.), 100.),
+        ]);
+        s.selection = vec![s.doc().objects[0].id];
+        drag(
+            &mut s,
+            Point::new(1000., 0.),
+            Point::new(-1000., -500.),
+            ALT,
+        );
+        assert_eq!(wall_ends(&s)[1], ((4500., 0.), (4500., 3000.)));
+        // the wall turned nearly along it
+        let mut s = house_state(vec![
+            wall((0., 0.), (5000., 0.), 300.),
+            wall((200., 0.), (200., 3000.), 100.),
+        ]);
+        s.selection = vec![s.doc().objects[0].id];
+        drag(&mut s, Point::new(5000., 0.), Point::new(400., 5000.), ALT);
+        assert_eq!(wall_ends(&s)[0], ((0., 0.), (400., 5000.)));
+        assert_eq!(wall_ends(&s)[1], ((200., 0.), (200., 3000.)));
+    }
+
+    #[test]
+    fn a_locked_inner_wall_stays() {
+        let mut s = with_inner((2500., 0.), (2500., 4000.));
+        let mut n = s.doc().objects[4].clone();
+        n.locked = true;
+        s.replace_object(n, 1).unwrap();
+        drag(
+            &mut s,
+            Point::new(1000., 0.),
+            Point::new(1000., -1000.),
+            ALT,
+        );
+        assert_eq!(wall_ends(&s)[4], ((2500., 0.), (2500., 4000.)));
+    }
+
+    #[test]
+    fn walls_meeting_on_a_moved_wall_stay_together() {
+        // two slanted walls ending in one spot on the top wall
+        let mut k = outer();
+        k.push(wall((2500., 0.), (1500., 4000.), 100.));
+        k.push(wall((2500., 0.), (3500., 4000.), 100.));
+        let mut s = house_state(k);
+        drag(
+            &mut s,
+            Point::new(1000., 0.),
+            Point::new(1000., -1000.),
+            ALT,
+        );
+        let e = wall_ends(&s);
+        assert!(
+            near(e[4].0, e[5].0) && (e[4].0.1 + 1000.).abs() < 0.01,
+            "{e:?}"
+        );
+    }
+
+    #[test]
+    fn the_preview_shows_what_the_drop_gives() {
+        let mut s = with_inner((2500., 0.), (2500., 4000.));
+        let (from, to) = (Point::new(1000., 0.), Point::new(1000., -1000.));
+        s.handle(Input::Down(from, ALT), 1);
+        s.handle(Input::Move(from.midpoint(to), ALT), 1);
+        s.handle(Input::Move(to, ALT), 1);
+        let shown = s.preview.shapes.clone();
+        s.handle(Input::Up(to, ALT), 1);
+        let inner = crate::render::outline(
+            &s.doc()
+                .objects
+                .iter()
+                .rfind(|o| matches!(o.kind, ObjectKind::Wall { .. }))
+                .unwrap()
+                .kind,
+        );
+        assert!(shown.contains(&inner), "{shown:?} lacks {inner:?}");
+    }
 }

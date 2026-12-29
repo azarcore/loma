@@ -193,22 +193,19 @@ pub fn follow_ups(before: &Document, after: &Document) -> Vec<Command> {
     }
     let mut out = Vec::new();
     for o in &after.objects {
-        match &o.kind {
-            ObjectKind::Opening { on, width, .. } => {
-                let fit = wall_frame(after, on.wall).and_then(|w| clamp_at(w.len, on.at, *width));
-                match fit {
-                    None => out.push(Command::Delete { id: o.id }),
-                    Some(new_at) if new_at != on.at => {
-                        let mut moved = o.clone();
-                        if let ObjectKind::Opening { on, .. } = &mut moved.kind {
-                            on.at = new_at;
-                        }
-                        out.push(Command::Replace { object: moved });
-                    }
-                    Some(_) => {}
+        let ObjectKind::Opening { on, width, .. } = &o.kind else {
+            continue;
+        };
+        match wall_frame(after, on.wall).and_then(|w| clamp_at(w.len, on.at, *width)) {
+            None => out.push(Command::Delete { id: o.id }),
+            Some(new_at) if new_at != on.at => {
+                let mut moved = o.clone();
+                if let ObjectKind::Opening { on, .. } = &mut moved.kind {
+                    on.at = new_at;
                 }
+                out.push(Command::Replace { object: moved });
             }
-            _ => {}
+            Some(_) => {}
         }
     }
     out

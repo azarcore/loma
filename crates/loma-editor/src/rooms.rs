@@ -54,6 +54,14 @@ fn shifted(s: &Space, d: Vec2) -> Space {
     }
 }
 
+/// A room that follows its walls: where its floor was, and the spaces now
+/// sharing it, most first.
+struct Follower<'a> {
+    room: &'a Object,
+    floor: Space,
+    wants: Vec<(usize, f64)>,
+}
+
 /// How far each wall that moved without turning or stretching went, once each.
 fn wall_steps(before: &Document, after: &Document) -> Vec<Vec2> {
     let ends = |d: &Document| -> HashMap<ObjectId, (Point, Point)> {
@@ -131,7 +139,7 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
         .collect();
 
     // where each room that follows its walls had its floor
-    let mut floors: Vec<(&Object, Space, Vec<(usize, f64)>)> = after
+    let mut floors: Vec<Follower> = after
         .objects
         .iter()
         .filter(|o| matches!(o.kind, ObjectKind::Room { seed: Some(_), .. }))
@@ -141,22 +149,26 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
             let home = shared(&was, &floor).first().copied().filter(|_| unmoved);
             let floor = shifted(&floor, home.map_or(Vec2::ZERO, |(i, _)| went[i]));
             let wants = shared(&now, &floor);
-            Some((o, floor, wants))
+            Some(Follower {
+                room: o,
+                floor,
+                wants,
+            })
         })
         .collect();
     // locked rooms choose first, then those with most floor to keep
     floors.sort_by(|a, b| {
-        let most = |w: &[(usize, f64)]| w.first().map_or(0.0, |w| w.1);
-        (b.0.locked.cmp(&a.0.locked))
-            .then(most(&b.2).total_cmp(&most(&a.2)))
-            .then(a.0.id.cmp(&b.0.id))
+        let most = |f: &Follower| f.wants.first().map_or(0.0, |w| w.1);
+        (b.room.locked.cmp(&a.room.locked))
+            .then(most(b).total_cmp(&most(a)))
+            .then(a.room.id.cmp(&b.room.id))
     });
     // spaces left empty before stay so: they choose last
     let moved: Vec<Space> = was.iter().zip(&went).map(|(s, d)| shifted(s, *d)).collect();
     let empty = (was.iter().zip(&moved))
         .filter(|(old, _)| room_in(before, old).is_none())
         .map(|(_, new)| shared(&now, new));
-    let wants: Vec<Vec<usize>> = (floors.iter().map(|f| f.2.clone()))
+    let wants: Vec<Vec<usize>> = (floors.iter().map(|f| f.wants.clone()))
         .chain(empty)
         .map(|w| w.into_iter().map(|(space, _)| space).collect())
         .collect();
@@ -174,7 +186,7 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
             // an empty space's own claim leaves it empty
             let room = floors.get(who);
             out.commands
-                .extend(room.and_then(|(o, ..)| refilled(o, space)));
+                .extend(room.and_then(|f| refilled(f.room, space)));
             continue;
         }
         let by_hand = after.objects.iter().any(|o| {
@@ -184,8 +196,8 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
         if by_hand {
             continue;
         }
-        let object = if let Some((from, ..)) = floors.iter().find(|(_, f, _)| covers(f, space)) {
-            Some(part_of(from, space))
+        let object = if let Some(from) = floors.iter().find(|f| covers(&f.floor, space)) {
+            Some(part_of(from.room, space))
         } else {
             let closed: f64 = moved.iter().map(|s| s.overlap(space)).sum();
             (space.area() >= ROOM_SIZE && closed < space.area() / 2.0)
@@ -196,9 +208,9 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
             .extend(object.map(|object| Command::Insert { object, index }));
     }
     // rooms whose space went to another; one that is only open stays as it is
-    for ((o, _, wanted), given) in floors.iter().zip(given) {
-        if !given && !wanted.is_empty() && !o.locked {
-            out.commands.push(Command::Delete { id: o.id });
+    for (f, given) in floors.iter().zip(given) {
+        if !given && !f.wants.is_empty() && !f.room.locked {
+            out.commands.push(Command::Delete { id: f.room.id });
             out.merged = true;
         }
     }

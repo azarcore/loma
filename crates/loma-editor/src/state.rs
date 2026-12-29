@@ -1,11 +1,11 @@
 //! The editor as the UI sees it: document + history, view, selection and the active tool.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kurbo::{Rect, Vec2};
 use loma_core::command::{Command, CommandError};
 use loma_core::editor::Editor;
-use loma_core::geometry::{Point, wall_corners};
+use loma_core::geometry::{Point, wall_corners, wall_tees};
 use loma_core::model::{
     BackgroundImage, CalibrationError, Document, LayerId, Object, ObjectId, ObjectKind,
 };
@@ -26,6 +26,8 @@ const DRAG_THRESHOLD_PX: f64 = 3.0;
 const MIN_FIT_MM: f64 = 10_000.0;
 /// Wall ends this close (mm) share a corner, as the joins see it.
 const SAME_CORNER_MM: f64 = 1.0;
+/// A wall following the wall it ends on is never left shorter than this (mm).
+const SHORTEST_FOLLOWER: f64 = 100.0;
 /// Offset of duplicated objects.
 const DUPLICATE_OFFSET: Vec2 = Vec2::new(500.0, 500.0);
 
@@ -523,8 +525,68 @@ impl EditorState {
         self.try_execute(Command::Batch { commands }, now_ms)
     }
 
+    /// Walls that end on a wall in `changed` or `walls` get longer or shorter
+    /// along their own line to end on it still, and join `walls`. One that
+    /// can't (`follow_host`) stays.
+    fn stretch_to_hosts(
+        &self,
+        changed: &[(ObjectId, ObjectKind)],
+        walls: &mut Vec<Object>,
+        free: impl Fn(&Object) -> bool,
+    ) {
+        let doc = self.doc();
+        let lines = wall_lines(doc);
+        let tees = wall_tees(&lines);
+        if tees.is_empty() {
+            return;
+        }
+        let corners = wall_corners(&lines);
+        let mut done: HashSet<(ObjectId, usize)> = HashSet::new();
+        // a wall that follows may turn, and take along walls ending on it
+        while let Some((stem, end, to)) = tees.iter().find_map(|&(stem, end, host)| {
+            let now = |id: ObjectId| {
+                (changed.iter().find(|(c, _)| *c == id).map(|(_, k)| k))
+                    .or_else(|| walls.iter().find(|w| w.id == id).map(|w| &w.kind))
+            };
+            let was = |id| doc.object(id).map(|o| &o.kind);
+            let new_host = now(host).filter(|k| was(host) != Some(k))?;
+            if done.contains(&(stem, end)) || !doc.object(stem).is_some_and(&free) {
+                return None;
+            }
+            let to = follow_host(
+                was(stem)?,
+                now(stem).or(was(stem))?,
+                end,
+                was(host)?,
+                new_host,
+            )?;
+            Some((stem, end, to))
+        }) {
+            // walls sharing the end go with it
+            let alone = vec![(stem, end)];
+            let corner = corners.iter().find(|c| c.contains(&(stem, end)));
+            for &(id, e) in corner.unwrap_or(&alone) {
+                done.insert((id, e));
+                let at = match walls.iter().position(|w| w.id == id) {
+                    Some(i) => i,
+                    None => {
+                        let Some(o) = doc.object(id).filter(|o| free(o)) else {
+                            continue;
+                        };
+                        walls.push(o.clone());
+                        walls.len() - 1
+                    }
+                };
+                if let ObjectKind::Wall { start, end, .. } = &mut walls[at].kind {
+                    *(if e == 0 { start } else { end }) = to;
+                }
+            }
+        }
+    }
+
     /// What else changes when the objects in `changed` become these: walls
-    /// ending at a corner that moves stretch to it, so a house stays closed,
+    /// ending at a corner that moves stretch to it, and walls ending on a wall
+    /// that moves reach for it, so a house stays closed,
     /// and doors and windows on a stretched wall stay where they are.
     pub(crate) fn carried_along(&self, changed: &[(ObjectId, ObjectKind)]) -> Vec<Object> {
         fn ends(k: &ObjectKind) -> Option<[Point; 2]> {
@@ -574,6 +636,7 @@ impl EditorState {
                 }
             }
         }
+        self.stretch_to_hosts(changed, &mut walls, free);
         walls.retain(|w| ends(&w.kind).is_some_and(|[a, b]| a.distance(b) > SAME_CORNER_MM));
 
         let mut doors = Vec::new();
@@ -1253,6 +1316,49 @@ impl EditorState {
     fn handle_draw(&mut self, input: Input, now_ms: i64) {
         crate::draw::handle(self, input, now_ms);
     }
+}
+
+/// Where end `end` of a wall goes when the wall it ends on turns from
+/// `host_was` into `host`: along its own line, stopping as far short of the
+/// host's line as it did. None when the two are nearly in line, the spot is
+/// off the host, or too little of the wall would be left.
+fn follow_host(
+    was: &ObjectKind,
+    stem: &ObjectKind,
+    end: usize,
+    host_was: &ObjectKind,
+    host: &ObjectKind,
+) -> Option<Point> {
+    // (its far end, the way to the end that follows, how long)
+    let line = |k: &ObjectKind| match *k {
+        ObjectKind::Wall {
+            start, end: stop, ..
+        } => {
+            let (from, to) = if end == 0 {
+                (stop, start)
+            } else {
+                (start, stop)
+            };
+            let v = to - from;
+            (v.hypot() > 1e-6).then(|| (from, v / v.hypot(), v.hypot()))
+        }
+        _ => None,
+    };
+    // how far along the wall's line it meets the host's, and along the host
+    let meet = |s: (Point, Vec2, f64), h: (Point, Vec2, f64)| {
+        let den = s.1.cross(h.1);
+        // under 10 degrees apart
+        (den.abs() >= 0.1736).then(|| {
+            let gap = h.0 - s.0;
+            (gap.cross(h.1) / den, gap.cross(s.1) / den)
+        })
+    };
+    let (old, new, target) = (line(was)?, line(stem)?, line(host)?);
+    let short = meet(old, line(host_was)?)?.0 - old.2;
+    let (along, on_host) = meet(new, target)?;
+    let len = along - short;
+    let on_it = (-SAME_CORNER_MM..=target.2 + SAME_CORNER_MM).contains(&on_host);
+    (on_it && len >= SHORTEST_FOLLOWER).then(|| new.0 + new.1 * len)
 }
 
 #[cfg(test)]
