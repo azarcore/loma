@@ -3,10 +3,11 @@
    else floats above it on white cards. Green marks interface state and
    selection. */
 
-:root {
+:root,
+svg.plan[data-theme="light"] {
   --desk: #eceee7; /* the table the plan sits on */
   --dot: #c9cfc2;
-  --plot: #f7f8f2; /* inside the property boundary */
+  --plot: #fafaf6; /* inside the property boundary */
   --plot-edge: #b6beae;
   --card: #ffffff;
   --card-shadow: 0 1px 2px rgba(20, 32, 22, 0.06), 0 10px 30px rgba(20, 32, 22, 0.1);
@@ -26,7 +27,27 @@
   --error: #b3261e;
   --watch: #d98e04;
   --sick: #c8372d;
-  --plan-filter: none;
+  /* the plan: ink, grounds (g) and plants (p) */
+  --plan-ink: #3f4a42;
+  --plan-shadow: rgba(40, 50, 42, 0.14);
+  --g-soil: #e4dacd;
+  --g-soil-dot: #c4b4a0;
+  --g-lawn: #dce6cc;
+  --g-paving: #ece8e0;
+  --g-joint: #cfc8bb;
+  --g-gravel: #efe9dc;
+  --g-gravel-dot: #cfc5b0;
+  --g-water: #cfe2ea;
+  --g-water-line: #8fb4c4;
+  --g-other: #e6e6dc;
+  --g-shed: #e0d6c8;
+  --g-path: #f1ebdd;
+  --p-tree: #a9c196;
+  --p-conifer: #93af9b;
+  --p-shrub: #b8cca2;
+  --p-small: #c6d6b2;
+  --p-grass: #a79b5e;
+  --p-herb: #c3cdbb;
   --font: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light;
 }
@@ -35,7 +56,7 @@
   :root:not([data-theme="light"]) {
     --desk: #121714;
     --dot: #2a332d;
-    --plot: #1a201c;
+    --plot: #1e2321;
     --plot-edge: #3b463f;
     --card: #1d2420;
     --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -45,7 +66,6 @@
     --muted: #94a298;
     --hover: rgba(230, 236, 228, 0.07);
     --accent: #5cc08a;
-  --guide: #ff7a63;
     --guide: #ff7a63;
     --accent-strong: #7bd3a2;
     --accent-tint: #1f3a2b;
@@ -54,7 +74,26 @@
     --tag: #e6ece4;
     --tag-ink: #121714;
     --error: #ff8a80;
-    --plan-filter: brightness(0.9) saturate(0.95);
+    --plan-ink: #a9b3ab;
+    --plan-shadow: rgba(0, 0, 0, 0.35);
+    --g-soil: #3a342e;
+    --g-soil-dot: #544b42;
+    --g-lawn: #2c3a2c;
+    --g-paving: #383a38;
+    --g-joint: #4c4f4c;
+    --g-gravel: #403c34;
+    --g-gravel-dot: #5a5448;
+    --g-water: #263c47;
+    --g-water-line: #4a6b7a;
+    --g-other: #343834;
+    --g-shed: #45403a;
+    --g-path: #44423c;
+    --p-tree: #4c6a4a;
+    --p-conifer: #3f5f52;
+    --p-shrub: #587553;
+    --p-small: #5f7b57;
+    --p-grass: #b5a96c;
+    --p-herb: #66776a;
     color-scheme: dark;
   }
 }
@@ -62,7 +101,7 @@
 :root[data-theme="dark"] {
   --desk: #121714;
   --dot: #2a332d;
-  --plot: #1a201c;
+  --plot: #1e2321;
   --plot-edge: #3b463f;
   --card: #1d2420;
   --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -72,6 +111,7 @@
   --muted: #94a298;
   --hover: rgba(230, 236, 228, 0.07);
   --accent: #5cc08a;
+  --guide: #ff7a63;
   --accent-strong: #7bd3a2;
   --accent-tint: #1f3a2b;
   --plant-tint: #2c2540;
@@ -79,7 +119,26 @@
   --tag: #e6ece4;
   --tag-ink: #121714;
   --error: #ff8a80;
-  --plan-filter: brightness(0.9) saturate(0.95);
+  --plan-ink: #a9b3ab;
+  --plan-shadow: rgba(0, 0, 0, 0.35);
+  --g-soil: #3a342e;
+  --g-soil-dot: #544b42;
+  --g-lawn: #2c3a2c;
+  --g-paving: #383a38;
+  --g-joint: #4c4f4c;
+  --g-gravel: #403c34;
+  --g-gravel-dot: #5a5448;
+  --g-water: #263c47;
+  --g-water-line: #4a6b7a;
+  --g-other: #343834;
+  --g-shed: #45403a;
+  --g-path: #44423c;
+  --p-tree: #4c6a4a;
+  --p-conifer: #3f5f52;
+  --p-shrub: #587553;
+  --p-small: #5f7b57;
+  --p-grass: #b5a96c;
+  --p-herb: #66776a;
   color-scheme: dark;
 }
 
@@ -1243,10 +1302,6 @@ button.title-card {
   fill: var(--dot);
 }
 
-.plan-content {
-  filter: var(--plan-filter);
-}
-
 /* plot: the sheet of ground inside the boundary */
 .obj.plot .surface {
   fill: var(--plot);
@@ -1258,86 +1313,113 @@ button.title-card {
 }
 
 .obj .rim {
-  stroke: rgba(30, 45, 30, 0.22);
-}
-
-.obj.water .rim {
-  stroke: #cfc7b5;
-  stroke-width: 7px;
+  stroke: var(--plan-ink);
+  stroke-width: 1px;
+  stroke-opacity: 0.55;
 }
 
 .obj.structure .rim {
-  stroke: #6d4a30;
-  stroke-width: 2px;
+  stroke-width: 1.6px;
+  stroke-opacity: 1;
 }
 
 /* paths, fences, walls, hedges */
 .obj.path .edge {
-  stroke: #d6c59f;
+  stroke: color-mix(in srgb, var(--plan-ink) 55%, var(--g-path));
 }
 
 .obj.path .body {
-  stroke: #efe4c9;
+  stroke: var(--g-path);
 }
 
 .obj.path .detail,
-.obj.wall .detail {
+.obj.wall .detail,
+.obj.fence .body {
   stroke: none;
 }
 
+/* a fence: a thin line with a post every so often */
 .obj.fence .edge {
-  stroke: #6e4b30;
-}
-
-.obj.fence .body {
-  stroke: #a37a52;
+  stroke: var(--plan-ink);
 }
 
 .obj.fence .detail {
-  stroke: #6e4b30;
+  stroke: var(--plan-ink);
   stroke-dasharray: 2 1200;
-  stroke-width: 160;
+  stroke-width: 100;
+  stroke-linecap: square;
 }
 
-.obj.wall .edge {
-  stroke: #8d877b;
-}
-
+/* solid like the house's walls, but lighter */
+.obj.wall .edge,
 .obj.wall .body {
-  stroke: #bfb9ad;
+  stroke: color-mix(in srgb, var(--house-ink) 60%, var(--plot));
 }
 
 .obj.hedge .edge {
-  stroke: #2f6a3a;
-  filter: drop-shadow(60px 80px 50px rgba(27, 42, 18, 0.3));
+  stroke: var(--plan-ink);
 }
 
 .obj.hedge .body {
-  stroke: #4e8f4c;
+  stroke: var(--p-shrub);
 }
 
 .obj.hedge .detail {
-  stroke: #6fae5f;
+  stroke: var(--plan-ink);
   stroke-dasharray: 1 260;
-  stroke-linecap: round;
+  stroke-width: 50;
+  stroke-opacity: 0.5;
 }
 
-/* plants */
-.plant-shadow {
-  fill: rgba(27, 42, 18, 0.32);
+.plan-shadow-line {
+  stroke: var(--plan-shadow);
 }
 
-.obj.plant .canopy {
-  stroke: rgba(30, 60, 30, 0.35);
+/* plants: flat colour and one fine outline; trees read first */
+.plan-shadow {
+  fill: var(--plan-shadow);
+  stroke: none;
 }
 
-.obj.plant .shine {
-  fill: rgba(255, 255, 255, 0.13);
+.cat-tree,
+.cat-fruit-tree { --p-fill: var(--p-tree); --p-line: 1.6px; }
+.cat-shrub { --p-fill: var(--p-shrub); --p-line: 1.2px; }
+.cat-climber { --p-fill: var(--p-small); --p-line: 1.2px; }
+.cat-perennial,
+.cat-annual,
+.cat-vegetable,
+.cat-other { --p-fill: var(--p-small); --p-line: 0.8px; }
+.cat-herb { --p-fill: var(--p-herb); --p-line: 0.8px; }
+.sym-conifer { --p-fill: var(--p-conifer); --p-line: 1.6px; }
+
+.canopy {
+  fill: var(--p-fill);
+  stroke: var(--plan-ink);
+  stroke-width: var(--p-line);
 }
 
-.obj.plant .marks {
+/* what grows under a tree stays visible */
+.cat-tree .canopy,
+.cat-fruit-tree .canopy,
+.sym-conifer .canopy {
+  fill-opacity: 0.78;
+}
+
+.marks {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.22);
+  stroke: var(--plan-ink);
+  stroke-width: max(0.6px, calc(var(--p-line) / 2));
+  opacity: 0.5;
+}
+
+.cat-grass .marks {
+  stroke: var(--p-grass);
+  stroke-width: 1px;
+  opacity: 1;
+}
+
+.centre {
+  fill: var(--plan-ink);
 }
 
 /* labels and dimensions */
@@ -1366,6 +1448,24 @@ button.title-card {
   fill: none;
   stroke: var(--accent);
   stroke-width: 2.5;
+}
+
+/* names on the plan */
+.plan-label {
+  font-family: var(--font);
+  font-weight: 600;
+  fill: var(--text);
+  paint-order: stroke;
+  stroke: var(--plot);
+  stroke-opacity: 0.85;
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.plan-label-size {
+  font-weight: 450;
 }
 
 .tag rect {
@@ -1496,7 +1596,6 @@ button.title-card {
   grid-row: span 2;
   width: 38px;
   height: 38px;
-  filter: drop-shadow(2px 3px 2px rgba(27, 42, 18, 0.25));
 }
 
 .specimen-name {
@@ -1508,38 +1607,6 @@ button.title-card {
 .specimen-size {
   font-size: 11.5px;
   color: var(--muted);
-}
-
-.swatch {
-  --sw-fill: #9ebb8a;
-  --sw-edge: #546e46;
-}
-
-.swatch.cat-tree,
-.swatch.cat-fruit-tree { --sw-fill: #6ea456; --sw-edge: #2f5230; }
-.swatch.cat-shrub { --sw-fill: #8dbf68; --sw-edge: #3c6630; }
-.swatch.cat-perennial { --sw-fill: #b49ad0; --sw-edge: #6e5596; }
-.swatch.cat-annual { --sw-fill: #ee8e7a; --sw-edge: #b0503f; }
-.swatch.cat-grass { --sw-fill: #d8c97c; --sw-edge: #8e7f35; }
-.swatch.cat-climber { --sw-fill: #e09ac0; --sw-edge: #a45683; }
-.swatch.cat-vegetable { --sw-fill: #8cc063; --sw-edge: #4a7a2e; }
-.swatch.cat-herb { --sw-fill: #a7b9a0; --sw-edge: #5e7158; }
-
-.swatch-fill {
-  fill: var(--sw-fill);
-  stroke: var(--sw-edge);
-  stroke-width: 2;
-  stroke-linejoin: round;
-}
-
-.swatch-marks {
-  fill: none;
-  stroke: rgba(255, 255, 255, 0.45);
-  stroke-width: 1.5;
-}
-
-.swatch-dot {
-  fill: var(--sw-edge);
 }
 
 /* ---------- inspector (right card) ---------- */
@@ -1567,71 +1634,60 @@ button.title-card {
   overflow: hidden;
 }
 
+/* what the thing looks like on the plan */
 .hero-plant {
-  background: radial-gradient(circle at 50% 120%, rgba(95, 155, 71, 0.25), transparent 60%),
-    linear-gradient(160deg, #eef6e8, #dcebd3);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .hero-plant {
-    background: radial-gradient(circle at 50% 120%, rgba(95, 155, 71, 0.3), transparent 60%),
-      linear-gradient(160deg, #26332a, #1c2620);
-  }
-}
-
-:root[data-theme="dark"] .hero-plant {
-  background: radial-gradient(circle at 50% 120%, rgba(95, 155, 71, 0.3), transparent 60%),
-    linear-gradient(160deg, #26332a, #1c2620);
+  background: var(--g-lawn);
 }
 
 .hero-plant .swatch {
   width: 104px;
   height: 104px;
-  filter: drop-shadow(8px 10px 6px rgba(27, 42, 18, 0.28));
 }
 
 .sample-lawn {
-  background: repeating-linear-gradient(-20deg, rgba(255, 255, 255, 0.12) 0 26px, transparent 26px 52px),
-    linear-gradient(135deg, #a2d070, #7db353);
+  background: var(--g-lawn);
 }
 
 .sample-bed {
-  background: radial-gradient(circle at 20% 30%, #4f3526 0 3px, transparent 4px) 0 0 / 22px 18px,
-    radial-gradient(circle at 70% 60%, #8a654b 0 3px, transparent 4px) 0 0 / 26px 20px, #6e4b35;
+  background: radial-gradient(circle at 20% 30%, var(--g-soil-dot) 0 1px, transparent 1.5px) 0 0 / 31px 27px,
+    radial-gradient(circle at 70% 60%, var(--g-soil-dot) 0 1px, transparent 1.5px) 0 0 / 37px 33px, var(--g-soil);
 }
 
 .sample-paving {
-  background: repeating-linear-gradient(0deg, #e2dbce 0 46px, #cbc2b2 46px 49px),
-    #e2dbce;
+  background: repeating-linear-gradient(0deg, transparent 0 43px, var(--g-joint) 43px 44px),
+    repeating-linear-gradient(90deg, transparent 0 65px, var(--g-joint) 65px 66px), var(--g-paving);
 }
 
 .sample-gravel {
-  background: radial-gradient(circle, #c9bea4 0 4px, transparent 5px) 0 0 / 16px 14px,
-    radial-gradient(circle, #d8ceb8 0 3px, transparent 4px) 7px 6px / 18px 16px, #e8e0cd;
+  background: radial-gradient(circle, var(--g-gravel-dot) 0 1.5px, transparent 2px) 0 0 / 19px 17px,
+    radial-gradient(circle, var(--g-gravel-dot) 0 1.5px, transparent 2px) 7px 6px / 23px 21px, var(--g-gravel);
 }
 
 .sample-water {
-  background: radial-gradient(circle at 45% 40%, #86cbe0, #4396b8 70%, #2c7495);
+  background: var(--g-water);
+  box-shadow: inset 0 0 0 9px var(--g-water), inset 0 0 0 10px var(--g-water-line);
 }
 
 .sample-structure {
-  background: repeating-linear-gradient(0deg, #a9784f 0 18px, #8a5f3e 18px 21px);
+  background: repeating-linear-gradient(0deg, transparent 0 21px, var(--g-joint) 21px 22px), var(--g-shed);
 }
 
 .sample-path {
-  background: linear-gradient(#efe4c9, #efe4c9) center / 100% 44% no-repeat, #d6c59f;
+  background: linear-gradient(var(--g-path), var(--g-path)) center / 100% 44% no-repeat, var(--g-lawn);
 }
 
 .sample-hedge {
-  background: radial-gradient(circle, #6fae5f 0 3px, transparent 4px) 0 0 / 18px 18px, #2f6a3a;
+  background: linear-gradient(var(--p-shrub), var(--p-shrub)) center / 100% 40% no-repeat, var(--g-lawn);
 }
 
 .sample-fence {
-  background: repeating-linear-gradient(90deg, #6e4b30 0 6px, #a37a52 6px 40px);
+  background: repeating-linear-gradient(90deg, var(--plan-ink) 0 6px, transparent 6px 44px) center / 100% 6px no-repeat,
+    linear-gradient(var(--plan-ink), var(--plan-ink)) center / 100% 1px no-repeat, var(--g-lawn);
 }
 
 .sample-wall {
-  background: repeating-linear-gradient(0deg, #bfb9ad 0 22px, #8d877b 22px 25px);
+  background: linear-gradient(var(--sample-wall), var(--sample-wall)) center / 100% 22% no-repeat, var(--g-lawn);
+  --sample-wall: color-mix(in srgb, var(--house-ink) 60%, var(--plot));
 }
 
 .sample-plot,
@@ -1974,6 +2030,16 @@ button.title-card {
   width: 320px;
   padding: 12px 14px 14px;
   z-index: 5;
+}
+.names-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 4px 10px;
+  font-size: 13px;
+}
+.names-switch input {
+  accent-color: var(--accent);
 }
 .layer-list {
   list-style: none;
@@ -3342,7 +3408,8 @@ button.title-card {
 
 /* the house: solid walls, floors tinted by finish, doors, windows, furniture;
    walls and door/window marks use the plan's ink so they read in both themes */
-:root {
+:root,
+svg.plan[data-theme="light"] {
   --house-ink: #3a3c38;
 }
 
@@ -3354,6 +3421,14 @@ button.title-card {
 
 :root[data-theme="dark"] {
   --house-ink: #d4d8cf;
+}
+
+/* the house keeps its own line strengths */
+.obj.room .rim,
+.obj.opening .rim,
+.obj.furniture .rim,
+.obj.furniture-marks .rim {
+  stroke-opacity: 1;
 }
 
 .obj.house-wall .surface {
