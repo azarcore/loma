@@ -290,6 +290,24 @@ pub fn plan_labels(
     }
 
     let mut found: Vec<Candidate> = Vec::new();
+    for ((name, _), plants) in &kinds {
+        for group in groups(plants) {
+            let label = plant_label(name, plants, &group, mm_per_px);
+            found.push(Candidate {
+                selected: label.ids.iter().any(|id| selection.contains(id)),
+                ground: group
+                    .iter()
+                    .map(|&i| std::f64::consts::PI * plants[i].r.powi(2))
+                    .sum(),
+                label,
+            });
+        }
+    }
+    // an area's name gives way to the names of its plants
+    let plant_names: Vec<Rect> = found
+        .iter()
+        .map(|c| Rect::from_center_size(c.label.at, block(&c.label.lines, mm_per_px)))
+        .collect();
     let crowns: Vec<(Point, f64)> = kinds
         .iter()
         .flat_map(|(_, plants)| plants.iter().map(|p| (p.at, p.r)))
@@ -328,7 +346,8 @@ pub fn plan_labels(
         let mut fewest = usize::MAX;
         for p in &spots {
             let r = Rect::from_center_size(*p, size);
-            let over = near.iter().filter(|(c, cr)| distance(r, *c) < *cr).count();
+            let over = near.iter().filter(|(c, cr)| distance(r, *c) < *cr).count()
+                + plant_names.iter().filter(|n| touch(**n, r)).count();
             if over < fewest
                 && !near.iter().any(|(c, cr)| c.distance(*p) < *cr)
                 && outline.holds(r)
@@ -351,19 +370,6 @@ pub fn plan_labels(
                 },
                 selected,
                 ground,
-            });
-        }
-    }
-    for ((name, _), plants) in &kinds {
-        for group in groups(plants) {
-            let label = plant_label(name, plants, &group, mm_per_px);
-            found.push(Candidate {
-                selected: label.ids.iter().any(|id| selection.contains(id)),
-                ground: group
-                    .iter()
-                    .map(|&i| std::f64::consts::PI * plants[i].r.powi(2))
-                    .sum(),
-                label,
             });
         }
     }
@@ -599,6 +605,22 @@ mod tests {
         assert_eq!(lines(&garden(&d, 10.0)), vec![vec!["Oak"]]);
         let l = plan_labels(&d, &[d.objects[0].id], Part::Garden, 10.0);
         assert!(l.iter().any(|l| l.lines[0] == "Bed"));
+    }
+
+    #[test]
+    fn an_areas_name_leaves_room_for_its_plants_names() {
+        // a narrow bed full of tomatoes, with open ground only at its end
+        let d = doc(vec![
+            ("Bed", area(AreaType::Bed, 0., 0., 1200., 3600.)),
+            ("Tomato", plant_at(600., 400., 560.)),
+            ("Tomato", plant_at(600., 1200., 560.)),
+            ("Tomato", plant_at(600., 2000., 560.)),
+            ("Tomato", plant_at(600., 2800., 560.)),
+        ]);
+        let l = garden(&d, 12.0);
+        let names: Vec<_> = l.iter().map(|l| l.lines[0].as_str()).collect();
+        assert!(names.contains(&"Tomato × 4"), "{names:?}");
+        assert!(names.contains(&"Bed"), "{names:?}");
     }
 
     #[test]
