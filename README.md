@@ -145,7 +145,8 @@ app itself stays quick to load.
 - **Add your own prices** in any currency and get a running total. Prices stay right when you switch units.
 - **Export CSV** for a spreadsheet, or **print** a tidy shopping list for the garden centre.
 - **Print the plan to scale** — on one page, or tiled across several with trim marks so the pieces line up — and
-  export **SVG** or **PNG**.
+  export **SVG** or **PNG**. In colour, or as a clean **black-line** plan.
+- Add a **plant key**: short codes on the plan, and a list of every kind with its symbol, count and width.
 
 </td>
 </tr>
