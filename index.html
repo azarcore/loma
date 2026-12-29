@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Loma</title>
     <meta name="theme-color" content="#2f8a55" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -19,9 +19,9 @@
     />
     
 <script type="module">
-import init, * as bindings from './loma-web-e78c2d3fb5fe3f66.js';
+import init, * as bindings from './loma-web-e6ab4e87cd74127f.js';
 
-const wasm = await init({ module_or_path: './loma-web-17d07792c2fb17c4_bg.wasm' });
+const wasm = await init({ module_or_path: './loma-web-73f5cc9e37e3c0b3_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -30,11 +30,11 @@ window.wasmBindings = bindings;
 dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
 
 </script>
-    <link rel="stylesheet" href="./style-52b204fd72e3459b.css" integrity="sha384-b/EYbDn3YH08RIwcYpbCjakdhCffh+qH8cm4AOwxpoXAAtB+oXe+nLbkMz4ppLrF"/>
+    <link rel="stylesheet" href="./style-574ebfac8829f0cb.css" integrity="sha384-hEIq/eO0J2zvxF1URnC7SZC9W7PAZxK8mGAH6MtlLa25cHI/dOMNMQECYHSVtK9k"/>
     
     
     
     
-  <link rel="modulepreload" href="./loma-web-e78c2d3fb5fe3f66.js" crossorigin="anonymous" integrity="sha384-OOziwCMorPgthPgtaiMN2cyTu78SD79N8U+SuQebgJTJL5vI0p3cz/e7Ya3L41bO"><link rel="modulepreload" href="./snippets/loma-web-35183b500e06a4f0/inline0.js" crossorigin="anonymous" integrity="sha384-1ucNQpauzjDSOTPi5iPlMhrsD8DQOMW6lTTkpkHOFineEdv813XyaN2dDIgWf6WR"><link rel="preload" href="./loma-web-17d07792c2fb17c4_bg.wasm" crossorigin="anonymous" integrity="sha384-XYsMSCSK4DzplobNj6hHgHue4YZGJc8A6YtNFPwzrmKllPZ15CcIzlchWelHrY+x" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="./loma-web-e6ab4e87cd74127f.js" crossorigin="anonymous" integrity="sha384-7cUYiFsFauahrBMhbgGMf54SN0Ln1IEgwYUGNzAvWYbDufWdsN0P3IW52jGczpHl"><link rel="modulepreload" href="./snippets/loma-web-35183b500e06a4f0/inline0.js" crossorigin="anonymous" integrity="sha384-1ucNQpauzjDSOTPi5iPlMhrsD8DQOMW6lTTkpkHOFineEdv813XyaN2dDIgWf6WR"><link rel="preload" href="./loma-web-73f5cc9e37e3c0b3_bg.wasm" crossorigin="anonymous" integrity="sha384-rCRpa5Z1TQGAsC4oSFovJHxFrCNYZAz90REASc5kboo0NlJOdc4CMuaPzrhyU3l+" as="fetch" type="application/wasm"></head>
   <body></body>
 </html>
