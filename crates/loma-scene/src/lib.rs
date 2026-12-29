@@ -228,7 +228,7 @@ pub fn build(doc: &Document) -> Scene {
         ) {
             continue;
         }
-        let b = loma_editor::objects::object_bounds_in(doc, &o.kind);
+        let b = loma_editor::objects::object_bounds_in(doc, o);
         bounds = Some(bounds.map_or(b, |a| a.union(b)));
         // the plot is the ground itself: it stays at the bottom, unstacked
         let flat = matches!(o.kind, ObjectKind::Area { .. } | ObjectKind::Path { .. });
@@ -295,7 +295,10 @@ pub fn build(doc: &Document) -> Scene {
                 plants.push(o); // placed once every bed is known
                 continue;
             }
-            ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
+            ObjectKind::Label { .. }
+            | ObjectKind::Dimension { .. }
+            | ObjectKind::Stairs { .. }
+            | ObjectKind::Sensor { .. } => {
                 continue;
             }
             ObjectKind::Wall { .. } => {

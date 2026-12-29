@@ -4,6 +4,7 @@ mod floors;
 mod hit;
 mod house;
 mod snap;
+mod stairs;
 
 pub use floors::{floor_below, floor_view, outer_walls, up_to};
 pub use hit::{
@@ -15,6 +16,7 @@ pub use house::{
     wall_lines,
 };
 pub use snap::{SnapKind, SnapResult, SnapSettings, snap, snap_angle};
+pub use stairs::{climb, stairs_of};
 
 #[cfg(test)]
 pub(crate) mod test_util {

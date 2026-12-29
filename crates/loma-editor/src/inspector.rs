@@ -73,6 +73,7 @@ pub fn inspector_fields(kind: &ObjectKind) -> Vec<Field> {
         ObjectKind::Room { .. } => vec![Name, Height],
         ObjectKind::Sensor { .. } => vec![Name],
         ObjectKind::Furniture { .. } => vec![Name, Width, Depth, Height, Rotation],
+        ObjectKind::Stairs { .. } => vec![Name],
     }
 }
 
@@ -152,6 +153,7 @@ pub fn measures(doc: &Document, object: &Object, units: UnitSystem) -> Vec<(&'st
         ObjectKind::Wall { .. }
         | ObjectKind::Opening { .. }
         | ObjectKind::Furniture { .. }
+        | ObjectKind::Stairs { .. }
         | ObjectKind::Sensor { .. } => Vec::new(),
     }
 }

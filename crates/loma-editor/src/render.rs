@@ -83,6 +83,7 @@ pub fn style_class(kind: &ObjectKind) -> &'static str {
         ObjectKind::Opening { .. } => "opening",
         ObjectKind::Room { .. } => "room",
         ObjectKind::Furniture { .. } => "furniture",
+        ObjectKind::Stairs { .. } => "stairs",
         ObjectKind::Sensor { .. } => "sensor",
     }
 }
@@ -141,7 +142,8 @@ pub fn default_style(kind: &ObjectKind) -> (Option<Color>, Option<Color>) {
         ObjectKind::Wall { .. }
         | ObjectKind::Opening { .. }
         | ObjectKind::Room { .. }
-        | ObjectKind::Furniture { .. } => (None, Some(INK)),
+        | ObjectKind::Furniture { .. }
+        | ObjectKind::Stairs { .. } => (None, Some(INK)),
     }
 }
 
@@ -178,6 +180,17 @@ pub fn scope_ids(svg: &str, suffix: &str) -> String {
     after(ids, "url(#", ')')
 }
 
+/// Outline of `kind` on `floor`, as drawn in move previews.
+pub fn outline_in(doc: &Document, floor: Option<StoreyId>, kind: &ObjectKind) -> RenderShape {
+    match loma_core::geometry::stair_plan(kind, loma_core::query::climb(doc, floor)) {
+        Some(s) => RenderShape::Path {
+            d: Shape::polyline(&s.outline, true).to_bez_path().to_svg(),
+            closed: true,
+        },
+        None => outline(kind),
+    }
+}
+
 /// Outline of an object as drawn in move previews.
 pub fn outline(kind: &ObjectKind) -> RenderShape {
     match kind {
@@ -203,8 +216,9 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
                 closed: true,
             }
         }
-        // drawn on its wall; nothing of its own to outline here
-        ObjectKind::Opening { .. } => RenderShape::Path {
+        // drawn on its wall, or as long as its floor is high (see
+        // `outline_in`); nothing to outline from the kind alone
+        ObjectKind::Opening { .. } | ObjectKind::Stairs { .. } => RenderShape::Path {
             d: String::new(),
             closed: false,
         },
@@ -366,6 +380,7 @@ fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
                 None,
                 None,
             )),
+            ObjectKind::Stairs { .. } => {}
             // drawn last, over the walls they cut through
             ObjectKind::Opening { .. } => openings.push((o, selected)),
             ObjectKind::Dimension { from, to, offset } => {

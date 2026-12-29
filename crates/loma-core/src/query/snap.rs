@@ -1,6 +1,7 @@
 use kurbo::{Line, ParamCurve, ParamCurveNearest, Vec2};
 
 use super::hit::object_shape;
+use super::stairs::stairs_of;
 use crate::geometry::Point;
 use crate::model::{Document, ObjectId, ObjectKind};
 
@@ -60,6 +61,7 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
                 .furniture_corners()
                 .map(Vec::from)
                 .unwrap_or_default(),
+            ObjectKind::Stairs { .. } => stairs_of(doc, o).map(|s| s.outline).unwrap_or_default(),
             kind => object_shape(kind).map(|s| s.vertices()).unwrap_or_default(),
         });
         if let Some(v) = closest(vertices, p, settings.radius) {
@@ -94,6 +96,8 @@ pub fn snap(doc: &Document, p: Point, settings: &SnapSettings, exclude: &[Object
                 .kind
                 .furniture_corners()
                 .map(|c| crate::geometry::Shape::polyline(&c, true).nearest_point(p)),
+            ObjectKind::Stairs { .. } => stairs_of(doc, o)
+                .map(|s| crate::geometry::Shape::polyline(&s.outline, true).nearest_point(p)),
             kind => object_shape(kind).map(|s| s.nearest_point(p)),
         });
         if let Some(e) = closest(edges, p, settings.radius) {

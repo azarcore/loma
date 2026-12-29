@@ -1,6 +1,7 @@
 use kurbo::{Line, ParamCurveNearest};
 
 use super::house::{house_outlines, opening_span};
+use super::stairs::stairs_of;
 use crate::geometry::{Point, Shape, WallOutline};
 use crate::model::{Document, Object, ObjectId, ObjectKind};
 
@@ -86,6 +87,10 @@ fn hits(doc: &Document, outlines: &Outlines, object: &Object, p: Point, tol: f64
             let outline = Shape::polyline(&corners, true);
             outline.contains(p) || outline.distance_to(p) <= tol
         }
+        ObjectKind::Stairs { .. } => stairs_of(doc, object).is_some_and(|s| {
+            let outline = Shape::polyline(&s.outline, true);
+            outline.contains(p) || outline.distance_to(p) <= tol
+        }),
         ObjectKind::Opening { .. } => opening_span(doc, &object.kind)
             .is_some_and(|s| segment_distance(s.a, s.b, p) <= s.thickness / 2.0 + tol),
     }

@@ -164,7 +164,7 @@ impl Document {
         }
     }
 
-    /// True when the design has walls, openings, rooms or furniture.
+    /// True when the design has walls, openings, rooms, furniture or stairs.
     pub fn has_house(&self) -> bool {
         self.objects.iter().any(|o| o.kind.is_house())
     }
@@ -225,6 +225,9 @@ impl Document {
                 object.layer = first;
                 changed = true;
             }
+        }
+        for object in &mut self.objects {
+            changed |= crate::geometry::mend_stairs(&mut object.kind);
         }
         self.repair_floors() || changed
     }

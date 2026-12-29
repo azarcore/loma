@@ -438,7 +438,7 @@ pub async fn export_image(state: RwSignal<EditorState>, png: bool, style: PlanSt
             .view()
             .objects
             .iter()
-            .map(|o| loma_editor::objects::object_bounds_in(s.doc(), &o.kind))
+            .map(|o| loma_editor::objects::object_bounds_in(s.doc(), o))
             .reduce(|a, b| a.union(b));
         (s.plan_title(), b, s.doc().north)
     });

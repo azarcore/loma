@@ -2,8 +2,8 @@
 
 use kurbo::{Rect, Vec2};
 use loma_core::geometry::{Point, Shape};
-use loma_core::model::{Document, ObjectKind};
-use loma_core::query::{dimension_line, opening_span};
+use loma_core::model::{Document, Object, ObjectKind};
+use loma_core::query::{dimension_line, opening_span, stairs_of};
 
 use crate::strings::{EN, kind_label};
 
@@ -33,7 +33,8 @@ pub fn translate_kind(kind: &ObjectKind, d: Vec2) -> ObjectKind {
         | ObjectKind::Label { position, .. }
         | ObjectKind::Furniture {
             center: position, ..
-        } => *position += d,
+        }
+        | ObjectKind::Stairs { foot: position, .. } => *position += d,
         // an opening lives on its wall: it moves with it
         ObjectKind::Opening { .. } => {}
         ObjectKind::Dimension { from, to, .. }
@@ -80,14 +81,20 @@ pub fn object_bounds(kind: &ObjectKind) -> Rect {
         ObjectKind::Furniture { .. } => corners_rect(kind),
         // an opening's bounds need its wall: see `opening_bounds`
         ObjectKind::Opening { .. } => Rect::ZERO,
+        // how long stairs are depends on their floor: see `object_bounds_in`
+        ObjectKind::Stairs { foot, .. } => Rect::from_points(*foot, *foot),
     }
 }
 
 fn corners_rect(kind: &ObjectKind) -> Rect {
     let c = kind.furniture_corners().unwrap_or_default();
-    c.iter()
-        .skip(1)
-        .fold(Rect::from_points(c[0], c[0]), |r, p| r.union_pt(*p))
+    points_rect(&c).unwrap_or(Rect::ZERO)
+}
+
+fn points_rect(points: &[Point]) -> Option<Rect> {
+    let first = *points.first()?;
+    let start = Rect::from_points(first, first);
+    Some(points.iter().fold(start, |r, p| r.union_pt(*p)))
 }
 
 /// Bounds of an opening on its wall (`Rect::ZERO` if its wall is gone).
@@ -101,16 +108,20 @@ pub fn opening_bounds(doc: &Document, kind: &ObjectKind) -> Rect {
     })
 }
 
-/// Bounds of any object, using its wall for an opening.
-pub fn object_bounds_in(doc: &Document, kind: &ObjectKind) -> Rect {
-    match kind {
-        ObjectKind::Opening { .. } => opening_bounds(doc, kind),
-        _ => object_bounds(kind),
+/// Bounds of any object, using its wall for an opening and its floor for stairs.
+pub fn object_bounds_in(doc: &Document, object: &Object) -> Rect {
+    match &object.kind {
+        kind @ ObjectKind::Opening { .. } => opening_bounds(doc, kind),
+        kind @ ObjectKind::Stairs { .. } => stairs_of(doc, object)
+            .and_then(|s| points_rect(&s.outline))
+            .unwrap_or_else(|| object_bounds(kind)),
+        kind => object_bounds(kind),
     }
 }
 
 /// Corner points of an object (what snapping and anchoring use).
-pub fn object_vertices(kind: &ObjectKind) -> Vec<Point> {
+pub fn object_vertices(doc: &Document, object: &Object) -> Vec<Point> {
+    let kind = &object.kind;
     match kind {
         ObjectKind::PlotBoundary { shape }
         | ObjectKind::Area { shape, .. }
@@ -130,6 +141,9 @@ pub fn object_vertices(kind: &ObjectKind) -> Vec<Point> {
             ..
         } => vec![*from, *to],
         ObjectKind::Furniture { .. } => kind.furniture_corners().map(Vec::from).unwrap_or_default(),
+        ObjectKind::Stairs { .. } => stairs_of(doc, object)
+            .map(|s| s.outline)
+            .unwrap_or_default(),
         ObjectKind::Opening { .. } => Vec::new(),
     }
 }

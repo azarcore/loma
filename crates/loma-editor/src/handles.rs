@@ -355,7 +355,8 @@ impl EditorState {
                 .flat_map(|(k, _)| {
                     let mut along = self.carried_along(&[(o.id, k.clone())]);
                     along.retain(|w| matches!(w.kind, ObjectKind::Wall { .. }));
-                    std::iter::once(outline(k)).chain(along.into_iter().map(|w| outline(&w.kind)))
+                    std::iter::once(crate::render::outline_in(self.doc(), o.storey, k))
+                        .chain(along.into_iter().map(|w| outline(&w.kind)))
                 })
                 .collect(),
             snap: result

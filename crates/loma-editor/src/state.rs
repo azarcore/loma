@@ -16,8 +16,8 @@ use loma_core::query::{
 use loma_core::units::{UnitSystem, parse_length};
 
 use crate::inspector::{Field, FieldError, apply_field, field_value};
-use crate::objects::{object_bounds, object_bounds_in, object_vertices, translate_kind};
-use crate::render::outline;
+use crate::objects::{object_bounds_in, object_vertices, translate_kind};
+use crate::render::{outline, outline_in};
 use crate::tools::{Input, Key, Modifiers, Preview, ToolKind};
 use crate::viewport::Viewport;
 
@@ -1002,7 +1002,7 @@ impl EditorState {
             .iter()
             .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
             .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
-            .map(|o| object_bounds(&o.kind))
+            .map(|o| object_bounds_in(doc, o))
             .reduce(|a, b| a.union(b))
             .unwrap_or(Rect::new(0.0, 0.0, 20_000.0, 20_000.0));
         drop(view);
@@ -1028,7 +1028,7 @@ impl EditorState {
             .filter(|o| !exclude.contains(&o.id) && doc.layer(o.layer).is_some_and(|l| l.visible))
             .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
             .map(|o| {
-                let b = object_bounds(&o.kind);
+                let b = object_bounds_in(doc, o);
                 if matches!(o.kind, loma_core::model::ObjectKind::PlotBoundary { .. }) {
                     plot = Some(b);
                 }
@@ -1167,7 +1167,7 @@ impl EditorState {
                                     && crate::part::in_part(&o.kind, self.part)
                                     && doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked)
                             })
-                            .filter(|o| rect.contains_rect(object_bounds_in(doc, &o.kind)))
+                            .filter(|o| rect.contains_rect(object_bounds_in(doc, o)))
                             .map(|o| o.id)
                             .collect();
                         drop(view);
@@ -1214,7 +1214,7 @@ impl EditorState {
                 let anchor = self
                     .unlocked_selection()
                     .iter()
-                    .flat_map(|o| object_vertices(&o.kind))
+                    .flat_map(|o| object_vertices(self.doc(), o))
                     .min_by(|a, b| a.distance(start).total_cmp(&b.distance(start)))
                     .unwrap_or(start);
                 Gesture::Moving {
@@ -1249,7 +1249,7 @@ impl EditorState {
                 let moving = self
                     .unlocked_selection()
                     .iter()
-                    .map(|o| object_bounds_in(self.doc(), &o.kind))
+                    .map(|o| object_bounds_in(self.doc(), o))
                     .reduce(|a, b| a.union(b));
                 if let Some(moving) = moving.filter(|_| self.guides_on(m)) {
                     let (others, plot) = self.guide_context(&self.selection);
@@ -1295,7 +1295,7 @@ impl EditorState {
                                     },
                                 )
                             }
-                            k => outline(k),
+                            k => outline_in(self.doc(), o.storey, k),
                         })
                         .collect(),
                     snap: Some(snapped).filter(|s| s.kind != SnapKind::None),
@@ -1441,6 +1441,7 @@ mod tests {
     use super::*;
     use crate::catalog::builtin_plants;
     use crate::layers::ZOrder;
+    use crate::objects::object_bounds;
     use crate::test_util::{NO, SHIFT, click, plant_at, state_with};
     use loma_core::model::ObjectKind;
 

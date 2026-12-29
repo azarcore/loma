@@ -224,7 +224,7 @@ impl EditorState {
         }
         let Some(all) = objects
             .iter()
-            .map(|o| object_bounds_in(self.doc(), &o.kind))
+            .map(|o| object_bounds_in(self.doc(), o))
             .reduce(|a, b| a.union(b))
         else {
             return;
@@ -232,7 +232,7 @@ impl EditorState {
         let commands: Vec<Command> = objects
             .iter()
             .filter_map(|o| {
-                let b = object_bounds_in(self.doc(), &o.kind);
+                let b = object_bounds_in(self.doc(), o);
                 let d = match how {
                     Align::Left => Vec2::new(all.x0 - b.x0, 0.0),
                     Align::CenterX => Vec2::new(all.center().x - b.center().x, 0.0),

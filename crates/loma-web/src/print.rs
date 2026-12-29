@@ -30,7 +30,7 @@ pub(crate) fn plan_bounds(state: RwSignal<EditorState>) -> Option<kurbo::Rect> {
         s.view()
             .objects
             .iter()
-            .map(|o| loma_editor::objects::object_bounds_in(s.doc(), &o.kind))
+            .map(|o| loma_editor::objects::object_bounds_in(s.doc(), o))
             .reduce(|a, b| a.union(b))
             .map(|b| b.inflate(500.0, 500.0))
     })

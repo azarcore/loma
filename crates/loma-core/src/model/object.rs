@@ -103,6 +103,25 @@ impl FloorFinish {
     ];
 }
 
+/// How stairs run on the plan.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StairStyle {
+    Straight,
+    /// A quarter turn on a landing.
+    L,
+    /// Back beside itself from a landing.
+    U,
+}
+
+/// Which way L and U stairs turn, seen going up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnSide {
+    Left,
+    Right,
+}
+
 /// Where something sits on a house wall: `at` is the distance along it from
 /// its start. (What else hangs on walls later adds its own optional fields,
 /// such as a face or a height, here.)
@@ -200,6 +219,25 @@ pub enum ObjectKind {
         height: f64,
         rotation: f64,
     },
+    /// Stairs up to the next floor. How many steps, how high and how long is
+    /// worked out (see `query::stairs_of`), as is the opening above them.
+    Stairs {
+        /// The middle of the first step's front edge.
+        foot: Point,
+        /// Which way they go up: 0 is up the plan, 90 to the right.
+        rotation: f64,
+        style: StairStyle,
+        turn: TurnSide,
+        width: f64,
+        /// How deep a step is.
+        going: f64,
+        /// How many steps up; None: as many as it takes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        steps: Option<u32>,
+        /// Steps before the turn of an L; None: half of them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn_after: Option<u32>,
+    },
 }
 
 /// Anything placed in the design.
@@ -281,10 +319,17 @@ impl ObjectKind {
                     && height.is_finite()
                     && rotation.is_finite()
             }
+            ObjectKind::Stairs {
+                foot,
+                rotation,
+                width,
+                going,
+                ..
+            } => pt(foot) && rotation.is_finite() && width.is_finite() && going.is_finite(),
         }
     }
 
-    /// True for walls, openings, rooms and furniture.
+    /// True for walls, openings, rooms, furniture and stairs.
     pub fn is_house(&self) -> bool {
         matches!(
             self,
@@ -292,6 +337,7 @@ impl ObjectKind {
                 | ObjectKind::Opening { .. }
                 | ObjectKind::Room { .. }
                 | ObjectKind::Furniture { .. }
+                | ObjectKind::Stairs { .. }
         )
     }
 

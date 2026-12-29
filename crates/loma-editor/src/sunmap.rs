@@ -387,7 +387,7 @@ pub fn grid_for(doc: &Document) -> Option<SunGrid> {
             .objects
             .iter()
             .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
-            .map(|o| crate::objects::object_bounds(&o.kind))
+            .map(|o| crate::objects::object_bounds_in(doc, o))
             .reduce(|a, b| a.union(b))?
             .inflate(MARGIN, MARGIN),
     };

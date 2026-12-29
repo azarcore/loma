@@ -167,6 +167,7 @@ pub struct Strings {
     pub kind_pergola: &'static str,
     pub kind_raised_bed: &'static str,
     pub kind_furniture: &'static str,
+    pub kind_stairs: &'static str,
     pub kind_structure: &'static str,
     pub kind_plant: &'static str,
     pub kind_label: &'static str,
@@ -856,6 +857,7 @@ pub static EN: Strings = Strings {
     kind_pergola: "Pergola",
     kind_raised_bed: "Raised bed",
     kind_furniture: "Furniture",
+    kind_stairs: "Stairs",
     kind_structure: "Structure",
     kind_plant: "Plant",
     kind_label: "Label",
@@ -1473,6 +1475,7 @@ pub fn kind_label(s: &Strings, kind: &ObjectKind) -> &'static str {
         ObjectKind::Room { .. } => s.kind_room,
         ObjectKind::Sensor { .. } => s.kind_sensor,
         ObjectKind::Furniture { .. } => s.kind_furniture,
+        ObjectKind::Stairs { .. } => s.kind_stairs,
         ObjectKind::Structure { kind, .. } => match kind {
             StructureKind::Shed => s.kind_shed,
             StructureKind::Greenhouse => s.kind_greenhouse,

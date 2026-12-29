@@ -124,8 +124,10 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             ObjectKind::Structure { kind, .. } => {
                 *structures.entry(structure_order(*kind)).or_default() += 1.0;
             }
-            ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
-            }
+            ObjectKind::Label { .. }
+            | ObjectKind::Dimension { .. }
+            | ObjectKind::Stairs { .. }
+            | ObjectKind::Sensor { .. } => {}
             ObjectKind::Room {
                 shape,
                 holes,
