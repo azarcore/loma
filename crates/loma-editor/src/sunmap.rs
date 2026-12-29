@@ -17,8 +17,12 @@ const MAX_SHADOW: f64 = 100_000.0;
 /// Something that casts a shadow.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Caster {
-    /// An upright prism standing on the ground.
-    Prism { footprint: Vec<Point>, height: f64 },
+    /// An upright prism from `bottom` to `height` above the ground.
+    Prism {
+        footprint: Vec<Point>,
+        bottom: f64,
+        height: f64,
+    },
     /// A plant's crown: a spheroid, or a cone with its point at `top`.
     Crown {
         centre: Point,
@@ -47,7 +51,9 @@ impl SunDir {
     /// Ground distance per unit of height (cot of the altitude), capped.
     fn reach(self, height: f64) -> f64 {
         let t = self.altitude.to_radians().tan();
-        if t <= 0.0 {
+        if height <= 0.0 {
+            0.0
+        } else if t <= 0.0 {
             MAX_SHADOW
         } else {
             (height / t).min(MAX_SHADOW)
@@ -79,6 +85,7 @@ pub fn casters(doc: &Document) -> Vec<Caster> {
                 if pts.len() >= 3 {
                     out.push(Caster::Prism {
                         footprint: pts,
+                        bottom: 0.0,
                         height: height.max(1.0),
                     });
                 }
@@ -87,9 +94,11 @@ pub fn casters(doc: &Document) -> Vec<Caster> {
             ObjectKind::Room { shape, height, .. } => {
                 let pts = shape.flatten(10.0);
                 if pts.len() >= 3 {
+                    let (bottom, height) = doc.reach(o.storey, height.max(1.0));
                     out.push(Caster::Prism {
                         footprint: pts,
-                        height: height.max(1.0),
+                        bottom,
+                        height,
                     });
                 }
             }
@@ -97,9 +106,13 @@ pub fn casters(doc: &Document) -> Vec<Caster> {
                 walls
                     .get(&o.id)
                     .filter(|w| w.start.distance(w.end) > 1e-6)
-                    .map(|w| Caster::Prism {
-                        footprint: w.polygon(),
-                        height: height.max(1.0),
+                    .map(|w| {
+                        let (bottom, height) = doc.reach(o.storey, height.max(1.0));
+                        Caster::Prism {
+                            footprint: w.polygon(),
+                            bottom,
+                            height,
+                        }
                     }),
             ),
             ObjectKind::Linear {
@@ -113,6 +126,7 @@ pub fn casters(doc: &Document) -> Vec<Caster> {
                     if let Some(footprint) = segment_box(w[0], w[1], *thickness) {
                         out.push(Caster::Prism {
                             footprint,
+                            bottom: 0.0,
                             height: height.max(1.0),
                         });
                     }
@@ -203,14 +217,19 @@ pub fn in_shadow(c: &Caster, p: Point, sun: SunDir) -> bool {
     }
     let u = sun.toward();
     match c {
-        Caster::Prism { footprint, height } => {
-            // the ray towards the sun is below the top until this ground distance
+        Caster::Prism {
+            footprint,
+            bottom,
+            height,
+        } => {
+            // the ray towards the sun is between bottom and top from here to there
+            let start = p + u * sun.reach(*bottom);
             let end = p + u * sun.reach(*height);
-            inside(footprint, p)
+            inside(footprint, start)
                 || inside(footprint, end)
                 || (0..footprint.len()).any(|i| {
                     let j = (i + 1) % footprint.len();
-                    segments_meet(p, end, footprint[i], footprint[j])
+                    segments_meet(start, end, footprint[i], footprint[j])
                 })
         }
         Caster::Crown {
@@ -254,7 +273,9 @@ pub fn in_shadow(c: &Caster, p: Point, sun: SunDir) -> bool {
 pub fn caster_shadow_bounds(c: &Caster, sun: SunDir) -> Rect {
     let away = -sun.toward();
     let (base, height) = match c {
-        Caster::Prism { footprint, height } => {
+        Caster::Prism {
+            footprint, height, ..
+        } => {
             let mut r = Rect::from_points(footprint[0], footprint[0]);
             for p in footprint {
                 r = r.union_pt(*p);
@@ -1079,5 +1100,76 @@ mod tests {
         // and it shades the ground behind it like a wall
         assert!(shaded(vec![room.clone()], (2000., -1000.), sun(180., 45.)));
         assert!(!shaded(vec![room], (2000., 4500.), sun(180., 45.)));
+    }
+
+    #[test]
+    fn raised_prisms() {
+        // from 0 to 1000 up the plan, 3 to 4 m high; the sun up the plan at 45°
+        let c = Caster::Prism {
+            footprint: Shape::rect(Point::new(0., -1000.), 4000., 1000.).flatten(10.0),
+            bottom: 3000.,
+            height: 4000.,
+        };
+        let sun = SunDir {
+            bearing: 0.,
+            altitude: 45.,
+        };
+        let shaded = |y: f64| in_shadow(&c, Point::new(2000., y), sun);
+        assert!(shaded(3500.));
+        assert!(!shaded(1000.), "the sun shines under it");
+        assert!(!shaded(4500.));
+        let b = caster_shadow_bounds(&c, sun);
+        assert!(b.y0 <= 2000. && b.y1 >= 4000.);
+    }
+
+    /// A 5 × 4 m room and wall on the ground, a room reaching 1 m past them
+    /// up the plan on the first floor.
+    fn overhanging() -> Document {
+        let room = |y: f64| ObjectKind::Room {
+            shape: Shape::rect(Point::new(0., y), 5000., 4000. - y),
+            holes: vec![],
+            floor: loma_core::model::FloorFinish::Wood,
+            height: 2500.,
+            seed: None,
+        };
+        let mut d = doc_with(vec![room(0.), room(-1000.)]);
+        let id = loma_core::model::StoreyId::new();
+        d.ground_ceiling = Some(2500.);
+        d.storeys = vec![loma_core::model::Storey {
+            id,
+            name: String::new(),
+            ceiling: 2500.,
+        }];
+        d.objects[1].storey = Some(id);
+        d
+    }
+
+    #[test]
+    fn an_overhang_shades_the_ground_under_it() {
+        let cs = casters(&overhanging());
+        let sun = SunDir {
+            bearing: 0.,
+            altitude: 75.,
+        };
+        let shaded = |y: f64| cs.iter().any(|c| in_shadow(c, Point::new(2500., y), sun));
+        assert!(shaded(-100.));
+        assert!(!shaded(-3000.));
+        // low sun gets in under it
+        let low = SunDir {
+            bearing: 0.,
+            altitude: 20.,
+        };
+        assert!(
+            !cs.iter()
+                .any(|c| in_shadow(c, Point::new(2500., -100.), low))
+        );
+    }
+
+    #[test]
+    fn raising_the_ground_floor_changes_the_sun_map() {
+        let mut d = overhanging();
+        let before = fingerprint(&d);
+        d.ground_ceiling = Some(2800.);
+        assert_ne!(fingerprint(&d), before);
     }
 }

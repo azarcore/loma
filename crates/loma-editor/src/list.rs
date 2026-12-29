@@ -10,6 +10,7 @@ use loma_core::model::{
 use loma_core::units::{UnitSystem, format_area, format_length};
 
 use crate::catalog::{Group, group_of};
+use crate::floors::floor_name;
 use crate::strings::{EN, floor_label};
 
 /// What a row is counted in. Quantities are always metric.
@@ -66,6 +67,8 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
     // the house: rooms (key, name, mm², floor), floor mm² by finish, wall mm by
     // thickness, doors, windows, furniture (key, name, count)
     let mut rooms: Vec<(String, String, f64, FloorFinish)> = Vec::new();
+    // with more than one: the floor each room is on, as (order, name)
+    let mut room_floors: Vec<(usize, String)> = Vec::new();
     let mut floors: BTreeMap<usize, f64> = BTreeMap::new();
     let mut walls: BTreeMap<i64, f64> = BTreeMap::new();
     let (mut doors, mut windows) = (0.0, 0.0);
@@ -131,6 +134,8 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             } => {
                 let a = pos(crate::house::room_area(shape, holes));
                 rooms.push((format!("room:{}", o.id.0), o.name.clone(), a, *floor));
+                let above = doc.storeys.iter().position(|s| Some(s.id) == o.storey);
+                room_floors.push((above.map_or(0, |i| i + 1), floor_name(doc, o.storey)));
                 let i = FloorFinish::ALL
                     .iter()
                     .position(|f| f == floor)
@@ -248,7 +253,9 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             String::new(),
         );
     }
-    for (key, name, mm2, floor) in &rooms {
+    let mut by_floor: Vec<_> = rooms.iter().zip(&room_floors).collect();
+    by_floor.sort_by_key(|(_, floor)| floor.0);
+    for ((key, name, mm2, floor), (_, storey)) in by_floor {
         if *mm2 > 0.0 {
             rows.push(Row {
                 key: key.clone(),
@@ -256,7 +263,11 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
                 label: name.clone(),
                 quantity: mm2 / 1e6,
                 unit: Unit::SquareMetre,
-                detail: floor_label(&EN, *floor).to_string(),
+                detail: if doc.storeys.is_empty() {
+                    floor_label(&EN, *floor).to_string()
+                } else {
+                    format!("{}, {storey}", floor_label(&EN, *floor))
+                },
                 priceable: false,
             });
         }
@@ -1166,5 +1177,43 @@ mod tests {
         assert_eq!(find("furniture:chair").2, 3.);
         assert_eq!(find("furniture:chair").1, "Chair");
         assert_eq!(section_label(Section::House), EN.list_house);
+    }
+
+    #[test]
+    fn rooms_say_their_floor() {
+        use loma_core::model::{FloorFinish, Storey, StoreyId};
+        let room = |floor| ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            holes: vec![],
+            floor,
+            height: 2500.,
+            seed: None,
+        };
+        let mut d = Document::new("g", 0);
+        add(&mut d, "Bedroom", room(FloorFinish::Wood));
+        add(&mut d, "Kitchen", room(FloorFinish::Tile));
+        let rows = |d: &Document| -> Vec<(String, String)> {
+            garden_list(d, 50.)
+                .into_iter()
+                .filter(|r| r.key.starts_with("room:"))
+                .map(|r| (r.label, r.detail))
+                .collect()
+        };
+        let row = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(rows(&d), [row("Bedroom", "Wood"), row("Kitchen", "Tile")]);
+        let id = StoreyId::new();
+        d.storeys.push(Storey {
+            id,
+            name: String::new(),
+            ceiling: 2500.,
+        });
+        d.objects[0].storey = Some(id);
+        assert_eq!(
+            rows(&d),
+            [
+                row("Kitchen", "Tile, Ground floor"),
+                row("Bedroom", "Wood, First floor")
+            ]
+        );
     }
 }

@@ -20,5 +20,7 @@ pub use object::{
     StructureKind, Style, WallAnchor,
 };
 pub use plant::{PlantCategory, PlantDef, PlantSymbol};
-pub use storey::{CEILING_MAX, CEILING_MIN, DEFAULT_CEILING, FLOOR_MM, MAX_FLOORS, Storey};
+pub use storey::{
+    CEILING_MAX, CEILING_MIN, DEFAULT_CEILING, FLOOR_MM, MAX_FLOORS, Storey, ceiling_below_floor,
+};
 pub(crate) use storey::{ceiling_ok, mend_ceiling};

@@ -309,14 +309,16 @@ pub fn build(doc: &Document) -> Scene {
                 holes,
                 floor,
                 ..
-            } => house::add_floor(&mut mb, shape, holes).map(|_| {
+            } => house::add_floor(&mut mb, doc, o.storey, shape, holes).map(|_| {
                 (
                     SurfaceKind::Floor,
                     own_color(o, loma_editor::house::floor_color(*floor)),
                 )
             }),
-            ObjectKind::Furniture { .. } => house::add_furniture(&mut mb, &o.kind)
-                .map(|_| (SurfaceKind::Furniture, own_color(o, house::FURNITURE_COLOR))),
+            ObjectKind::Furniture { .. } => {
+                house::add_furniture(&mut mb, &o.kind, doc.level(o.storey) / 1000.0)
+                    .map(|_| (SurfaceKind::Furniture, own_color(o, house::FURNITURE_COLOR)))
+            }
             // cut into their walls
             ObjectKind::Opening { .. } => continue,
         };

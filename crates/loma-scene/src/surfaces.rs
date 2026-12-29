@@ -104,6 +104,18 @@ pub(crate) fn add_top_with_holes(
     if holes.is_empty() {
         return add_top(b, shape, y).map(|_| ());
     }
+    add_face_with_holes(b, shape, holes, y, 1.0)
+}
+
+/// The face of `shape` without the `holes` at `y`, seen from above (`up` 1)
+/// or from below (-1).
+fn add_face_with_holes(
+    b: &mut MeshBuilder,
+    shape: &Shape,
+    holes: &[Shape],
+    y: f64,
+    up: f64,
+) -> Option<()> {
     if !shape.closed || !shape.is_finite() || !holes.iter().all(Shape::is_finite) {
         return None;
     }
@@ -116,10 +128,26 @@ pub(crate) fn add_top_with_holes(
         starts.push(pts.len());
         pts.extend(ring);
     }
-    let up = [0.0, 1.0, 0.0];
     for t in triangulate(&pts, &starts, area)? {
         let [p, q, r] = t.map(|i| [pts[i][0], y, pts[i][1]]);
-        b.triangle(p, q, r, up);
+        b.triangle(p, q, r, [0.0, up, 0.0]);
+    }
+    Some(())
+}
+
+/// A slab from `bottom` to `top` metres with `holes` right through it.
+pub(crate) fn add_slab(
+    b: &mut MeshBuilder,
+    shape: &Shape,
+    holes: &[Shape],
+    bottom: f64,
+    top: f64,
+) -> Option<()> {
+    add_face_with_holes(b, shape, holes, top, 1.0)?;
+    add_face_with_holes(b, shape, holes, bottom, -1.0)?;
+    add_sides(b, &outline_m(shape), bottom, top, true);
+    for h in holes {
+        add_sides(b, &outline_m(h), bottom, top, false);
     }
     Some(())
 }
@@ -139,7 +167,13 @@ pub(crate) fn add_underside(b: &mut MeshBuilder, shape: &Shape, y: f64) -> Optio
 /// side walls facing outwards. None if the outline can't be filled.
 pub(crate) fn add_prism(b: &mut MeshBuilder, shape: &Shape, bottom: f64, top: f64) -> Option<()> {
     let pts = add_top(b, shape, top)?;
-    let ccw = signed_area2(&pts) > 0.0;
+    add_sides(b, &pts, bottom, top, true);
+    Some(())
+}
+
+/// The upright sides along a closed outline, facing out of it, or into it.
+fn add_sides(b: &mut MeshBuilder, pts: &[[f64; 2]], bottom: f64, top: f64, outwards: bool) {
+    let ccw = (signed_area2(pts) > 0.0) == outwards;
     for i in 0..pts.len() {
         let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
         let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
@@ -160,5 +194,4 @@ pub(crate) fn add_prism(b: &mut MeshBuilder, shape: &Shape, bottom: f64, top: f6
             n,
         );
     }
-    Some(())
 }

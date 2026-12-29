@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use loma_core::command::Command;
 use loma_core::model::{
     CEILING_MAX, CEILING_MIN, DEFAULT_CEILING, Document, MAX_FLOORS, Object, ObjectId, ObjectKind,
-    Storey, StoreyId,
+    Storey, StoreyId, ceiling_below_floor,
 };
 use loma_core::query::{floor_below, floor_view, outer_walls};
 use loma_core::units::{format_length, parse_length};
@@ -87,11 +87,7 @@ impl Floors {
 
     /// The ceiling of a floor with another on top of it; None for the top one.
     fn lid(&self, floor: Option<StoreyId>) -> Option<f64> {
-        let ceiling = match floor {
-            None => self.ground.unwrap_or(DEFAULT_CEILING),
-            Some(id) => self.above.iter().find(|s| s.id == id)?.ceiling,
-        };
-        (self.above.last().map(|s| s.id) != floor).then_some(ceiling)
+        ceiling_below_floor(self.ground, &self.above, floor)
     }
 
     fn command(self) -> Command {

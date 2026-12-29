@@ -37,6 +37,20 @@ pub(crate) fn mend_ceiling(mm: f64) -> f64 {
     }
 }
 
+/// The ceiling of `floor` when there is another floor on top of it. `ground`
+/// is the ground's ceiling, `above` the floors above it.
+pub fn ceiling_below_floor(
+    ground: Option<f64>,
+    above: &[Storey],
+    floor: Option<StoreyId>,
+) -> Option<f64> {
+    let ceiling = match floor {
+        None => ground.unwrap_or(DEFAULT_CEILING),
+        Some(id) => above.iter().find(|s| s.id == id)?.ceiling,
+    };
+    (above.last().map(|s| s.id) != floor).then_some(ceiling)
+}
+
 impl Document {
     pub fn storey(&self, id: StoreyId) -> Option<&Storey> {
         self.storeys.iter().find(|s| s.id == id)
@@ -49,6 +63,22 @@ impl Document {
             None => self.ground_ceiling,
         }
         .unwrap_or(DEFAULT_CEILING)
+    }
+
+    /// From where to where above the ground (mm) a wall or room `height` high
+    /// on `floor` reaches: over the floor it stands on, up to the floor above.
+    pub fn reach(&self, floor: Option<StoreyId>, height: f64) -> (f64, f64) {
+        let level = self.level(floor);
+        let lid = ceiling_below_floor(self.ground_ceiling, &self.storeys, floor);
+        let bottom = if floor.is_some() {
+            level - FLOOR_MM
+        } else {
+            0.0
+        };
+        (
+            bottom.max(0.0),
+            level + lid.map_or(height, |l| height.min(l)),
+        )
     }
 
     /// How far `floor` is above the ground (mm).
