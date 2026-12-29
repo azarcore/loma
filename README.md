@@ -80,7 +80,7 @@ Log every job, track plant health, follow spray labels, get reminded when things
   (*malus*, *pomegranate*), or add your own plants.
 - **A plan that reads like a landscape architect's:** each kind of plant has its own symbol, and names and areas are
   written on the plan, on screen, in print and in exported pictures. Switch them off with **Names** in the bar at the bottom.
-- **Precision tools:** smart guides that align and evenly space things, snapping to grid and objects, exact edge
+- **Precision tools:** type a length, angle, width or depth while you draw; smart guides that align and evenly space things, snapping to grid and objects, exact edge
   lengths and corner angles, curved edges, point editing, dimension lines and a measure tool.
 - **Layers** to hide and lock, arrange front to back, and **undo** for everything.
 - **Trace over a photo or survey** and set its scale from one known distance.
