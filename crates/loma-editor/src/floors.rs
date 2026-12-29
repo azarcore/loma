@@ -396,14 +396,16 @@ impl EditorState {
         let doc = self.doc();
         let here = self.floor.filter(|f| doc.storey(*f).is_some());
         let back = (doc.storeys.iter()).find(|s| before.storeys.iter().all(|b| b.id != s.id));
-        let to = if let Some(new) = back {
-            Some(new.id)
-        } else if here != self.floor {
+        let to = if here != self.floor {
             // the floor on screen is gone: the one it stood on
             let at = (before.storeys.iter()).position(|s| Some(s.id) == self.floor);
             (before.storeys[..at.unwrap_or(0)].iter().rev())
                 .map(|s| s.id)
                 .find(|id| doc.storey(*id).is_some())
+        } else if self.part() == Part::Garden {
+            here // the floor to come back to
+        } else if let Some(new) = back {
+            Some(new.id)
         } else {
             let was: HashMap<ObjectId, &Object> =
                 before.objects.iter().map(|o| (o.id, o)).collect();
@@ -413,6 +415,8 @@ impl EditorState {
                 .chain(before.objects.iter().filter(|o| !now.contains(&o.id)))
                 .filter(|o| in_part(&o.kind, Part::House))
                 .map(|o| o.storey)
+                // not to a floor that went with its things
+                .filter(|f| f.is_none_or(|f| doc.storey(f).is_some()))
                 .chain(
                     (doc.storeys.iter().zip(&before.storeys))
                         .filter(|(a, b)| a != b)
@@ -1073,5 +1077,55 @@ mod tests {
         assert_eq!(s.plan_title(), "g, Ground floor");
         s.set_part(Part::Garden);
         assert_eq!(s.plan_title(), "g");
+    }
+
+    #[test]
+    fn a_floor_going_or_coming_elsewhere_leaves_you_where_you_are() {
+        let mut s = ground_house();
+        s.add_floor(1);
+        let first = s.floor();
+        s.add_floor(1);
+        let second = s.floor().unwrap();
+        s.set_floor(first);
+        assert!(s.undo(1));
+        assert_eq!(s.floor(), first, "adding the one above undone");
+        assert!(s.redo(1));
+        assert_eq!(s.floor(), Some(second), "it is back: go and see");
+        s.delete_floor(second, 1);
+        assert!(s.undo(1));
+        s.set_floor(first);
+        assert!(s.redo(1));
+        assert_eq!(s.floor(), first, "deleting the one above redone");
+    }
+
+    #[test]
+    fn undo_in_the_garden_keeps_the_floor_left() {
+        let (mut s, up) = two_floors();
+        s.set_part(Part::Garden);
+        s.set_tool(ToolKind::Text);
+        click(&mut s, p(9000., 9000.), ALT);
+        assert!(s.undo(1));
+        s.set_part(Part::House);
+        assert_eq!(s.floor(), Some(up));
+    }
+
+    #[test]
+    fn a_tap_in_care_misses_what_is_upstairs() {
+        let mut s = state_with(vec![plant_at(2000., 2000., 600.)]);
+        let plant = s.doc().objects[0].id;
+        s.set_part(Part::House);
+        s.add_floor(1);
+        let kind = ObjectKind::Sensor {
+            device: "demo-valve".into(),
+            reading: None,
+            position: p(2000., 2000.),
+        };
+        let object = Object::new("Valve", kind, s.doc().layers[0].id);
+        assert!(s.execute(Command::Insert { object, index: 1 }, 1));
+        assert!(s.doc().objects[1].storey.is_some());
+        s.set_part(Part::Garden);
+        s.set_mode(crate::state::Mode::Garden);
+        s.garden_tap(p(2000., 2000.), false);
+        assert_eq!(s.selection, [plant]);
     }
 }

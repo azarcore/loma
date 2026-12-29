@@ -246,7 +246,7 @@ impl EditorState {
             return;
         }
         let tolerance = self.viewport.px_to_mm(self.hit_radius_px);
-        let hit = loma_core::query::hit_test_where(self.editor.doc(), p, tolerance, |o| {
+        let hit = loma_core::query::hit_test_where(&self.view(), p, tolerance, |o| {
             crate::care::is_gardenable(o)
                 || matches!(o.kind, loma_core::model::ObjectKind::Sensor { .. })
         });

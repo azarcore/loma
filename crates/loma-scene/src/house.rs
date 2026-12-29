@@ -588,4 +588,39 @@ mod tests {
         ];
         assert_eq!(got, want);
     }
+
+    #[test]
+    fn the_camera_sees_a_tall_house_whole() {
+        let mut d = stacked(vec![wall(0., 2500.)], vec![wall(0., 2500.)]);
+        let mut storeys = d.storeys.clone();
+        for _ in 0..2 {
+            storeys.push(Storey {
+                id: StoreyId::new(),
+                name: String::new(),
+                ceiling: 2500.,
+            });
+        }
+        let ground_ceiling = d.ground_ceiling;
+        let up = Command::SetStoreys {
+            ground_ceiling,
+            storeys,
+        };
+        d.apply(up, 0).unwrap();
+        let scene = build(&d);
+        let c = scene.camera.unwrap();
+        // the viewer looks 45 degrees high, 22.5 to each side of the middle
+        let (back, up) = (c.pitch.cos(), c.pitch.sin());
+        let top = 4.0 * 2.5 + 3.0 * 0.3;
+        for (x, y, z) in [
+            (0., top, -0.1),
+            (4., top, -0.1),
+            (0., 0., 0.1),
+            (4., top, 0.1),
+        ] {
+            let (x, y, z) = (x - c.target[0], y - c.target[1], z - c.target[2]);
+            let away = c.radius - (y * up + z * back);
+            let high = (y * back - z * up).hypot(x);
+            assert!(high < away * 22.5_f32.to_radians().tan(), "{x} {y} {z}");
+        }
+    }
 }
