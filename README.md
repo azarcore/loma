@@ -78,6 +78,8 @@ Log every job, track plant health, follow spray labels, get reminded when things
 - **94 plants in a searchable catalog** — trees, fruit and nut trees, shrubs, perennials, grasses, climbers,
   vegetables and herbs — each at its real full-grown spread and height. Search by common or botanical name
   (*malus*, *pomegranate*), or add your own plants.
+- **A plan that reads like a landscape architect's:** each kind of plant has its own symbol, and names and areas are
+  written on the plan, on screen, in print and in exported pictures. Switch the names off in **Layers**.
 - **Precision tools:** smart guides that align and evenly space things, snapping to grid and objects, exact edge
   lengths and corner angles, curved edges, point editing, dimension lines and a measure tool.
 - **Layers** to hide and lock, arrange front to back, and **undo** for everything.
