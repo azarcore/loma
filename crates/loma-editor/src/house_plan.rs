@@ -11,6 +11,7 @@ use loma_core::units::format_area;
 
 use crate::catalog::{FurnitureSymbol, furniture_def};
 use crate::house::{floor_color, room_area};
+use crate::plan_labels::text_width;
 use crate::render::{RenderItem, RenderShape, furniture_marks};
 
 const WALL_INK: Color = Color(58, 60, 56, 255);
@@ -89,6 +90,50 @@ pub(crate) fn centroid(pts: &[Point]) -> Option<Point> {
     (a.abs() > 1e-9).then(|| Point::new(cx / (3.0 * a), cy / (3.0 * a)))
 }
 
+/// Where a text reaching `half` to each side goes on a floor: the middle, or
+/// the nearest spot where no wall runs through it. The middle if there's none.
+fn text_spot(floor: &Space, half: Vec2) -> Point {
+    let edges: Vec<(Point, Point)> = std::iter::once(&floor.outer)
+        .chain(&floor.holes)
+        .flat_map(|r| r.iter().copied().zip(r.iter().copied().cycle().skip(1)))
+        .collect();
+    let clear = |at: Point| {
+        floor.contains(at) && !(edges.iter()).any(|&(a, b)| crosses_box(a - at, b - at, half))
+    };
+    let middle = floor.inside_point();
+    if clear(middle) {
+        return middle;
+    }
+    let b = Shape::polyline(&floor.outer, true).bounding_box();
+    let step = Vec2::new(b.width(), b.height()) / 24.0;
+    let mut spots: Vec<Point> = (-24..=24)
+        .flat_map(|i| (-24..=24).map(move |j| (f64::from(i), f64::from(j))))
+        .map(|(i, j)| middle + Vec2::new(i * step.x, j * step.y))
+        .filter(|p| b.contains(*p))
+        .collect();
+    spots.sort_by(|p, q| (p.distance_squared(middle)).total_cmp(&q.distance_squared(middle)));
+    spots.into_iter().find(|p| clear(*p)).unwrap_or(middle)
+}
+
+/// True when the line from `a` to `b` passes through the box reaching `half`
+/// to each side of the origin.
+fn crosses_box(a: Vec2, b: Vec2, half: Vec2) -> bool {
+    let d = b - a;
+    let (mut from, mut to) = (0.0_f64, 1.0_f64);
+    for (a, d, half) in [(a.x, d.x, half.x), (a.y, d.y, half.y)] {
+        if d.abs() < 1e-9 {
+            if a.abs() >= half {
+                return false;
+            }
+        } else {
+            let (p, q) = ((-half - a) / d, (half - a) / d);
+            from = from.max(p.min(q));
+            to = to.min(p.max(q));
+        }
+    }
+    from < to
+}
+
 /// A room's name and its area: where, what and how big (mm).
 pub(crate) fn room_texts(
     doc: &Document,
@@ -102,8 +147,12 @@ pub(crate) fn room_texts(
         outer: shape.flatten(10.0),
         holes: holes.iter().map(|h| h.flatten(10.0)).collect(),
     };
-    let at = floor.inside_point();
     let area = format_area(room_area(shape, holes), doc.units);
+    let half = Vec2::new(
+        text_width(name, size).max(text_width(&area, size * 0.8)) / 2.0,
+        size * 1.1,
+    );
+    let at = text_spot(&floor, half);
     [
         (Point::new(at.x, at.y - size * 0.6), name.to_string(), size),
         (Point::new(at.x, at.y + size * 0.7), area, size * 0.8),
@@ -114,9 +163,11 @@ pub(crate) fn room_texts(
 /// so filling it leaves them empty.
 fn with_holes(shape: &Shape, holes: &[Shape]) -> BezPath {
     let mut path = shape.to_bez_path();
+    // the path's own area is signed by its direction; `Shape::area` isn't
+    let way = path.area();
     for h in holes {
         let hole = h.to_bez_path();
-        path.extend(if hole.area() * shape.area() > 0.0 {
+        path.extend(if hole.area() * way > 0.0 {
             hole.reverse_subpaths()
         } else {
             hole
@@ -494,6 +545,56 @@ mod tests {
             }
         }
         assert_eq!(texts[1], "11.5 m²");
+    }
+
+    #[test]
+    fn holes_are_empty_whichever_way_the_outlines_wind() {
+        use super::with_holes;
+        use kurbo::Shape as _;
+        let ring = |x: f64, y: f64, w: f64, h: f64, back: bool| {
+            let mut p = vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)];
+            if back {
+                p.reverse();
+            }
+            let p: Vec<_> = p.into_iter().map(|(x, y)| Point::new(x, y)).collect();
+            Shape::polyline(&p, true)
+        };
+        for (room, hole) in [(false, false), (false, true), (true, false), (true, true)] {
+            let path = with_holes(
+                &ring(0., 0., 4000., 3000., room),
+                &[ring(1000., 1000., 500., 500., hole)],
+            );
+            assert_eq!(path.winding(Point::new(1250., 1250.)), 0, "{room} {hole}");
+            assert_ne!(path.winding(Point::new(3000., 2000.)), 0, "{room} {hole}");
+        }
+    }
+
+    #[test]
+    fn a_rooms_name_keeps_off_a_wall_standing_in_it() {
+        use super::room_texts;
+        use crate::plan_labels::text_width;
+        use loma_core::model::Document;
+        // a wall just under the middle of the room
+        let mut d = Document::new("g", 0);
+        let wall = Shape::rect(Point::new(1000., 1650.), 2000., 100.);
+        let shape = Shape::rect(Point::ZERO, 4000., 3000.);
+        let holes = [wall.clone()];
+        d.units = loma_core::units::UnitSystem::Metric;
+        for (at, text, size) in room_texts(&d, "Kitchen", &shape, &holes) {
+            let (w, h) = (text_width(&text, size) / 2., size / 2.);
+            let b = wall.bounding_box();
+            let apart = at.y + h < b.y0 || at.y - h > b.y1 || at.x + w < b.x0 || at.x - w > b.x1;
+            assert!(apart, "{text} at {at:?}");
+            // and no further off than it has to be
+            assert!(at.distance(Point::new(2000., 1500.)) < 700., "{at:?}");
+        }
+        // in the middle when nothing is in the way
+        let [name, _] = room_texts(&d, "Kitchen", &shape, &[]);
+        assert_eq!(name.0.x, 2000.);
+        // a name too long for its room stays in the room
+        let tiny = Shape::rect(Point::ZERO, 500., 500.);
+        let [name, _] = room_texts(&d, "A very long name for a cupboard", &tiny, &[]);
+        assert!(tiny.contains(name.0));
     }
 
     #[test]

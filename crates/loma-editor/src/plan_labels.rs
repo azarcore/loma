@@ -37,7 +37,7 @@ pub struct PlanLabel {
     pub lines: Vec<String>,
 }
 
-fn text_width(text: &str, size: f64) -> f64 {
+pub(crate) fn text_width(text: &str, size: f64) -> f64 {
     text.chars().count() as f64 * LETTER * size
 }
 
