@@ -239,6 +239,7 @@ struct Panels {
     sheet: RwSignal<Option<loma_editor::tool_list::GroupId>>,
     /// Whether plain letters, 3 and / do anything.
     letter_keys: RwSignal<bool>,
+    size_box: crate::size_box::SizeUi,
 }
 
 fn on_key_down(
@@ -255,6 +256,7 @@ fn on_key_down(
         catalog_open,
         sheet,
         letter_keys,
+        size_box,
     } = panels;
     // The chooser is a dialog: Escape closes it, other shortcuts wait.
     if chooser.get_untracked() {
@@ -304,6 +306,14 @@ fn on_key_down(
     };
     if let Some(k) = input_key {
         e.prevent_default();
+        // with the size box open, Escape closes only it and Enter places the size
+        if state.with_untracked(|s| s.size_entry().is_some()) {
+            match k {
+                Key::Escape => return state.update(|s| s.close_size()),
+                Key::Enter => return state.update(|s| s.place_size(now())),
+                _ => {}
+            }
+        }
         state.update(|s| s.handle(Input::Key(k, m), now()));
         return;
     }
@@ -331,6 +341,13 @@ fn on_key_down(
         return;
     }
     if m.alt || !letters {
+        return;
+    }
+    // while something is being drawn, numbers are its size
+    if matches!(key.as_bytes(), [b'0'..=b'9' | b'.' | b','])
+        && crate::size_box::open(state, size_box, &key)
+    {
+        e.prevent_default();
         return;
     }
     if key == "/" {
@@ -446,6 +463,8 @@ pub fn App() -> impl IntoView {
     crate::workspace::provide_workspace();
     crate::workspace::one_right_panel_at_a_time();
     let letter_keys = expect_context::<crate::workspace::Workspace>().letter_keys;
+    crate::size_box::provide_size_box();
+    let size_box = expect_context::<crate::size_box::SizeUi>();
     let crate::library::DesignsOpen(designs_open) = expect_context::<crate::library::DesignsOpen>();
 
     let design = move || state.with(|s| s.mode() == Mode::Design);
@@ -458,6 +477,7 @@ pub fn App() -> impl IntoView {
             catalog_open,
             sheet,
             letter_keys,
+            size_box,
         };
         on_key_down(e, state, space, plant, panels)
     });
@@ -491,6 +511,7 @@ pub fn App() -> impl IntoView {
                         <Inspector />
                         <crate::trace::TraceCard />
                         <crate::layers::LayersCard />
+                        <crate::size_box::SizeBox />
                     </Show>
                     <crate::print::PrintCard />
                     <crate::list::ListCard />

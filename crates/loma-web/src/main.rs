@@ -22,6 +22,7 @@ mod plan_art;
 mod print;
 mod pwa;
 mod reminders;
+mod size_box;
 mod status_bar;
 mod storage;
 mod sunmap;
