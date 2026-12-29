@@ -557,3 +557,45 @@ fn what_is_left_and_what_is_cut_make_the_room() {
         }
     }
 }
+
+#[test]
+fn a_hair_from_the_edge_the_room_is_still_there() {
+    use loma_core::geometry::Space;
+    let ring = |x: f64, y: f64, w: f64, h: f64| {
+        [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+            .map(Point::from)
+            .to_vec()
+    };
+    let room = Space {
+        outer: ring(0., 0., 6000., 4500.),
+        holes: vec![],
+    };
+    let left = |cuts: &[Vec<Point>]| -> f64 {
+        room.without(cuts).iter().map(Space::area).sum::<f64>() / 1e6
+    };
+    // up to twice as far as two points are still one, past all four edges
+    for i in -40..=40 {
+        let off = f64::from(i) * 0.005;
+        for (x, y) in [
+            (1550., off),
+            (1550., 1000. + off),
+            (off, 700.),
+            (5100. + off, 700.),
+        ] {
+            let got = left(&[ring(x, y, 900., 3500.)]);
+            assert!((got - 23.85).abs() < 0.02, "{off} at {x}, {y}: {got}");
+            // and beside another
+            let got = left(&[ring(x, y, 900., 3500.), ring(3000., 500., 900., 3500.)]);
+            assert!(
+                (got - 20.7).abs() < 0.03,
+                "{off} at {x}, {y}: {got} with two"
+            );
+        }
+        // two that share a side, or overlap by a hair
+        let got = left(&[
+            ring(1000., 500., 900., 3500.),
+            ring(1900. + off, 500., 900., 3500.),
+        ]);
+        assert!((got - 20.7).abs() < 0.02, "{off}: {got} side by side");
+    }
+}

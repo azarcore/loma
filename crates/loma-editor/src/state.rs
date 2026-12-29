@@ -568,6 +568,7 @@ impl EditorState {
     /// Replace one object (inspector edits, lock toggles, dragged handles).
     /// Walls sharing a corner that moves come along.
     pub fn replace_object(&mut self, object: Object, now_ms: i64) -> Result<(), CommandError> {
+        let object = self.settled(object);
         let along = self.carried_along(&[(object.id, object.kind.clone())]);
         if along.is_empty() {
             return self.try_execute(Command::Replace { object }, now_ms);

@@ -2,7 +2,7 @@
 //! walls, and what the panel says about them.
 
 use kurbo::Vec2;
-use loma_core::geometry::{Point, STAIR_GOING, STAIR_WIDTH, StairPlan, stair_plan};
+use loma_core::geometry::{Point, STAIR_GOING, STAIR_WIDTH, StairPlan, mend_stairs, stair_plan};
 use loma_core::model::{
     Document, Object, ObjectId, ObjectKind, StairStyle, StoreyId, TurnSide, normalize_degrees,
 };
@@ -143,9 +143,12 @@ fn sides(ring: &[Point]) -> Vec<Side> {
         .collect()
 }
 
+/// Stairs this near a wall (mm) stand against it.
+const AGAINST: f64 = 1.0;
+
 /// How far to move stairs so that they stand against the walls near them:
-/// one, or two in a corner. Zero when none is near.
-pub fn beside_walls(view: &Document, plan: &StairPlan) -> Vec2 {
+/// one, or two in a corner. None when none is near.
+pub fn beside_walls(view: &Document, plan: &StairPlan) -> Option<Vec2> {
     let faces: Vec<Side> = house_outlines(view)
         .values()
         .flat_map(|w| {
@@ -175,15 +178,13 @@ pub fn beside_walls(view: &Document, plan: &StairPlan) -> Vec2 {
             .filter(|(gap, _)| (-REACH_IN..=REACH).contains(gap))
             .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()))
     };
-    let Some((gap, first)) = nearest(Vec2::ZERO, None) else {
-        return Vec2::ZERO;
-    };
+    let (gap, first) = nearest(Vec2::ZERO, None)?;
     let by = -first.out * gap;
-    match nearest(by, Some(first.out)) {
+    Some(match nearest(by, Some(first.out)) {
         // along the first wall, so they stay against it
         Some((gap, second)) => by - first.along * (gap / first.along.dot(second.out)),
         None => by,
-    }
+    })
 }
 
 /// The one handle of stairs: it turns them about their foot, from beyond
@@ -273,7 +274,43 @@ impl EditorState {
             return Vec2::ZERO;
         }
         stair_plan(kind, climb(self.doc(), self.floor()))
-            .map_or(Vec2::ZERO, |plan| beside_walls(&self.view(), &plan))
+            .and_then(|plan| beside_walls(&self.view(), &plan))
+            .unwrap_or_default()
+    }
+
+    /// Changed stairs with the numbers they are built with, and still beside
+    /// the wall they stood against if their width changed. Anything else as it
+    /// is.
+    pub(crate) fn settled(&self, mut object: Object) -> Object {
+        let climb = climb(self.doc(), object.storey);
+        let plan_of = |kind: &ObjectKind| stair_plan(kind, climb);
+        mend_stairs(&mut object.kind);
+        let Some(plan) = plan_of(&object.kind) else {
+            return object;
+        };
+        if let ObjectKind::Stairs {
+            style: StairStyle::L,
+            turn_after: Some(n),
+            ..
+        } = &mut object.kind
+        {
+            *n = (*n).clamp(1, plan.steps - 3);
+        }
+        let was = self.doc().object(object.id).map(|o| &o.kind);
+        let wide = |kind: &ObjectKind| match kind {
+            ObjectKind::Stairs { width, .. } => Some(*width),
+            _ => None,
+        };
+        if let Some(was) = was
+            && wide(was) != wide(&object.kind)
+            && let Some(before) = plan_of(was)
+            && beside_walls(&self.view(), &before).is_some_and(|by| by.hypot() < AGAINST)
+            && let Some(by) = beside_walls(&self.view(), &plan)
+            && let ObjectKind::Stairs { foot, .. } = &mut object.kind
+        {
+            *foot += by;
+        }
+        object
     }
 
     /// Give stairs another shape or turn, keeping their foot and numbers.
@@ -286,6 +323,7 @@ impl EditorState {
             (*style, *turn) = (to, side);
         }
         if object.kind != was {
+            let object = self.settled(object);
             self.execute(loma_core::command::Command::Replace { object }, now_ms);
         }
     }
@@ -879,6 +917,50 @@ mod tests {
             Rect::new(0., 0., 1e4, 1e4),
         );
         assert!(taken.is_empty());
+    }
+
+    #[test]
+    fn the_boxes_show_what_is_used() {
+        let (mut s, _) = house();
+        let id = place(&mut s, 2500., 3700., ALT);
+        s.set_stairs(id, StairStyle::L, TurnSide::Right, 1);
+        // 15 steps: 12 of them at most before the turn
+        typed(&mut s, id, Field::TurnAfter, "30");
+        assert_eq!(field_value(get(&s, id), Field::TurnAfter, METRIC), "12");
+        typed(&mut s, id, Field::Steps, "9");
+        assert_eq!(field_value(get(&s, id), Field::TurnAfter, METRIC), "6");
+        // an L has four steps at least
+        s.set_stairs(id, StairStyle::Straight, TurnSide::Right, 1);
+        typed(&mut s, id, Field::Steps, "3");
+        s.set_stairs(id, StairStyle::L, TurnSide::Right, 1);
+        assert_eq!(field_value(get(&s, id), Field::Steps, METRIC), "4");
+        assert_eq!(plan(&s, id).steps, 4);
+    }
+
+    #[test]
+    fn wider_stairs_stay_beside_their_wall() {
+        let (mut s, _) = house();
+        // the left wall's inner face is at x = 150
+        let left = |s: &EditorState, id| {
+            let xs = plan(s, id).outline.into_iter().map(|p| p.x);
+            xs.fold(f64::MAX, f64::min)
+        };
+        let id = place(&mut s, 650., 3700., NO);
+        assert!((left(&s, id) - 150.).abs() < 1e-6);
+        for width in ["100 cm", "70 cm", "120 cm"] {
+            typed(&mut s, id, Field::Width, width);
+            assert!((left(&s, id) - 150.).abs() < 1e-6, "{width}");
+        }
+        assert!(s.undo(2));
+        assert!((left(&s, id) - 150.).abs() < 1e-6);
+        // out in the room they grow both ways
+        let id = place(&mut s, 2500., 3700., ALT);
+        typed(&mut s, id, Field::Width, "100 cm");
+        assert_eq!(at(&s, id).0.x, 2500.);
+        // and where they were put on purpose without snapping, too
+        let id = place(&mut s, 620., 3700., ALT);
+        typed(&mut s, id, Field::Width, "100 cm");
+        assert_eq!(at(&s, id).0.x, 620.);
     }
 
     #[test]

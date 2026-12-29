@@ -252,7 +252,7 @@ come next.
 | <kbd>P</kbd> | Path | | | |
 
 In **House**: <kbd>W</kbd> house wall, <kbd>I</kbd> interior wall, <kbd>O</kbd> door, <kbd>N</kbd> window,
-<kbd>R</kbd> room, <kbd>F</kbd> fill room; <kbd>V</kbd>, <kbd>T</kbd>, <kbd>D</kbd> and <kbd>M</kbd> as above.
+<kbd>R</kbd> room, <kbd>F</kbd> fill room, <kbd>S</kbd> stairs; <kbd>V</kbd>, <kbd>T</kbd>, <kbd>D</kbd> and <kbd>M</kbd> as above.
 
 | Key | Does |
 | --- | --- |
