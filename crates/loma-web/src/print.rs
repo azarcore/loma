@@ -1,10 +1,13 @@
 //! Printing the plan at a chosen scale on A4 or Letter.
 
+use crate::plan_art::PlanStyle;
+use crate::print_look::{LookControls, PrintLook};
 use leptos::prelude::*;
-use loma_core::units::format_length;
+use loma_core::units::{UnitSystem, format_length};
+use loma_editor::plant_key::{KeyLayout, KeyRow, key_pages, key_rows, key_svg, key_under};
 use loma_editor::print::{
-    Layout, Paper, STANDARD_SCALES, Tiling, best_standard_scale, cut_lines, fit_in, fit_to_page,
-    layout_at, neighbours, tile,
+    KEY_GAP_MM, Layout, Paper, STANDARD_SCALES, Tiling, best_standard_scale, cut_lines, fit_in,
+    fit_to_page, layout_at, neighbours, page_mm, room_under, tile,
 };
 use loma_editor::state::EditorState;
 use loma_editor::strings::EN;
@@ -20,22 +23,6 @@ enum Choice {
     Fit,
 }
 
-/// What prints and pictures look like.
-pub fn style() -> crate::plan_art::PlanStyle {
-    // CHECK-ONLY until the controls exist
-    let on = |key| {
-        web_sys::window()
-            .and_then(|w| w.local_storage().ok().flatten())
-            .and_then(|s| s.get_item(key).ok().flatten())
-            .as_deref()
-            == Some("1")
-    };
-    crate::plan_art::PlanStyle {
-        line: on("loma.print-line"),
-        key: on("loma.print-key"),
-    }
-}
-
 /// Everything drawn, framed with a little room around it.
 fn plan_bounds(state: RwSignal<EditorState>) -> Option<kurbo::Rect> {
     state.with_untracked(|s| {
@@ -49,7 +36,7 @@ fn plan_bounds(state: RwSignal<EditorState>) -> Option<kurbo::Rect> {
 }
 
 /// A scale bar about 40–60 mm long on paper, labelled in real units.
-fn scale_bar_svg(scale: f64, units: loma_core::units::UnitSystem) -> String {
+fn scale_bar_svg(scale: f64, units: UnitSystem) -> String {
     let lengths_mm = [
         500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 20_000.0, 50_000.0, 100_000.0,
     ];
@@ -74,7 +61,7 @@ fn scale_bar_svg(scale: f64, units: loma_core::units::UnitSystem) -> String {
 }
 
 /// The footer of a printed page: the compass, then the scale bar.
-fn footer_svgs(scale: f64, units: loma_core::units::UnitSystem, north: f64) -> String {
+fn footer_svgs(scale: f64, units: UnitSystem, north: f64) -> String {
     // the footer is 8 mm tall; the compass fills its height
     format!(
         "{}{}",
@@ -83,8 +70,54 @@ fn footer_svgs(scale: f64, units: loma_core::units::UnitSystem, north: f64) -> S
     )
 }
 
+/// The kinds of plant a printed key lists; none without a key.
+fn rows_for(state: RwSignal<EditorState>, style: PlanStyle) -> Vec<KeyRow> {
+    if style.key {
+        state.with_untracked(|s| key_rows(s.doc()))
+    } else {
+        Vec::new()
+    }
+}
+
+/// One block of the key as a picture in its true size.
+fn key_block(rows: &[KeyRow], layout: &KeyLayout, units: UnitSystem, line: bool) -> String {
+    let (w, h) = (layout.col_width * layout.cols as f64, layout.height);
+    format!(
+        r#"<svg class="plan-key" data-theme="light" data-style="{}" xmlns="http://www.w3.org/2000/svg" width="{w}mm" height="{h}mm" viewBox="0 0 {w} {h}">{}</svg>"#,
+        if line { "line" } else { "colour" },
+        key_svg(rows, layout, units, line)
+    )
+}
+
+/// The pages of a key that has its own, numbered after the `before` pages of
+/// the plan.
+fn key_sheets(
+    rows: &[KeyRow],
+    pages: &[KeyLayout],
+    name: &str,
+    before: usize,
+    units: UnitSystem,
+    line: bool,
+) -> String {
+    pages
+        .iter()
+        .enumerate()
+        .map(|(i, layout)| {
+            format!(
+                r#"<section class="print-page"><header class="print-title"><strong>{name}</strong><span>{}</span></header>{}</section>"#,
+                page_of(before + i + 1, before + pages.len()),
+                key_block(rows, layout, units, line)
+            )
+        })
+        .collect()
+}
+
+fn page_of(n: usize, total: usize) -> String {
+    format!("{} {n} {} {total}", EN.page_word, EN.of_word)
+}
+
 /// Build the print page and open the browser's print dialog.
-fn print_now(state: RwSignal<EditorState>, paper: Paper, layout: Layout) {
+fn print_now(state: RwSignal<EditorState>, paper: Paper, layout: Layout, style: PlanStyle) {
     let Some(bounds) = plan_bounds(state) else {
         return;
     };
@@ -92,7 +125,7 @@ fn print_now(state: RwSignal<EditorState>, paper: Paper, layout: Layout) {
         state,
         bounds,
         Some((layout.width_mm, layout.height_mm)),
-        style(),
+        style,
     ) else {
         return;
     };
@@ -101,17 +134,47 @@ fn print_now(state: RwSignal<EditorState>, paper: Paper, layout: Layout) {
     let date =
         js_sys::Date::new_0().to_locale_date_string("default", &wasm_bindgen::JsValue::UNDEFINED);
     let scale = format!("1:{:.0}", layout.scale);
-    let html = format!(
-        r#"<header class="print-title"><strong>{name}</strong><span>{scale}</span><span>{date}</span></header>{svg}<footer class="print-bar">{bar}</footer>"#,
-        name = html_escape(&name),
+    let name = html_escape(&name);
+    let rows = rows_for(state, style);
+    let page = page_mm(paper, layout.landscape);
+    let under = key_under(rows.len(), page.0, room_under(&layout, paper));
+    let own = match under {
+        Some(_) => Vec::new(),
+        None => key_pages(rows.len(), page),
+    };
+    let key = under.map_or_else(String::new, |k| {
+        format!(
+            r#"<div style="height:{KEY_GAP_MM}mm"></div>{}"#,
+            key_block(&rows, &k, units, style.line)
+        )
+    });
+    let number = if own.is_empty() {
+        String::new()
+    } else {
+        format!("<span>{}</span>", page_of(1, 1 + own.len()))
+    };
+    let plan = format!(
+        r#"<header class="print-title"><strong>{name}</strong><span>{scale}</span><span>{date}</span>{number}</header>{svg}{key}<footer class="print-bar">{bar}</footer>"#,
         date = String::from(date),
         bar = footer_svgs(layout.scale, units, north),
     );
+    let html = if own.is_empty() {
+        plan
+    } else {
+        let sheets = key_sheets(&rows, &own, &name, 1, units, style.line);
+        format!(r#"<section class="print-page">{plan}</section>{sheets}"#)
+    };
     show_and_print(&html, paper, layout.landscape);
 }
 
 /// Print `tiling` as one page per sheet, after an overview page if asked for.
-fn print_tiled(state: RwSignal<EditorState>, paper: Paper, tiling: &Tiling, overview: bool) {
+fn print_tiled(
+    state: RwSignal<EditorState>,
+    paper: Paper,
+    tiling: &Tiling,
+    overview: bool,
+    style: PlanStyle,
+) {
     let Some(bounds) = plan_bounds(state) else {
         return;
     };
@@ -119,12 +182,15 @@ fn print_tiled(state: RwSignal<EditorState>, paper: Paper, tiling: &Tiling, over
         state.with_untracked(|s| (s.doc().name.clone(), s.doc().units, s.doc().north));
     let name = html_escape(&name);
     let scale = format!("1:{:.0}", tiling.scale);
-    let total = tiling.tiles.len() + usize::from(overview);
+    let rows = rows_for(state, style);
+    let own = key_pages(rows.len(), tiling.page_mm);
+    let plans = tiling.tiles.len() + usize::from(overview);
+    let total = plans + own.len();
     let mut pages = Vec::with_capacity(total);
     if overview {
         let fit = fit_in(bounds, paper, tiling.landscape);
         if let Some((svg, _, _)) =
-            crate::files::plan_svg(state, bounds, Some((fit.width_mm, fit.height_mm)), style())
+            crate::files::plan_svg(state, bounds, Some((fit.width_mm, fit.height_mm)), style)
         {
             // the page grid over the plan, in world units (fit.scale world mm per paper mm)
             let k = fit.scale;
@@ -161,7 +227,7 @@ fn print_tiled(state: RwSignal<EditorState>, paper: Paper, tiling: &Tiling, over
     }
     let (pw, ph) = tiling.page_mm;
     for (i, t) in tiling.tiles.iter().enumerate() {
-        let Some((svg, _, _)) = crate::files::plan_svg(state, t.world, Some((pw, ph)), style())
+        let Some((svg, _, _)) = crate::files::plan_svg(state, t.world, Some((pw, ph)), style)
         else {
             continue;
         };
@@ -221,6 +287,7 @@ fn print_tiled(state: RwSignal<EditorState>, paper: Paper, tiling: &Tiling, over
             bar = footer_svgs(tiling.scale, units, north),
         ));
     }
+    pages.push(key_sheets(&rows, &own, &name, plans, units, style.line));
     show_and_print(&pages.concat(), paper, tiling.landscape);
 }
 
@@ -280,6 +347,7 @@ pub fn PrintCard() -> impl IntoView {
     let paper = RwSignal::new(Paper::A4);
     let choice = RwSignal::new(None::<Choice>);
     let overview = RwSignal::new(true);
+    let look = expect_context::<PrintLook>();
     // the scale actually used: the person's choice, else the best that fits
     let chosen = move || {
         let bounds = plan_bounds(state)?;
@@ -354,6 +422,21 @@ pub fn PrintCard() -> impl IntoView {
             format_length(l.height_mm, units)
         ))
     };
+    // where the plant key goes, if there is one
+    let key_summary = move || -> Option<String> {
+        let kinds = state.with(|s| look.now(s).key.then(|| key_rows(s.doc()).len()))?;
+        let own = if let Some(l) = layout() {
+            let page = page_mm(paper.get(), l.landscape);
+            if key_under(kinds, page.0, room_under(&l, paper.get())).is_some() {
+                return Some(format!(", {}", EN.key_is_under));
+            }
+            key_pages(kinds, page).len()
+        } else {
+            key_pages(kinds, tiling()?.page_mm).len()
+        };
+        let pages = if own == 1 { EN.key_page } else { EN.key_pages };
+        Some(format!(", {} {own} {pages}", EN.key_plus))
+    };
     let too_big = move || -> Option<String> {
         let bounds = plan_bounds(state)?;
         if layout().is_some() || tiling().is_some() {
@@ -416,7 +499,8 @@ pub fn PrintCard() -> impl IntoView {
                         }));
                     }>{options}</select>
                 </label>
-                <p class="print-summary">{summary}</p>
+                <LookControls />
+                <p class="print-summary">{summary}{key_summary}</p>
                 <Show when=move || tiling().is_some()>
                     <label class="print-row print-check">
                         <input type="checkbox" prop:checked=move || overview.get()
@@ -427,10 +511,11 @@ pub fn PrintCard() -> impl IntoView {
                 {move || too_big().map(|m| view! { <p class="file-message" role="alert">{m}</p> })}
                 <button class="trace-primary" disabled=move || layout().is_none() && tiling().is_none()
                     on:click=move |_| {
+                        let style = state.with_untracked(|s| look.now(s));
                         if let Some(l) = layout() {
-                            print_now(state, paper.get_untracked(), l);
+                            print_now(state, paper.get_untracked(), l, style);
                         } else if let Some(t) = tiling() {
-                            print_tiled(state, paper.get_untracked(), &t, overview.get_untracked());
+                            print_tiled(state, paper.get_untracked(), &t, overview.get_untracked(), style);
                         }
                     }>{EN.print}</button>
             </section>

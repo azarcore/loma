@@ -7,7 +7,7 @@ use loma_core::geometry::Point;
 use loma_core::model::{Color, PlantCategory, PlantSymbol};
 use loma_editor::line_style::{PAPER, line_material};
 use loma_editor::render::{RenderItem, RenderShape, color_css};
-use loma_editor::symbols::{PlantArt, plant_art};
+use loma_editor::symbols::{PlantArt, plant_art, plant_class};
 use loma_editor::tools::Preview;
 
 /// How a print or picture draws the plan. The plan on screen is always the
@@ -230,16 +230,6 @@ pub fn item_view(it: RenderItem, mm_per_px: f64, line: bool) -> AnyView {
     }
     let highlight = highlight_view(&it.shape, mm_per_px, "selection");
     view! { <g>{main}{highlight}</g> }.into_any()
-}
-
-/// The classes that colour a plant's symbol.
-fn plant_class(symbol: PlantSymbol, category: PlantCategory) -> String {
-    let conifer = if symbol == PlantSymbol::Conifer {
-        " sym-conifer"
-    } else {
-        ""
-    };
-    format!("cat-{}{conifer}", category_key(category))
 }
 
 /// Outline used for selection highlights and drawing previews.
@@ -478,20 +468,5 @@ pub fn furniture_swatch(f: loma_editor::catalog::FurnitureDef) -> impl IntoView 
             <rect x=-w / 2.0 y=-d / 2.0 width=w height=d class="swatch-fill" />
             <path d=marks transform=scale class="swatch-marks" vector-effect="non-scaling-stroke" />
         </svg>
-    }
-}
-
-pub fn category_key(c: PlantCategory) -> &'static str {
-    match c {
-        PlantCategory::Tree => "tree",
-        PlantCategory::FruitTree => "fruit-tree",
-        PlantCategory::Shrub => "shrub",
-        PlantCategory::Perennial => "perennial",
-        PlantCategory::Annual => "annual",
-        PlantCategory::Grass => "grass",
-        PlantCategory::Climber => "climber",
-        PlantCategory::Vegetable => "vegetable",
-        PlantCategory::Herb => "herb",
-        PlantCategory::Other => "other",
     }
 }

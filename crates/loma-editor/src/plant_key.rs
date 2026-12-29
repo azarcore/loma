@@ -2,11 +2,18 @@
 //! the short code that stands for it there.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::ops::Range;
 
+use loma_core::geometry::Point;
 use loma_core::model::{Color, Document, ObjectId, ObjectKind, PlantCategory, PlantSymbol};
 use loma_core::units::{UnitSystem, format_length};
 
+use crate::list::escape;
+use crate::plan_labels::text_width;
+use crate::render::color_css;
 use crate::strings::{EN, category_label};
+use crate::symbols::{plant_art, plant_class};
 
 /// One kind of plant on the plan: a name and a type.
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +101,139 @@ pub fn width_text(row: &KeyRow, units: UnitSystem) -> String {
     } else {
         format!("{least} – {most}")
     }
+}
+
+// the key on paper (mm)
+const COLUMN: f64 = 62.0;
+const ROW: f64 = 7.0;
+const HEADING: f64 = 8.0;
+const NAME_TEXT: f64 = 2.8;
+const DETAIL_TEXT: f64 = 2.2;
+/// Where a row's symbol is centred, and where its name starts.
+const SYMBOL_X: f64 = 14.0;
+const NAME_X: f64 = 19.0;
+const SYMBOL_SIZE: f64 = 5.4;
+
+/// One block of the key: which rows, in how many columns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyLayout {
+    pub cols: usize,
+    pub col_width: f64,
+    pub height: f64,
+    pub rows: Range<usize>,
+}
+
+fn block(rows: Range<usize>, width: f64) -> KeyLayout {
+    let most = ((width / COLUMN) as usize).max(1);
+    let cols = most.min(rows.len()).max(1);
+    KeyLayout {
+        cols,
+        col_width: width / most as f64,
+        height: HEADING + ROW * rows.len().div_ceil(cols) as f64,
+        rows,
+    }
+}
+
+/// The whole key as one block `width` wide, if there is one and it is no
+/// higher than `under`.
+pub fn key_under(rows: usize, width: f64, under: f64) -> Option<KeyLayout> {
+    let all = block(0..rows, width);
+    (rows > 0 && all.height <= under + 1e-9).then_some(all)
+}
+
+/// The key on pages of its own, each `page` (width, height) at most.
+pub fn key_pages(rows: usize, page: (f64, f64)) -> Vec<KeyLayout> {
+    let cols = ((page.0 / COLUMN) as usize).max(1);
+    let down = (((page.1 - HEADING) / ROW).max(1.0)) as usize;
+    let each = cols * down;
+    (0..rows)
+        .step_by(each)
+        .map(|from| block(from..rows.min(from + each), page.0))
+        .collect()
+}
+
+/// `text`, cut to `width` with "…" if it is longer.
+fn fitted(text: &str, size: f64, width: f64) -> String {
+    if text_width(text, size) <= width {
+        return text.to_string();
+    }
+    let room = (width / text_width("m", size)) as usize;
+    let cut: String = text.chars().take(room.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
+}
+
+/// One block of the key as an SVG group, in paper mm from its top left
+/// corner. The colours come from the plan's classes around it.
+pub fn key_svg(rows: &[KeyRow], layout: &KeyLayout, units: UnitSystem, line: bool) -> String {
+    let mut out = format!(
+        r#"<g class="key"><text class="key-title" x="0" y="4" font-size="3.6">{}</text>"#,
+        EN.plant_key
+    );
+    let shown = rows.get(layout.rows.clone()).unwrap_or_default();
+    let down = shown.len().div_ceil(layout.cols).max(1);
+    for (i, r) in shown.iter().enumerate() {
+        let x = (i / down) as f64 * layout.col_width;
+        let y = HEADING + (i % down) as f64 * ROW;
+        let middle = y + ROW / 2.0;
+        let room = layout.col_width - NAME_X - 3.0;
+        let _ = write!(
+            out,
+            r#"<text class="key-code" x="{x:.2}" y="{:.2}" font-size="{NAME_TEXT}">{}</text>"#,
+            middle + NAME_TEXT * 0.35,
+            escape(&r.code),
+        );
+        // drawn as a plant 400 mm across, as in the catalog
+        let art = plant_art(Point::ZERO, 200.0, r.symbol, r.category);
+        let _ = write!(
+            out,
+            r#"<g class="{}" transform="translate({:.2} {middle:.2}) scale({})">"#,
+            plant_class(r.symbol, r.category),
+            x + SYMBOL_X,
+            SYMBOL_SIZE / 400.0,
+        );
+        for (d, class) in [(&art.outline, "canopy"), (&art.marks, "marks")] {
+            if !d.is_empty() {
+                let _ = write!(
+                    out,
+                    r#"<path d="{d}" class="{class}" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/>"#
+                );
+            }
+        }
+        if let Some(c) = r.flower {
+            let paint = if line {
+                r#"class="bloom" vector-effect="non-scaling-stroke""#.to_string()
+            } else {
+                format!(r#"fill="{}""#, color_css(c))
+            };
+            for p in &art.flowers {
+                let _ = write!(
+                    out,
+                    r#"<circle cx="{:.1}" cy="{:.1}" r="{:.1}" {paint}/>"#,
+                    p.x, p.y, art.flower_r
+                );
+            }
+        }
+        out.push_str("</g>");
+        let plants = match r.ids.len() {
+            1 => format!("1 {}", EN.key_plant),
+            n => format!("{n} {}", EN.key_plants),
+        };
+        let detail = format!("{plants} · {} {}", width_text(r, units), EN.key_wide);
+        for (class, text, size, below) in [
+            ("key-name", &r.name, NAME_TEXT, 3.0),
+            ("key-detail", &detail, DETAIL_TEXT, 6.0),
+        ] {
+            let _ = write!(
+                out,
+                r#"<text class="{class}" x="{:.2}" y="{:.2}" font-size="{size}">{}</text>"#,
+                x + NAME_X,
+                y + below,
+                escape(&fitted(text, size, room)),
+            );
+        }
+    }
+    out.push_str("</g>");
+    out
 }
 
 #[cfg(test)]
@@ -236,5 +376,74 @@ mod tests {
     #[test]
     fn a_design_without_plants_has_no_rows() {
         assert!(key_rows(&doc_with(vec![crate::test_util::lawn_rect()])).is_empty());
+    }
+
+    #[test]
+    fn a_short_key_goes_under_the_plan() {
+        let l = key_under(7, 273., 72.).unwrap();
+        assert_eq!((l.cols, l.rows.clone(), l.height), (4, 0..7, 8. + 2. * 7.));
+        assert_eq!(l.col_width, 273. / 4.);
+    }
+
+    #[test]
+    fn a_key_that_does_not_fit_gets_its_own_page() {
+        assert_eq!(key_under(7, 273., 10.), None);
+        assert_eq!(key_under(0, 273., 100.), None);
+        assert_eq!(key_pages(7, (273., 166.)).len(), 1);
+    }
+
+    #[test]
+    fn a_long_key_takes_several_pages() {
+        let page = (273., 166.);
+        let pages = key_pages(200, page);
+        let mut next = 0;
+        for p in &pages {
+            assert_eq!(p.rows.start, next);
+            assert!(!p.rows.is_empty() && p.height <= page.1);
+            next = p.rows.end;
+        }
+        assert_eq!((next, pages.len()), (200, 3));
+        assert!(key_pages(0, page).is_empty());
+        // paper too small for one row still ends
+        assert_eq!(key_pages(3, (10., 5.)).len(), 3);
+    }
+
+    fn svg_of(rows: &[KeyRow], line: bool) -> String {
+        let layout = key_under(rows.len(), 273., 1e6).unwrap();
+        key_svg(rows, &layout, UnitSystem::Metric, line)
+    }
+
+    #[test]
+    fn the_key_is_safe_and_complete() {
+        let rows = key_rows(&shrubs(&["<b>&\"", "Hosta", "Hosta"]));
+        let svg = svg_of(&rows, false);
+        assert!(!svg.contains("<b>") && svg.contains("&lt;b&gt;&amp;"));
+        for part in [
+            EN.plant_key,
+            ">Ho<",
+            ">Hosta<",
+            "2 plants",
+            "1 plant ",
+            "60 cm",
+        ] {
+            assert!(svg.contains(part), "{part}");
+        }
+        assert_eq!(svg.matches("cat-shrub").count(), rows.len());
+    }
+
+    #[test]
+    fn long_names_stay_in_their_column() {
+        let svg = svg_of(&key_rows(&shrubs(&[&"Wisteria".repeat(10)])), false);
+        assert!(svg.contains('…'));
+        assert!(!svg.contains(&"Wisteria".repeat(5)));
+    }
+
+    #[test]
+    fn a_black_line_key_has_no_colour() {
+        let mut rows = key_rows(&shrubs(&["Rose"]));
+        rows[0].flower = Some(Color(200, 40, 90, 255));
+        assert!(svg_of(&rows, false).contains("rgba("));
+        let line = svg_of(&rows, true);
+        assert!(!line.contains("rgb") && !line.contains('#') && line.contains("bloom"));
     }
 }

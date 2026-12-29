@@ -37,7 +37,7 @@ pub struct PlanLabel {
     pub lines: Vec<String>,
 }
 
-fn text_width(text: &str, size: f64) -> f64 {
+pub(crate) fn text_width(text: &str, size: f64) -> f64 {
     text.chars().count() as f64 * LETTER * size
 }
 
@@ -568,6 +568,11 @@ pub fn copy_scale(world_width: f64, to: CopyTo) -> f64 {
         CopyTo::Picture => world_width / PICTURE_PX,
         CopyTo::Paper { width_mm } => world_width / width_mm * PAPER_MM / LABEL_PX,
     }
+}
+
+/// How many world mm one paper mm of a copy's lettering stands for.
+pub fn world_per_paper_mm(mm_per_px: f64) -> f64 {
+    mm_per_px * LABEL_PX / PAPER_MM
 }
 
 /// The names as SVG, in world mm.

@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use crate::plan_art::PlanStyle;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use loma_core::io;
@@ -431,7 +432,7 @@ pub async fn download_design(lib: Library, state: RwSignal<EditorState>) {
 }
 
 /// Export the plan as SVG, or PNG (2400 px wide) when `png` is set.
-pub async fn export_image(state: RwSignal<EditorState>, png: bool) {
+pub async fn export_image(state: RwSignal<EditorState>, png: bool, style: PlanStyle) {
     let (name, bounds, north) = state.with_untracked(|s| {
         let b = s
             .doc()
@@ -443,8 +444,7 @@ pub async fn export_image(state: RwSignal<EditorState>, png: bool) {
     });
     let Some(bounds) = bounds else { return };
     let framed = bounds.inflate(1000.0, 1000.0);
-    let Some((svg, w, h)) = crate::files::plan_svg(state, framed, None, crate::print::style())
-    else {
+    let Some((svg, w, h)) = crate::files::plan_svg(state, framed, None, style) else {
         return;
     };
     let svg = loma_editor::compass::with_compass_in_corner(&svg, framed, bounds, north);
@@ -556,6 +556,11 @@ pub fn MyDesigns() -> impl IntoView {
             .map(|summary| view! { <DesignRow summary=summary /> })
             .collect_view()
     };
+    let look = expect_context::<crate::print_look::PrintLook>();
+    let picture = move |png: bool| {
+        let style = state.with_untracked(|s| look.now(s));
+        spawn_local(export_image(state, png, style));
+    };
     view! {
         <Show when=move || open.get()>
             <section class="card designs" aria-label=EN.my_designs>
@@ -584,12 +589,18 @@ pub fn MyDesigns() -> impl IntoView {
                         {EN.import_file}
                     </button>
                     <button on:click=move |_| spawn_local(download_design(lib, state))>{EN.export_file}</button>
-                    <button on:click=move |_| spawn_local(async move { export_image(state, false).await })>
+                </div>
+                <div class="picture-actions">
+                    <h3>{EN.pictures}</h3>
+                    <crate::print_look::LookControls />
+                    <div class="file-actions">
+                    <button on:click=move |_| picture(false)>
                         {EN.export_svg}
                     </button>
-                    <button on:click=move |_| spawn_local(async move { export_image(state, true).await })>
+                    <button on:click=move |_| picture(true)>
                         {EN.export_png}
                     </button>
+                    </div>
                 </div>
                 {move || message.get().map(|m| view! { <p class="file-message" role="alert">{m}</p> })}
             </section>

@@ -4,7 +4,8 @@
    else floats above it on white cards. Green marks interface state and
    selection. */
 :root,
-svg.plan[data-theme="light"] {
+svg.plan[data-theme="light"],
+svg.plan-key {
   --field: #7d877c; /* the edge of a box to type in */
   --desk: #eceee7; /* the table the plan sits on */
   --dot: #c9cfc2;
@@ -600,6 +601,45 @@ button:disabled {
 
 .print-check {
   justify-content: flex-start;
+}
+
+.print-check input {
+  flex: none;
+}
+
+.print-check small {
+  display: block;
+  font-size: 12px;
+}
+
+.picture-actions {
+  margin-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.picture-actions .file-actions {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+/* the plant key of a print or picture */
+.key text {
+  font-family: var(--font);
+  fill: var(--text);
+}
+
+.key-title,
+.key-code {
+  font-weight: 650;
+}
+
+.key-name {
+  font-weight: 550;
+}
+
+.key .key-detail {
+  fill: var(--muted);
 }
 
 .trace-head {
@@ -1471,6 +1511,11 @@ button:disabled {
 
 /* fingers need bigger targets */
 @media (pointer: coarse) {
+  .print-row .segmented button,
+  .print-check {
+    min-height: 44px;
+  }
+
   .size-box input {
     height: 44px;
   }
@@ -3666,7 +3711,8 @@ line.obj.dimension {
 /* the house: solid walls, floors tinted by finish, doors, windows, furniture;
    walls and door/window marks use the plan's ink so they read in both themes */
 :root,
-svg.plan[data-theme="light"] {
+svg.plan[data-theme="light"],
+svg.plan-key {
   --house-ink: #3a3c38;
 }
 
