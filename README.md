@@ -91,6 +91,8 @@ Log every job, track plant health, follow spray labels, get reminded when things
 
 <img src="docs/screenshots/catalog.png" alt="Searching the plant catalog for apple" />
 
+<img src="docs/screenshots/typed-size.png" alt="Typing a bed 2.4 m wide and 1.2 m deep while drawing it" />
+
 </td>
 </tr>
 </table>
