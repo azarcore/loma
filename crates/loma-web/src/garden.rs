@@ -5,6 +5,7 @@ use leptos::prelude::*;
 use loma_core::date::Date;
 use loma_core::geometry::Point;
 use loma_core::model::{Document, Health, ObjectKind};
+use loma_editor::calendar::{BADGE_PX, DOT_PX, badge_place, dot_place};
 use loma_editor::care::{GardenMark, garden_marks};
 use loma_editor::part::Part;
 use loma_editor::state::{EditorState, Mode};
@@ -152,22 +153,8 @@ pub fn PartSwitch() -> impl IntoView {
     }
 }
 
-/// Half-way along a line, by length.
-fn midpoint(points: &[Point]) -> Option<Point> {
-    let total: f64 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
-    let mut left = total / 2.0;
-    for w in points.windows(2) {
-        let len = w[0].distance(w[1]);
-        if len >= left && len > 0.0 {
-            return Some(w[0].lerp(w[1], left / len));
-        }
-        left -= len;
-    }
-    points.first().copied()
-}
-
 fn badge(at: Point, mm: f64) -> impl IntoView {
-    let r = 8.0 * mm;
+    let r = BADGE_PX * mm;
     view! {
         <g class="mark-badge">
             <title>{EN.not_safe_to_harvest}</title>
@@ -185,6 +172,10 @@ fn mark_view(doc: &Document, m: &GardenMark, mm: f64) -> Option<AnyView> {
         Health::Sick => "mark mark-sick",
         Health::Gone => "mark mark-gone",
     };
+    let badge = m
+        .not_safe
+        .then(|| badge_place(&o.kind).map(|at| badge(at, mm)))
+        .flatten();
     Some(match &o.kind {
         ObjectKind::Plant {
             position, spread, ..
@@ -206,10 +197,6 @@ fn mark_view(doc: &Document, m: &GardenMark, mm: f64) -> Option<AnyView> {
                     {cross}
                 }
             });
-            let badge = m.not_safe.then(|| {
-                let d = r * std::f64::consts::FRAC_1_SQRT_2;
-                badge(Point::new(position.x + d, position.y - d), mm)
-            });
             view! { <g>{ring}{badge}</g> }.into_any()
         }
         ObjectKind::Linear { shape, .. } => {
@@ -219,34 +206,20 @@ fn mark_view(doc: &Document, m: &GardenMark, mm: f64) -> Option<AnyView> {
                         vector-effect="non-scaling-stroke" />
                 }
             });
-            let badge = m
-                .not_safe
-                .then(|| midpoint(&shape.vertices()).map(|p| badge(p, mm)))
-                .flatten();
             view! { <g>{line}{badge}</g> }.into_any()
         }
         _ => return None,
     })
 }
 
-/// A dot for a plant with a job overdue or due today: top-left of the canopy,
-/// or at the start of a hedge.
+/// A dot for a plant with a job overdue or due today.
 fn due_dot(doc: &Document, id: loma_core::model::ObjectId, mm: f64) -> Option<AnyView> {
-    let at = match &doc.object(id)?.kind {
-        ObjectKind::Plant {
-            position, spread, ..
-        } => {
-            let d = spread / 2.0 * std::f64::consts::FRAC_1_SQRT_2;
-            Point::new(position.x - d, position.y - d)
-        }
-        ObjectKind::Linear { shape, .. } => *shape.vertices().first()?,
-        _ => return None,
-    };
+    let at = dot_place(&doc.object(id)?.kind)?;
     Some(
         view! {
             <g class="due-dot">
                 <title>{EN.sec_overdue}</title>
-                <circle cx=at.x cy=at.y r=6.0 * mm />
+                <circle cx=at.x cy=at.y r=DOT_PX * mm />
             </g>
         }
         .into_any(),

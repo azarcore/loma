@@ -767,7 +767,12 @@ pub fn Canvas() -> impl IntoView {
                 return String::new(); // hide while dragging
             }
             let mm = s.viewport.px_to_mm(1.0);
-            let mut labels = plan_labels(s.doc(), &s.selection, s.part(), mm);
+            let marks = if s.mode() == Mode::Garden {
+                loma_editor::calendar::mark_boxes(s.doc(), crate::garden::today(), mm)
+            } else {
+                Vec::new()
+            };
+            let mut labels = plan_labels(s.doc(), &s.selection, s.part(), mm, &marks);
             // a single selected object has its name in the tag
             if s.selection.len() == 1 {
                 labels.retain(|l| l.ids != s.selection);

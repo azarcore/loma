@@ -184,7 +184,13 @@ fn groups(plants: &[Plant]) -> Vec<Vec<usize>> {
     out
 }
 
-fn plant_label(name: &str, plants: &[Plant], group: &[usize], mm_per_px: f64) -> PlanLabel {
+fn plant_label(
+    name: &str,
+    plants: &[Plant],
+    group: &[usize],
+    mm_per_px: f64,
+    keep_clear: &[Rect],
+) -> PlanLabel {
     let line = if group.len() > 1 {
         format!("{name} × {}", group.len())
     } else {
@@ -203,7 +209,17 @@ fn plant_label(name: &str, plants: &[Plant], group: &[usize], mm_per_px: f64) ->
                 })
                 .reduce(|a, b| a.union(b))
                 .unwrap_or_default();
-            Point::new(bounds.center().x, bounds.y1 + h / 2.0)
+            let under = Point::new(bounds.center().x, bounds.y1 + h / 2.0);
+            let above = Point::new(under.x, bounds.y0 - h / 2.0);
+            let clear = |at: Point| {
+                let r = Rect::from_center_size(at, (w, h));
+                !keep_clear.iter().any(|k| touch(*k, r))
+            };
+            if !clear(under) && clear(above) {
+                above
+            } else {
+                under
+            }
         }
     };
     PlanLabel {
@@ -214,13 +230,15 @@ fn plant_label(name: &str, plants: &[Plant], group: &[usize], mm_per_px: f64) ->
 }
 
 /// The names to show at this zoom, the most important first. They never
-/// overlap each other, a room's name, a text label or a dimension's number;
+/// overlap each other, a room's name, a text label, a dimension's number or
+/// anything in `keep_clear` (world mm);
 /// what is selected always has its name.
 pub fn plan_labels(
     doc: &Document,
     selection: &[ObjectId],
     part: Part,
     mm_per_px: f64,
+    keep_clear: &[Rect],
 ) -> Vec<PlanLabel> {
     // every name here belongs to the garden; rooms carry their own
     if part == Part::House || !(mm_per_px.is_finite() && mm_per_px > 0.0) {
@@ -231,7 +249,7 @@ pub fn plan_labels(
         .iter()
         .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
         .collect();
-    let mut taken: Vec<Rect> = Vec::new();
+    let mut taken: Vec<Rect> = keep_clear.to_vec();
     let mut surfaces: Vec<(usize, Outline)> = Vec::new();
     let mut kinds: Vec<((&str, PlantCategory), Vec<Plant>)> = Vec::new();
     let mut kind_of: HashMap<(&str, u8), usize> = HashMap::new();
@@ -292,7 +310,7 @@ pub fn plan_labels(
     let mut found: Vec<Candidate> = Vec::new();
     for ((name, _), plants) in &kinds {
         for group in groups(plants) {
-            let label = plant_label(name, plants, &group, mm_per_px);
+            let label = plant_label(name, plants, &group, mm_per_px, keep_clear);
             found.push(Candidate {
                 selected: label.ids.iter().any(|id| selection.contains(id)),
                 ground: group
@@ -351,6 +369,7 @@ pub fn plan_labels(
             if over < fewest
                 && !near.iter().any(|(c, cr)| c.distance(*p) < *cr)
                 && outline.holds(r)
+                && !keep_clear.iter().any(|k| touch(*k, r))
                 // what is drawn later lies on top of it
                 && !surfaces[n + 1..].iter().any(|(_, over)| over.covers(r))
             {
@@ -454,7 +473,7 @@ mod tests {
     }
 
     fn garden(d: &Document, mm: f64) -> Vec<PlanLabel> {
-        plan_labels(d, &[], Part::Garden, mm)
+        plan_labels(d, &[], Part::Garden, mm, &[])
     }
 
     fn lines(l: &[PlanLabel]) -> Vec<Vec<&str>> {
@@ -469,6 +488,43 @@ mod tests {
         let w = (chars as f64 * 0.56 * 11.0 + 6.0) * mm;
         let h = l.lines.len() as f64 * 14.0 * mm;
         Rect::from_center_size(l.at, (w, h))
+    }
+
+    #[test]
+    fn names_keep_clear_of_marks() {
+        let d = doc(vec![("Rose", plant_at(0., 0., 300.))]);
+        let under = garden(&d, 10.0)[0].at;
+        assert!(under.y > 150.0);
+        let mark = |at: Point| Rect::from_center_size(at, (140., 140.));
+        let named = |picked: &[ObjectId], marks: &[Rect]| {
+            plan_labels(&d, picked, Part::Garden, 10.0, marks)
+                .first()
+                .map(|l| l.at)
+        };
+        // crossed by a mark: the name goes above
+        let above = named(&[], &[mark(under)]).unwrap();
+        assert_eq!(above, Point::new(under.x, -under.y));
+        // no room there either: none, unless the plant is selected
+        let both = [mark(under), mark(above)];
+        assert_eq!(named(&[], &both), None);
+        assert!(named(&[d.objects[0].id], &both).is_some());
+    }
+
+    #[test]
+    fn a_dot_on_the_crown_moves_no_name() {
+        let d = doc(vec![("Oak", plant_at(0., 0., 3000.))]);
+        let dot = crate::calendar::dot_place(&d.objects[0].kind).unwrap();
+        let mark = Rect::from_center_size(dot, (140., 140.));
+        let l = plan_labels(&d, &[], Part::Garden, 10.0, &[mark]);
+        assert_eq!(l[0].at, Point::new(0., 0.));
+    }
+
+    #[test]
+    fn an_areas_name_steps_aside_for_a_mark() {
+        let d = doc(vec![("Lawn", lawn_rect())]);
+        let mark = Rect::from_center_size(garden(&d, 10.0)[0].at, (140., 140.));
+        let l = plan_labels(&d, &[], Part::Garden, 10.0, &[mark]);
+        assert!(!touch(space(&l[0], 10.0), mark));
     }
 
     #[test]
@@ -603,7 +659,7 @@ mod tests {
         // under a tree that hides all of it, it has none, unless selected
         let d = doc(vec![("Bed", bed), ("Oak", plant_at(2000., 1500., 9000.))]);
         assert_eq!(lines(&garden(&d, 10.0)), vec![vec!["Oak"]]);
-        let l = plan_labels(&d, &[d.objects[0].id], Part::Garden, 10.0);
+        let l = plan_labels(&d, &[d.objects[0].id], Part::Garden, 10.0, &[]);
         assert!(l.iter().any(|l| l.lines[0] == "Bed"));
     }
 
@@ -634,7 +690,7 @@ mod tests {
             ("Sage", plant_at(100., 0., 300.)),
         ]);
         let picked = [d.objects[1].id, d.objects[2].id];
-        let l = plan_labels(&d, &picked, Part::Garden, 20.0);
+        let l = plan_labels(&d, &picked, Part::Garden, 20.0, &[]);
         for id in picked {
             assert!(l.iter().any(|l| l.ids.contains(&id)));
         }
@@ -646,10 +702,10 @@ mod tests {
             ("Lawn", lawn_rect()),
             ("Rose", plant_at(9000., 0., 300.)),
         ]);
-        assert!(plan_labels(&d, &[], Part::House, 10.0).is_empty());
+        assert!(plan_labels(&d, &[], Part::House, 10.0, &[]).is_empty());
         d.layers[0].visible = false;
         let all: Vec<_> = d.objects.iter().map(|o| o.id).collect();
-        assert!(plan_labels(&d, &all, Part::Garden, 10.0).is_empty());
+        assert!(plan_labels(&d, &all, Part::Garden, 10.0, &[]).is_empty());
     }
 
     #[test]
