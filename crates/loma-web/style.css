@@ -5,6 +5,7 @@
    selection. */
 :root,
 svg.plan[data-theme="light"] {
+  --field: #7d877c; /* the edge of a box to type in */
   --desk: #eceee7; /* the table the plan sits on */
   --dot: #c9cfc2;
   --plot: #fafaf6; /* inside the property boundary */
@@ -53,6 +54,7 @@ svg.plan[data-theme="light"] {
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+  --field: #6f7c73; /* the edge of a box to type in */
     --desk: #121714;
     --dot: #2a332d;
     --plot: #1e2321;
@@ -97,6 +99,7 @@ svg.plan[data-theme="light"] {
 }
 
 :root[data-theme="dark"] {
+  --field: #6f7c73; /* the edge of a box to type in */
   --desk: #121714;
   --dot: #2a332d;
   --plot: #1e2321;
@@ -165,6 +168,16 @@ button {
 button:disabled {
   opacity: 0.3;
   cursor: default;
+}
+
+/* boxes to type in or choose from */
+:where(input, select, textarea):where(:not([type="checkbox"], [type="range"], [type="file"])) {
+  padding: 6px 8px;
+  border: 1px solid var(--field);
+  border-radius: 4px;
+  background: var(--card);
+  color: var(--text);
+  font: 500 13px var(--font);
 }
 
 :focus-visible {
@@ -350,7 +363,6 @@ button:disabled {
   min-width: 0;
   padding: 5px 8px;
   border-radius: 8px;
-  background: var(--tile);
 }
 
 .list-settings .invalid input,
@@ -420,7 +432,6 @@ button:disabled {
   min-width: 0;
   padding: 4px 8px;
   border-radius: 8px;
-  background: var(--tile);
   font-variant-numeric: tabular-nums;
 }
 
@@ -465,8 +476,6 @@ button:disabled {
 .print-scale {
   font: 600 13px var(--font);
   color: var(--text);
-  background: var(--tile);
-  border: 0;
   border-radius: 4px;
   padding: 6px 10px;
 }
@@ -2803,8 +2812,6 @@ button:disabled {
   margin: 8px 0 8px;
   padding: 8px 12px;
   border-radius: 4px;
-  border: 0;
-  background: var(--tile);
   color: var(--text);
   font: 500 13px var(--font);
 }
@@ -2979,8 +2986,6 @@ button:disabled {
   box-sizing: border-box;
   padding: 7px 10px;
   border-radius: 4px;
-  border: 0;
-  background: var(--tile);
   color: var(--text);
   font: 500 13px var(--font);
 }
@@ -3118,8 +3123,6 @@ button:disabled {
   box-sizing: border-box;
   padding: 7px 10px;
   border-radius: 4px;
-  border: 0;
-  background: var(--tile);
   color: var(--text);
   font: 500 13px var(--font);
   resize: vertical;
@@ -3764,8 +3767,8 @@ svg.plan[data-theme="light"] {
   font-size: 15px;
   padding: 8px 10px;
   border-radius: 4px;
-  border: 1px solid var(--line);
-  background: var(--tile);
+  border: 1px solid var(--field);
+  background: var(--card);
   color: var(--text);
 }
 
@@ -4045,8 +4048,8 @@ ul.devices {
   font: inherit;
   font-size: 13px;
   border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--tile);
+  border: 1px solid var(--field);
+  background: var(--card);
   color: var(--text);
   padding: 2px 6px;
 }
@@ -4237,8 +4240,8 @@ ul.devices {
   font: inherit;
   font-size: 13px;
   color: var(--text);
-  background: var(--tile);
-  border: 1px solid var(--line);
+  background: var(--card);
+  border: 1px solid var(--field);
   border-radius: 8px;
   padding: 5px 8px;
 }
@@ -4291,3 +4294,8 @@ ul.devices {
   white-space: nowrap;
 }
 
+
+.multi-count {
+  margin: 2px 0 10px;
+  font-weight: 650;
+}

@@ -174,6 +174,14 @@ fn panel_text_reads() {
 }
 
 #[test]
-fn the_plot_edge_shows() {
-    assert_contrast(&[("--plot-edge", "--desk"), ("--plot-edge", "--plot")], 3.0);
+fn edges_show() {
+    assert_contrast(
+        &[
+            ("--plot-edge", "--desk"),
+            ("--plot-edge", "--plot"),
+            ("--field", "--card"),
+            ("--field", "--tile"),
+        ],
+        3.0,
+    );
 }
