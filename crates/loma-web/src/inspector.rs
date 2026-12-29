@@ -478,6 +478,7 @@ fn ObjectPanel(
         {hero(&object)}
         <div class="name-row">{name_field}</div>
         <p class="subtitle">{subtitle}</p>
+        <SelectionActions />
         <div class="tiles">{tiles}{stats}{area_select}</div>
         {house}
         <label class="lock">
@@ -571,6 +572,22 @@ fn SharedWalls() -> impl IntoView {
     }
 }
 
+/// What can be done with everything selected.
+#[component]
+fn SelectionActions() -> impl IntoView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    view! {
+        <div class="selection-actions">
+            <button on:click=move |_| state.update(|s| s.duplicate_selection(now()))>
+                {icon(Icon::Duplicate)}{EN.duplicate}
+            </button>
+            <button on:click=move |_| state.update(|s| s.delete_selection(now()))>
+                {icon(Icon::Delete)}{EN.delete}
+            </button>
+        </div>
+    }
+}
+
 #[component]
 pub fn Inspector() -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
@@ -596,6 +613,7 @@ pub fn Inspector() -> impl IntoView {
         (n, _) => Some(view! {
             <aside class="card inspector small">
                 <p class="multi-count">{format!("{n} {}", EN.n_selected)}</p>
+                <SelectionActions />
                 <SharedWalls />
                 <Arrange count=n />
             </aside>

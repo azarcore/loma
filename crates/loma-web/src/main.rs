@@ -15,17 +15,23 @@ mod inspector;
 mod layers;
 mod library;
 mod list;
+mod more_menu;
+mod phone_bar;
 mod photos;
 mod plan_art;
 mod print;
 mod pwa;
 mod reminders;
+mod status_bar;
 mod storage;
 mod sunmap;
 mod templates;
-mod toolbar;
+mod tips;
+mod tool_panel;
+mod top_bar;
 mod trace;
 mod view3d;
+mod workspace;
 
 fn main() {
     console_error_panic_hook::set_once();

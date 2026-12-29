@@ -6,7 +6,6 @@ use loma_core::geometry::Point;
 use loma_core::units::format_length;
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::tools::{Input, Modifiers, ToolKind};
-use loma_editor::viewport::Viewport;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -381,57 +380,6 @@ fn Compass() -> impl IntoView {
             {editor}
         </div>
     }
-}
-
-/// Map-style scale bar plus cursor readout, floating over the plan.
-#[component]
-fn PlanLegend() -> impl IntoView {
-    let state = expect_context::<RwSignal<EditorState>>();
-    let Cursor(cursor) = expect_context::<Cursor>();
-    let view_info = Memo::new(move |_| state.with(|s| (s.viewport.scale, s.doc().units)));
-    let bar = move || {
-        let (scale, units) = view_info.get();
-        let len = loma_editor::viewport::scale_bar_length(scale, units, 130.0); // fits the legend beside the dock
-        let px = len * scale;
-        let seg = px / 4.0;
-        let blocks = (0..4)
-            .map(|i| {
-                let class = if i % 2 == 0 { "bar-dark" } else { "bar-light" };
-                view! { <rect x=i as f64 * seg y="0" width=seg height="6" class=class /> }
-            })
-            .collect_view();
-        view! {
-            <div class="scale-bar">
-                <svg width=px + 2.0 height="8" viewBox=format!("-1 -1 {} 8", px + 2.0) aria-hidden="true">
-                    {blocks}
-                    <rect x="0" y="0" width=px height="6" class="bar-frame" />
-                </svg>
-                <div class="scale-labels" style=format!("width:{px}px")>
-                    <span>"0"</span>
-                    <span>{format_length(len, units)}</span>
-                </div>
-            </div>
-        }
-    };
-    let readout = move || {
-        let (scale, units) = view_info.get();
-        let zoom = (scale / Viewport::DEFAULT_SCALE * 100.0).round();
-        let pos = cursor
-            .get()
-            .map(|p| {
-                format!(
-                    "{}, {}",
-                    format_length(p.x, units),
-                    format_length(p.y, units)
-                )
-            })
-            .unwrap_or_default();
-        view! {
-            <span class="pos">{pos}</span>
-            <span class="zoom">{format!("{zoom}%")}</span>
-        }
-    };
-    view! { <div class="card legend">{bar}<div class="readout">{readout}</div></div> }
 }
 
 thread_local! {
@@ -819,7 +767,12 @@ pub fn Canvas() -> impl IntoView {
                 return String::new(); // hide while dragging
             }
             let mm = s.viewport.px_to_mm(1.0);
-            let mut labels = plan_labels(s.doc(), &s.selection, s.part(), mm);
+            let marks = if s.mode() == Mode::Garden {
+                loma_editor::calendar::mark_boxes(s.doc(), crate::garden::today(), mm)
+            } else {
+                Vec::new()
+            };
+            let mut labels = plan_labels(s.doc(), &s.selection, s.part(), mm, &marks);
             // a single selected object has its name in the tag
             if s.selection.len() == 1 {
                 labels.retain(|l| l.ids != s.selection);
@@ -862,7 +815,6 @@ pub fn Canvas() -> impl IntoView {
                 {handles}
             </g>
         </svg>
-        <PlanLegend />
         <Compass />
     }
 }

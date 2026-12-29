@@ -1,13 +1,17 @@
 //! The care calendar: when each repeating job is next due for each plant, and
 //! how the This week card groups them. Pure; "today" is always passed in.
 
+use std::f64::consts::FRAC_1_SQRT_2;
+
+use kurbo::Rect;
 use loma_core::date::Date;
+use loma_core::geometry::Point;
 use loma_core::model::{
     CareTask, Document, Health, Job, ObjectId, ObjectKind, PlantCategory, ProductId, Repeat,
     Target, TaskId,
 };
 
-use crate::care::{date_label, is_gardenable, season_count};
+use crate::care::{date_label, garden_marks, is_gardenable, season_count};
 use crate::strings::{EN, category_label};
 
 fn day(y: i32, m: u32, d: u32) -> Date {
@@ -357,6 +361,74 @@ pub fn plan_dots(doc: &Document, today: Date) -> Vec<ObjectId> {
     out
 }
 
+/// Where a plant's "job due" dot goes: top-left of the canopy, or at the start
+/// of a hedge.
+pub fn dot_place(kind: &ObjectKind) -> Option<Point> {
+    match kind {
+        ObjectKind::Plant {
+            position, spread, ..
+        } => {
+            let d = spread / 2.0 * FRAC_1_SQRT_2;
+            Some(Point::new(position.x - d, position.y - d))
+        }
+        ObjectKind::Linear { shape, .. } => shape.vertices().first().copied(),
+        _ => None,
+    }
+}
+
+/// Where a plant's "not safe to harvest" badge goes: top-right of the canopy,
+/// or half-way along a hedge.
+pub fn badge_place(kind: &ObjectKind) -> Option<Point> {
+    match kind {
+        ObjectKind::Plant {
+            position, spread, ..
+        } => {
+            let d = spread / 2.0 * FRAC_1_SQRT_2;
+            Some(Point::new(position.x + d, position.y - d))
+        }
+        ObjectKind::Linear { shape, .. } => midpoint(&shape.vertices()),
+        _ => None,
+    }
+}
+
+/// Half-way along a line, by length.
+fn midpoint(points: &[Point]) -> Option<Point> {
+    let total: f64 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let mut left = total / 2.0;
+    for w in points.windows(2) {
+        let len = w[0].distance(w[1]);
+        if len >= left && len > 0.0 {
+            return Some(w[0].lerp(w[1], left / len));
+        }
+        left -= len;
+    }
+    points.first().copied()
+}
+
+/// The size of the dots and badges on screen (px), across half of them.
+pub const DOT_PX: f64 = 6.0;
+pub const BADGE_PX: f64 = 8.0;
+/// Air between a mark and a name (px).
+const MARK_GAP_PX: f64 = 1.0;
+
+/// The space the dots and badges take on the plan (world mm), for names to
+/// keep clear of.
+pub fn mark_boxes(doc: &Document, today: Date, mm_per_px: f64) -> Vec<Rect> {
+    let around = |at: Point, px: f64| {
+        let side = 2.0 * (px + MARK_GAP_PX) * mm_per_px;
+        Rect::from_center_size(at, (side, side))
+    };
+    let kind = |id| doc.object(id).map(|o| &o.kind);
+    let dots = plan_dots(doc, today)
+        .into_iter()
+        .filter_map(|id| Some(around(dot_place(kind(id)?)?, DOT_PX)));
+    let badges = garden_marks(doc, today)
+        .into_iter()
+        .filter(|m| m.not_safe)
+        .filter_map(|m| Some(around(badge_place(kind(m.id)?)?, BADGE_PX)));
+    dots.chain(badges).collect()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComingUp {
     pub task: TaskId,
@@ -454,7 +526,6 @@ mod tests {
     use super::*;
     use crate::test_util::doc_with;
     use loma_core::command::Command;
-    use loma_core::geometry::Point;
     use loma_core::model::{
         Health, LogEntry, LogId, ObjectKind, PlantCare, PlantCategory, PlantSymbol, Product,
         ProductId, ProductKind, Repeat, Target,
@@ -567,6 +638,33 @@ mod tests {
 
     fn every(days: u32) -> Repeat {
         Repeat::Every { days }
+    }
+
+    #[test]
+    fn mark_boxes_follow_the_dots_and_badges() {
+        let mut fx = fixture();
+        assert!(mark_boxes(&fx.doc, today(), 10.0).is_empty());
+        fx.doc.tasks.push(task(
+            Target::Plants { ids: vec![fx.a] },
+            Job::Fed,
+            every(7),
+            None,
+            "2026-06-10",
+        ));
+        let boxes = mark_boxes(&fx.doc, today(), 10.0);
+        let dot = dot_place(&fx.doc.objects[0].kind).unwrap();
+        assert!(
+            dot.x < 0.0 && dot.y < 0.0,
+            "top-left of the canopy: {dot:?}"
+        );
+        assert_eq!(boxes, vec![Rect::from_center_size(dot, (140.0, 140.0))]);
+
+        let (b, copper) = (fx.b, fx.copper);
+        log(&mut fx, Job::Sprayed, "2026-06-01", &[b], Some(copper));
+        let boxes = mark_boxes(&fx.doc, today(), 10.0);
+        let badge = badge_place(&fx.doc.objects[1].kind).unwrap();
+        assert!(badge.x > 5000.0 && badge.y < 0.0, "top-right: {badge:?}");
+        assert!(boxes.contains(&Rect::from_center_size(badge, (180.0, 180.0))));
     }
 
     #[test]

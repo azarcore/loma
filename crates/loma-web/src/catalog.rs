@@ -11,11 +11,12 @@ use loma_editor::custom_plants::{FormError, PlantForm, form_from_plant, plant_fr
 use loma_editor::search::{recent_entries, remember, search};
 use loma_editor::state::EditorState;
 use loma_editor::strings::{EN, category_label};
+use loma_editor::tool_list::ToolId;
 use loma_editor::tools::ToolKind;
 use wasm_bindgen::JsCast;
 
 use crate::app::{LastPlant, now};
-use crate::icons::{Icon, icon};
+use crate::icons::{Icon, icon, tool_icon};
 use crate::library::Library;
 use crate::plan_art::plant_swatch;
 
@@ -51,31 +52,33 @@ fn save_recent(ids: &[String]) {
     }
 }
 
-fn feature_icon(f: FeatureId) -> Icon {
+/// The tool that draws the same thing, for its picture.
+fn feature_picture(f: FeatureId) -> ToolId {
     match f {
-        FeatureId::Bed => Icon::Bed,
-        FeatureId::Lawn => Icon::Lawn,
-        FeatureId::Paving => Icon::Paving,
-        FeatureId::Gravel => Icon::Gravel,
-        FeatureId::Water => Icon::Water,
-        FeatureId::Path => Icon::Path,
-        FeatureId::Fence => Icon::Fence,
-        FeatureId::Wall => Icon::Wall,
-        FeatureId::Hedge => Icon::Hedge,
-        FeatureId::RaisedBed => Icon::RectBed,
+        FeatureId::Bed => ToolId::Bed,
+        FeatureId::Lawn => ToolId::Lawn,
+        FeatureId::Paving => ToolId::Paving,
+        FeatureId::Gravel => ToolId::Gravel,
+        FeatureId::Water => ToolId::Water,
+        FeatureId::Path => ToolId::Path,
+        FeatureId::Fence => ToolId::Fence,
+        FeatureId::Wall => ToolId::Wall,
+        FeatureId::Hedge => ToolId::Hedge,
+        FeatureId::RaisedBed => ToolId::RectBed,
         FeatureId::Shed | FeatureId::Greenhouse | FeatureId::Pergola | FeatureId::Seating => {
-            Icon::Structure
+            ToolId::Structure
         }
     }
 }
 
-fn house_icon(t: HouseTool) -> Icon {
+fn house_tool_id(t: HouseTool) -> ToolId {
     match t {
-        HouseTool::ExteriorWall | HouseTool::InteriorWall => Icon::Wall,
-        HouseTool::Door => Icon::Door,
-        HouseTool::Window => Icon::Window,
-        HouseTool::Room => Icon::Room,
-        HouseTool::FillRoom => Icon::FillRoom,
+        HouseTool::ExteriorWall => ToolId::HouseWall,
+        HouseTool::InteriorWall => ToolId::InteriorWall,
+        HouseTool::Door => ToolId::Door,
+        HouseTool::Window => ToolId::Window,
+        HouseTool::Room => ToolId::Room,
+        HouseTool::FillRoom => ToolId::FillRoom,
     }
 }
 
@@ -107,6 +110,17 @@ fn reveal_highlight() {
 /// Open the catalog and put the cursor in its search box.
 pub fn focus_search(open: RwSignal<bool>) {
     open.set(true);
+    // on a phone its keyboard would cover the plants
+    let touch = web_sys::window()
+        .and_then(|w| {
+            w.match_media("(max-width: 768px) and (pointer: coarse)")
+                .ok()
+        })
+        .flatten()
+        .is_some_and(|m| m.matches());
+    if touch {
+        return;
+    }
     request_animation_frame(|| {
         if let Some(el) = web_sys::window()
             .and_then(|w| w.document())
@@ -452,14 +466,14 @@ pub fn CatalogPanel() -> impl IntoView {
             }
             EntryKind::Feature(f) => view! {
                 <button class="specimen feature" class:highlight=is_hl on:click=move |_| pick(i)>
-                    <span class="feature-icon">{icon(feature_icon(*f))}</span>
+                    <span class="feature-icon">{tool_icon(feature_picture(*f))}</span>
                     <span class="specimen-name">{entry.name.clone()}</span>
                 </button>
             }
             .into_any(),
             EntryKind::House(t) => view! {
                 <button class="specimen feature" class:highlight=is_hl on:click=move |_| pick(i)>
-                    <span class="feature-icon">{icon(house_icon(*t))}</span>
+                    <span class="feature-icon">{tool_icon(house_tool_id(*t))}</span>
                     <span class="specimen-name">{entry.name.clone()}</span>
                 </button>
             }

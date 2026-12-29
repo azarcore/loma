@@ -177,7 +177,10 @@ pub fn plan_svg(
         let on = g.get_attribute("data-names").as_deref() == Some("on");
         let names = if on {
             state.with_untracked(|s| {
-                labels_svg(&plan_labels(s.doc(), &[], s.part(), mm_per_px), mm_per_px)
+                labels_svg(
+                    &plan_labels(s.doc(), &[], s.part(), mm_per_px, &[]),
+                    mm_per_px,
+                )
             })
         } else {
             String::new()
