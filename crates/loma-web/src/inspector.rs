@@ -387,9 +387,15 @@ fn Arrange(count: usize) -> impl IntoView {
 fn hero(object: &Object) -> AnyView {
     match &object.kind {
         ObjectKind::Plant {
-            symbol, category, ..
-        } => view! { <div class="hero hero-plant">{plant_swatch(*symbol, *category)}</div> }
-            .into_any(),
+            symbol,
+            category,
+            catalog_id,
+            ..
+        } => {
+            let flower = loma_editor::catalog::flower_colour(catalog_id.as_deref(), *category);
+            view! { <div class="hero hero-plant">{plant_swatch(*symbol, *category, flower)}</div> }
+                .into_any()
+        }
         kind => {
             let class = format!("hero hero-sample sample-{}", style_class(kind));
             view! { <div class=class></div> }.into_any()

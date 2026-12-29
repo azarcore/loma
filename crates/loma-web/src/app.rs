@@ -396,6 +396,7 @@ pub fn App() -> impl IntoView {
     provide_context(crate::list::ListOpen(RwSignal::new(false)));
     crate::hub::provide_hub();
     provide_context(crate::layers::LayersOpen(RwSignal::new(false)));
+    crate::layers::provide_plan_names();
     let crate::library::DesignsOpen(designs_open) = expect_context::<crate::library::DesignsOpen>();
 
     let design = move || state.with(|s| s.mode() == Mode::Design);

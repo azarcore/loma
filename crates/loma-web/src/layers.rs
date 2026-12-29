@@ -14,6 +14,28 @@ use crate::icons::{Icon, icon};
 #[derive(Clone, Copy)]
 pub struct LayersOpen(pub RwSignal<bool>);
 
+const NAMES_KEY: &str = "loma.names";
+
+/// Whether names and areas are written on the plan, remembered by this browser.
+#[derive(Clone, Copy)]
+pub struct PlanNames(pub RwSignal<bool>);
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window().and_then(|w| w.local_storage().ok().flatten())
+}
+
+pub fn provide_plan_names() {
+    let saved = storage().and_then(|s| s.get_item(NAMES_KEY).ok().flatten());
+    provide_context(PlanNames(RwSignal::new(saved.as_deref() != Some("0"))));
+}
+
+fn set_names(names: RwSignal<bool>, on: bool) {
+    names.set(on);
+    if let Some(s) = storage() {
+        let _ = s.set_item(NAMES_KEY, if on { "1" } else { "0" });
+    }
+}
+
 fn error_message(e: CommandError) -> &'static str {
     match e {
         CommandError::LastLayer => EN.last_layer,
@@ -93,6 +115,7 @@ fn layer_row(layer: Layer, active: bool, message: RwSignal<Option<&'static str>>
 pub fn LayersCard() -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
     let LayersOpen(open) = expect_context::<LayersOpen>();
+    let PlanNames(names) = expect_context::<PlanNames>();
     let message = RwSignal::new(None::<&'static str>);
     let layers = Memo::new(move |_| state.with(|s| (s.doc().layers.clone(), s.active_layer_id())));
     let rows = move || {
@@ -115,6 +138,11 @@ pub fn LayersCard() -> impl IntoView {
                         {icon(Icon::Close)}
                     </button>
                 </header>
+                <label class="names-switch">
+                    <input type="checkbox" prop:checked=move || names.get()
+                        on:change=move |e| set_names(names, event_target_checked(&e)) />
+                    {EN.names_on_plan}
+                </label>
                 <ul class="layer-list">{rows}</ul>
                 {move || message.get().map(|m| view! { <p class="file-message" role="alert">{m}</p> })}
                 <button class="trace-primary" on:click=move |_| {

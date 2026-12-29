@@ -14,6 +14,7 @@ use loma_editor::handles::{Corner, HandleKind};
 
 use crate::app::{Cursor, SpaceHeld, now};
 use crate::plan_art::{defs, item_view, preview_view};
+use loma_editor::plan_labels::{labels_svg, plan_labels};
 
 /// Blur a focused inspector field so its edit is committed before a press on
 /// the plan changes the selection (which replaces the inspector panel).
@@ -433,6 +434,40 @@ fn PlanLegend() -> impl IntoView {
     view! { <div class="card legend">{bar}<div class="readout">{readout}</div></div> }
 }
 
+thread_local! {
+    /// The plan's place in the app: copies drawn outside it (prints, pictures)
+    /// find the Hub's readings through it.
+    static PLAN_OWNER: std::cell::RefCell<Option<Owner>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Everything drawn on the plan, for a view where a pixel is `mm_per_px` wide.
+fn content_view(
+    s: &EditorState,
+    selection: &[loma_core::model::ObjectId],
+    mm_per_px: f64,
+) -> impl IntoView + use<> {
+    loma_editor::render::scene_in(s.doc(), selection, Some(s.part()))
+        .into_iter()
+        .map(|it| item_view(it, mm_per_px))
+        .collect_view()
+}
+
+/// Draw the plan again inside `into`, nothing selected, with details and text
+/// for `mm_per_px` instead of the screen's zoom. It stays until the handle is
+/// dropped.
+pub fn draw_copy(
+    state: RwSignal<EditorState>,
+    into: web_sys::HtmlElement,
+    mm_per_px: f64,
+) -> impl Sized {
+    let owner = PLAN_OWNER.with(|o| o.borrow().clone()).unwrap_or_default();
+    owner.with(|| {
+        leptos::mount::mount_to(into, move || {
+            state.with_untracked(|s| content_view(s, &[], mm_per_px))
+        })
+    })
+}
+
 /// Resize corners, the rotate handle, and in node mode the points and curve
 /// controls of the selected object, drawn in screen-sized squares and dots.
 fn handles_view(s: &EditorState) -> impl IntoView + use<> {
@@ -772,15 +807,26 @@ pub fn Canvas() -> impl IntoView {
         })
     };
     let handles = move || state.with(handles_view);
-    let content = move || {
+    let content = move || state.with(|s| content_view(s, &s.selection, s.viewport.px_to_mm(1.0)));
+    PLAN_OWNER.with(|o| *o.borrow_mut() = Owner::current());
+    let crate::layers::PlanNames(names) = expect_context::<crate::layers::PlanNames>();
+    let labels = Memo::new(move |_| {
+        if !names.get() {
+            return String::new();
+        }
         state.with(|s| {
-            let mm_per_px = s.viewport.px_to_mm(1.0);
-            loma_editor::render::scene_in(s.doc(), &s.selection, Some(s.part()))
-                .into_iter()
-                .map(|it| item_view(it, mm_per_px))
-                .collect_view()
+            if !s.preview().shapes.is_empty() {
+                return String::new(); // hide while dragging
+            }
+            let mm = s.viewport.px_to_mm(1.0);
+            let mut labels = plan_labels(s.doc(), &s.selection, s.part(), mm);
+            // a single selected object has its name in the tag
+            if s.selection.len() == 1 {
+                labels.retain(|l| l.ids != s.selection);
+            }
+            labels_svg(&labels, mm)
         })
-    };
+    });
     let preview =
         move || state.with(|s| preview_view(s.preview().clone(), s.viewport.px_to_mm(1.0)));
     let transform = move || state.with(|s| s.viewport.svg_transform());
@@ -807,6 +853,8 @@ pub fn Canvas() -> impl IntoView {
                 {grid}
                 {photo}
                 <g class="plan-content">{content}</g>
+                <g class="plan-labels" data-names=move || if names.get() { "on" } else { "off" }
+                    inner_html=move || labels.get()></g>
                 {crate::sunmap::layer(expect_context::<crate::sunmap::SunMap>())}
                 {crate::garden::marks_view(state)}
                 {preview}

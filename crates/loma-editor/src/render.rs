@@ -20,6 +20,8 @@ pub enum RenderShape {
         r: f64,
         symbol: PlantSymbol,
         category: PlantCategory,
+        /// Flower or fruit colour, from the catalog; `None` = shows none.
+        flower: Option<Color>,
     },
     Line {
         from: Point,
@@ -152,6 +154,29 @@ pub fn color_css(c: Color) -> String {
     )
 }
 
+/// Give every id in an SVG, and every `url(#…)` that uses one, a suffix. A
+/// printed copy sits in the same page as the live plan: with the same ids it
+/// would borrow the live plan's patterns, and so its dark colours.
+pub fn scope_ids(svg: &str, suffix: &str) -> String {
+    let after = |text: String, start: &str, end: char| {
+        let mut out = String::with_capacity(text.len() + 256);
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(start) {
+            let from = at + start.len();
+            let Some(len) = rest[from..].find(end) else {
+                break;
+            };
+            out.push_str(&rest[..from + len]);
+            out.push_str(suffix);
+            rest = &rest[from + len..];
+        }
+        out.push_str(rest);
+        out
+    };
+    let ids = after(svg.to_string(), " id=\"", '"');
+    after(ids, "url(#", ')')
+}
+
 /// Outline of an object as drawn in move previews.
 pub fn outline(kind: &ObjectKind) -> RenderShape {
     match kind {
@@ -187,12 +212,14 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
             spread,
             symbol,
             category,
+            catalog_id,
             ..
         } => RenderShape::Plant {
             center: *position,
             r: spread / 2.0,
             symbol: *symbol,
             category: *category,
+            flower: crate::catalog::flower_colour(catalog_id.as_deref(), *category),
         },
         ObjectKind::Sensor { position, .. } => RenderShape::Path {
             d: kurbo::Shape::to_path(
@@ -533,6 +560,18 @@ mod tests {
     }
 
     #[test]
+    fn scope_ids_renames_ids_and_their_uses() {
+        let s = scope_ids(
+            r##"<pattern id="m-soil"/><path fill="url(#m-soil)" class="id"/>"##,
+            "-out",
+        );
+        assert_eq!(
+            s,
+            r##"<pattern id="m-soil-out"/><path fill="url(#m-soil-out)" class="id"/>"##
+        );
+    }
+
+    #[test]
     fn css_colour() {
         assert_eq!(color_css(Color(10, 20, 30, 255)), "rgba(10,20,30,1.000)");
     }
@@ -547,7 +586,8 @@ mod tests {
                 center: Point::new(1000., 1000.),
                 r: 300.,
                 symbol: PlantSymbol::Round,
-                category: PlantCategory::Shrub
+                category: PlantCategory::Shrub,
+                flower: None,
             }
         );
         assert_eq!(it.class, "plant");

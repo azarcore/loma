@@ -2,7 +2,7 @@
 //! other names people search for) and garden features.
 
 use loma_core::model::{
-    AreaType, LinearKind, PlantCategory as C, PlantDef, PlantSymbol as S, StructureKind,
+    AreaType, Color, LinearKind, PlantCategory as C, PlantDef, PlantSymbol as S, StructureKind,
 };
 
 use crate::strings::EN;
@@ -1527,6 +1527,49 @@ pub fn catalog_with(custom: &[PlantDef]) -> Vec<CatalogEntry> {
     entries
 }
 
+/// Flower colours on the plan. `None`: grown for its leaves.
+const FLOWERS: &[(&str, Option<Color>)] = &[
+    ("salvia", Some(Color(124, 107, 176, 255))),
+    ("geranium", Some(Color(156, 127, 192, 255))),
+    ("foxglove", Some(Color(197, 135, 174, 255))),
+    ("echinacea", Some(Color(204, 127, 158, 255))),
+    ("peony", Some(Color(221, 160, 180, 255))),
+    ("allium", Some(Color(154, 120, 184, 255))),
+    ("agapanthus", Some(Color(127, 149, 204, 255))),
+    ("sedum", Some(Color(201, 135, 146, 255))),
+    ("catmint", Some(Color(147, 144, 198, 255))),
+    ("astrantia", Some(Color(217, 180, 191, 255))),
+    ("verbena", Some(Color(166, 120, 180, 255))),
+    ("rudbeckia", Some(Color(221, 174, 69, 255))),
+    ("penstemon", Some(Color(201, 122, 144, 255))),
+    ("cosmos", Some(Color(222, 157, 187, 255))),
+    ("clematis", Some(Color(142, 119, 184, 255))),
+    ("wisteria", Some(Color(169, 155, 208, 255))),
+    ("honeysuckle", Some(Color(227, 184, 122, 255))),
+    ("climbing_rose", Some(Color(217, 142, 156, 255))),
+    ("jasmine", Some(Color(244, 241, 228, 255))),
+    ("lavender", Some(Color(148, 134, 196, 255))),
+    ("rose", Some(Color(213, 130, 147, 255))),
+    ("hosta", None),
+    ("fern", None),
+    ("alchemilla", None),
+    ("heuchera", None),
+    ("ivy", None),
+];
+
+/// The colour of a plant's flowers (or fruit) on the plan, if it shows any.
+/// Looked up, never saved: plants the catalog doesn't know get a quiet one.
+pub fn flower_colour(catalog_id: Option<&str>, category: C) -> Option<Color> {
+    if let Some((_, colour)) = catalog_id.and_then(|id| FLOWERS.iter().find(|(f, _)| *f == id)) {
+        return *colour;
+    }
+    match category {
+        C::Perennial | C::Annual | C::Climber => Some(Color(203, 179, 196, 255)),
+        C::FruitTree => Some(Color(201, 105, 90, 255)),
+        _ => None,
+    }
+}
+
 /// Every built-in plant, in catalog order.
 pub fn builtin_plants() -> Vec<PlantDef> {
     catalog()
@@ -1566,6 +1609,31 @@ mod tests {
         "lettuce",
         "basil",
     ];
+
+    #[test]
+    fn flowers_come_from_the_catalog() {
+        let quiet = Some(Color(203, 179, 196, 255));
+        assert_eq!(
+            flower_colour(Some("lavender"), C::Shrub),
+            Some(Color(148, 134, 196, 255))
+        );
+        assert_eq!(flower_colour(Some("fern"), C::Perennial), None);
+        assert_eq!(flower_colour(None, C::Perennial), quiet);
+        assert_eq!(flower_colour(Some("my-own"), C::Perennial), quiet);
+        assert_eq!(flower_colour(Some("oak"), C::Tree), None);
+        assert_eq!(
+            flower_colour(Some("apple"), C::FruitTree),
+            Some(Color(201, 105, 90, 255))
+        );
+    }
+
+    #[test]
+    fn every_flower_id_is_in_the_catalog() {
+        let ids: Vec<String> = builtin_plants().into_iter().map(|p| p.id).collect();
+        for (id, _) in FLOWERS {
+            assert!(ids.iter().any(|i| i == id), "{id} is not a plant");
+        }
+    }
 
     #[test]
     fn fruit_trees_group_is_full() {

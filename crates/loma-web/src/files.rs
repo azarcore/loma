@@ -2,6 +2,9 @@
 //! as SVG or PNG.
 
 use js_sys::{Array, Promise};
+use leptos::prelude::*;
+use loma_editor::plan_labels::{CopyTo, PICTURE_PX, copy_scale, labels_svg, plan_labels};
+use loma_editor::state::EditorState;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -122,9 +125,13 @@ fn page_css(doc: &web_sys::Document) -> String {
 }
 
 /// A standalone SVG of the plan: no grid, previews or selection, light colours,
-/// framed on `world` (mm) at 1 px = 20 mm.
+/// framed on `world` (mm), as a picture [`PICTURE_PX`] wide.
 /// With `size_mm`, the SVG is sized in millimetres (for printing at scale).
-pub fn plan_svg(world: kurbo::Rect, size_mm: Option<(f64, f64)>) -> Option<(String, f64, f64)> {
+pub fn plan_svg(
+    state: RwSignal<EditorState>,
+    world: kurbo::Rect,
+    size_mm: Option<(f64, f64)>,
+) -> Option<(String, f64, f64)> {
     let doc = document()?;
     let live = doc.query_selector("svg.plan").ok()??;
     let svg: Element = live.clone_node_with_deep(true).ok()?.unchecked_into();
@@ -136,6 +143,7 @@ pub fn plan_svg(world: kurbo::Rect, size_mm: Option<(f64, f64)>) -> Option<(Stri
         ".snap",
         ".marquee",
         ".selection",
+        ".handles",
         ".trace-photo",
     ] {
         if let Ok(nodes) = svg.query_selector_all(selector) {
@@ -149,7 +157,34 @@ pub fn plan_svg(world: kurbo::Rect, size_mm: Option<(f64, f64)>) -> Option<(Stri
     if let Ok(Some(g)) = svg.query_selector("g[transform]") {
         let _ = g.remove_attribute("transform");
     }
-    let (w, h) = (world.width() / 20.0, world.height() / 20.0);
+    // the plan again, with details and text for this copy instead of the
+    // screen's zoom
+    let to = match size_mm {
+        Some((width_mm, _)) => CopyTo::Paper { width_mm },
+        None => CopyTo::Picture,
+    };
+    let mm_per_px = copy_scale(world.width(), to);
+    let mut drawn = None; // dropping it takes the drawing away again
+    if let Ok(Some(g)) = svg.query_selector(".plan-content") {
+        g.set_inner_html("");
+        drawn = Some(crate::canvas::draw_copy(
+            state,
+            g.unchecked_into(),
+            mm_per_px,
+        ));
+    }
+    if let Ok(Some(g)) = svg.query_selector(".plan-labels") {
+        let on = g.get_attribute("data-names").as_deref() == Some("on");
+        let names = if on {
+            state.with_untracked(|s| {
+                labels_svg(&plan_labels(s.doc(), &[], s.part(), mm_per_px), mm_per_px)
+            })
+        } else {
+            String::new()
+        };
+        g.set_inner_html(&names);
+    }
+    let (w, h) = (PICTURE_PX, PICTURE_PX * world.height() / world.width());
     let _ = svg.set_attribute("xmlns", SVG_NS);
     let _ = svg.set_attribute(
         "viewBox",
@@ -173,7 +208,8 @@ pub fn plan_svg(world: kurbo::Rect, size_mm: Option<(f64, f64)>) -> Option<(Stri
     style.set_text_content(Some(&page_css(&doc)));
     let _ = svg.prepend_with_node_1(&style);
     let text = XmlSerializer::new().ok()?.serialize_to_string(&svg).ok()?;
-    Some((text, w, h))
+    drop(drawn);
+    Some((loma_editor::render::scope_ids(&text, "-out"), w, h))
 }
 
 /// Rasterise an SVG string to a PNG `width_px` wide.
