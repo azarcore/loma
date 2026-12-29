@@ -102,6 +102,8 @@ Log every job, track plant health, follow spray labels, get reminded when things
 The **Garden | House** switch at the top picks what you're working on; the other part stays on the plan, faded, so the
 house and garden always line up and share the same sun.
 
+<img src="docs/screenshots/rooms.png" alt="A furnished house plan in House mode: six rooms made from their walls, each with its name and floor area" />
+
 - **Walls** with real thickness and height — outside and interior walls that join cleanly at any angle and at
   T-junctions, on the plan and in 3D. Each straight piece is a wall of its own with its own length and thickness: drag a
   wall or a corner and the walls it meets follow, or double-click a wall to pick every wall joined to it.
