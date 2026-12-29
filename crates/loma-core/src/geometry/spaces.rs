@@ -1,7 +1,7 @@
 //! The spaces house walls close off, traced from the walls' own outlines so
 //! a room is exactly what is drawn between them.
 //!
-//! The outlines are cut where they meet, the pieces with wall on one side and
+//! Gaps too narrow to see are filled, the outlines are cut where they meet, the pieces with wall on one side and
 //! free space on the other are kept, and following them round gives each
 //! space's edge, and the edges of anything standing free inside it.
 
@@ -13,11 +13,12 @@ use super::{Point, WallOutline};
 
 /// Points this close (mm) are one.
 const SAME: f64 = 0.1;
-/// How far to each side of a piece to look for wall (mm): narrower gaps count
-/// as closed.
-const LOOK: f64 = 1.0;
-/// Breaks up to this long (mm) are bridged: where a gap too narrow to see
-/// between two walls opens onto a space.
+/// Gaps between walls up to this wide (mm) are too narrow to see: they count
+/// as wall.
+const HAIR: f64 = 1.0;
+/// How far to each side of a piece to look for wall (mm).
+const LOOK: f64 = 0.05;
+/// Breaks up to this long (mm) are bridged, should rounding leave any.
 const BRIDGE: f64 = 2.0;
 /// Smaller spaces (mm²) are slivers, not spaces.
 const SMALLEST: f64 = 10_000.0;
@@ -179,6 +180,15 @@ struct Solid {
 }
 
 impl Solid {
+    fn new(ring: Vec<Point>) -> Solid {
+        let (mut lo, mut hi) = (ring[0], ring[0]);
+        for p in &ring {
+            lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
+            hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
+        }
+        Solid { ring, lo, hi }
+    }
+
     fn contains(&self, p: Point) -> bool {
         if p.x < self.lo.x || p.x > self.hi.x || p.y < self.lo.y || p.y > self.hi.y {
             return false;
@@ -225,41 +235,111 @@ impl Points {
     }
 }
 
+/// How far apart two segments that don't cross are.
+fn apart((a, b): (Point, Point), (c, d): (Point, Point)) -> f64 {
+    let to = |p: Point, a: Point, b: Point| {
+        let v = b - a;
+        let t = ((p - a).dot(v) / v.hypot2()).clamp(0.0, 1.0);
+        p.distance(a + v * t)
+    };
+    (to(a, c, d).min(to(b, c, d))).min(to(c, a, b).min(to(d, a, b)))
+}
+
+/// The gaps too narrow to see between two walls, as solids.
+fn hair_gaps(solids: &[Solid]) -> Vec<Solid> {
+    let mut out = Vec::new();
+    for (i, s) in solids.iter().enumerate() {
+        for t in &solids[i + 1..] {
+            let far = |lo: f64, hi: f64| lo > hi + HAIR;
+            if far(s.lo.x, t.hi.x)
+                || far(t.lo.x, s.hi.x)
+                || far(s.lo.y, t.hi.y)
+                || far(t.lo.y, s.hi.y)
+            {
+                continue;
+            }
+            for e in edges(&s.ring) {
+                out.extend(edges(&t.ring).filter_map(|f| hair_gap(e, f)));
+            }
+        }
+    }
+    out
+}
+
+/// The gap between two edges that come within `HAIR` without touching.
+fn hair_gap(e: (Point, Point), f: (Point, Point)) -> Option<Solid> {
+    let (v, w) = (e.1 - e.0, f.1 - f.0);
+    let (vl, wl) = (v.hypot(), w.hypot());
+    // edges at more than 60 degrees face each other nowhere
+    if vl <= SAME || wl <= SAME || v.dot(w).abs() < 0.5 * vl * wl {
+        return None;
+    }
+    let (v, w) = (v / vl, w / wl);
+    // quickly: both ends well to one side
+    let off = |p: Point| w.cross(p - f.0);
+    let (o0, o1) = (off(e.0), off(e.1));
+    if o0.min(o1) > HAIR || o0.max(o1) < -HAIR || crossing(e, f).is_some() {
+        return None;
+    }
+    let gap = apart(e, f);
+    if !(1e-6..=HAIR + 1e-6).contains(&gap) {
+        return None;
+    }
+    // the part of `e` beside `f` and near it
+    let (mut from, mut to) = (0.0_f64, vl);
+    let mut keep = |at: f64, slope: f64, lo: f64, hi: f64| {
+        if slope.abs() < 1e-12 {
+            if at < lo || at > hi {
+                to = -1.0;
+            }
+        } else {
+            let (p, q) = ((lo - at) / slope, (hi - at) / slope);
+            from = from.max(p.min(q));
+            to = to.min(p.max(q));
+        }
+    };
+    keep((e.0 - f.0).dot(w), v.dot(w), 0.0, wl);
+    keep(o0, w.cross(v), -2.0 * HAIR, 2.0 * HAIR);
+    if to - from <= 1e-6 {
+        return None;
+    }
+    let (p, q) = (e.0 + v * from, e.0 + v * to);
+    let on_f = |p: Point| f.0 + w * (p - f.0).dot(w);
+    Some(Solid::new(vec![p, q, on_f(q), on_f(p)]))
+}
+
 /// Every wall edge, cut where it meets another.
 fn cut_edges(solids: &[Solid]) -> Vec<(Point, Point)> {
     let mut all: Vec<(Point, Point)> = solids.iter().flat_map(|s| edges(&s.ring)).collect();
     all.retain(|(a, b)| a.distance(*b) > SAME);
     all.sort_by(|p, q| p.0.x.min(p.1.x).total_cmp(&q.0.x.min(q.1.x)));
     let mut cuts: Vec<Vec<Point>> = vec![Vec::new(); all.len()];
-    // the point of an edge nearest `p`, if `p` is close enough to matter
+    // whether `p` is on an edge
     let near = |(a, b): (Point, Point), p: Point| {
         let v = b - a;
         let t = (p - a).dot(v) / v.hypot2();
         let q = a + v * t;
-        ((0.0..=1.0).contains(&t) && q.distance(p) <= LOOK).then_some(q)
+        (0.0..=1.0).contains(&t) && q.distance(p) <= SAME
     };
     for i in 0..all.len() {
         let e = all[i];
         let (right, lo, hi) = (e.0.x.max(e.1.x), e.0.y.min(e.1.y), e.0.y.max(e.1.y));
         for j in i + 1..all.len() {
             let f = all[j];
-            if f.0.x.min(f.1.x) > right + LOOK {
+            if f.0.x.min(f.1.x) > right + SAME {
                 break;
             }
-            if f.0.y.min(f.1.y) > hi + LOOK || f.0.y.max(f.1.y) < lo - LOOK {
+            if f.0.y.min(f.1.y) > hi + SAME || f.0.y.max(f.1.y) < lo - SAME {
                 continue;
             }
-            let mut touching = false;
             for (on_edge, k, ends) in [(e, i, f), (f, j, e)] {
                 for p in [ends.0, ends.1] {
-                    if let Some(q) = near(on_edge, p) {
-                        let same = q.distance(p) <= SAME;
-                        cuts[k].push(if same { p } else { q });
-                        touching |= same;
+                    if near(on_edge, p) {
+                        cuts[k].push(p);
                     }
                 }
             }
-            if !touching && let Some(p) = crossing(e, f) {
+            if let Some(p) = crossing(e, f) {
                 cuts[i].push(p);
                 cuts[j].push(p);
             }
@@ -276,8 +356,7 @@ fn cut_edges(solids: &[Solid]) -> Vec<(Point, Point)> {
         .collect()
 }
 
-/// Close the small breaks left where a gap too narrow to see opens onto a
-/// space: join each piece that leads nowhere to the nearest that comes from
+/// Close the small breaks rounding may leave: join each piece that leads nowhere to the nearest that comes from
 /// nowhere.
 fn bridge(at: &[Point], next: &mut [Vec<usize>]) {
     let mut spare = vec![0i32; at.len()];
@@ -334,19 +413,14 @@ fn tidy(mut ring: Vec<Point>) -> Vec<Point> {
 
 /// The spaces the walls close off, largest first.
 pub fn spaces(outlines: &[WallOutline]) -> Vec<Space> {
-    let solids: Vec<Solid> = outlines
+    let mut solids: Vec<Solid> = outlines
         .iter()
         .map(WallOutline::polygon)
         .filter(|r| r.iter().all(|p| p.is_finite()) && signed_area(r).abs() > 1e-6)
-        .map(|ring| {
-            let (mut lo, mut hi) = (ring[0], ring[0]);
-            for p in &ring {
-                lo = Point::new(lo.x.min(p.x), lo.y.min(p.y));
-                hi = Point::new(hi.x.max(p.x), hi.y.max(p.y));
-            }
-            Solid { ring, lo, hi }
-        })
+        .map(Solid::new)
         .collect();
+    let gaps = hair_gaps(&solids);
+    solids.extend(gaps);
     let wall = |p: Point| solids.iter().any(|s| s.contains(p));
 
     // the pieces between wall and free space, free space on the side reached

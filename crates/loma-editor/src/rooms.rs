@@ -58,8 +58,12 @@ fn shifted(s: &Space, d: Vec2) -> Space {
 /// sharing it, most first.
 struct Follower<'a> {
     room: &'a Object,
+    /// Locked, or on a locked or hidden layer: never deleted.
+    kept: bool,
     floor: Space,
     wants: Vec<(usize, f64)>,
+    /// Its floor is now in other spaces, so without one it's gone.
+    lost: bool,
 }
 
 /// How far each wall that moved without turning or stretching went, once each.
@@ -85,6 +89,27 @@ fn wall_steps(before: &Document, after: &Document) -> Vec<Vec2> {
     }
     steps.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)));
     steps
+}
+
+/// The spaces `floor` could go on being, most shared first: those that hold
+/// half of it, or that it holds half of. A sliver of floor is no claim.
+fn wanted(now: &[Space], floor: &Space) -> Vec<(usize, f64)> {
+    let mut out = shared(now, floor);
+    let least = |i: usize| now[i].area().min(floor.area()) / 2.0;
+    let real = out.iter().filter(|w| w.1 >= least(w.0)).count();
+    if real > 0 {
+        out.retain(|w| w.1 >= least(w.0));
+    } else if covered(&out, floor) {
+        out.truncate(1);
+    } else {
+        out.clear();
+    }
+    out
+}
+
+/// True when at least half of `floor` is in the spaces sharing it.
+fn covered(shared: &[(usize, f64)], floor: &Space) -> bool {
+    shared.iter().map(|w| w.1).sum::<f64>() >= floor.area() / 2.0
 }
 
 /// The spaces sharing floor with `floor`, most first.
@@ -138,6 +163,10 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
         })
         .collect();
 
+    let kept = |o: &Object| {
+        let layer = after.layer(o.layer);
+        o.locked || !layer.is_some_and(|l| l.visible && !l.locked)
+    };
     // where each room that follows its walls had its floor
     let mut floors: Vec<Follower> = after
         .objects
@@ -148,18 +177,21 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
             let unmoved = before.object(o.id).is_some_and(|b| b.kind == o.kind);
             let home = shared(&was, &floor).first().copied().filter(|_| unmoved);
             let floor = shifted(&floor, home.map_or(Vec2::ZERO, |(i, _)| went[i]));
-            let wants = shared(&now, &floor);
+            let wants = wanted(&now, &floor);
+            let lost = covered(&shared(&now, &floor), &floor);
             Some(Follower {
                 room: o,
+                kept: kept(o),
                 floor,
                 wants,
+                lost,
             })
         })
         .collect();
-    // locked rooms choose first, then those with most floor to keep
+    // rooms to be kept choose first, then those with most floor to keep
     floors.sort_by(|a, b| {
         let most = |f: &Follower| f.wants.first().map_or(0.0, |w| w.1);
-        (b.room.locked.cmp(&a.room.locked))
+        (b.kept.cmp(&a.kept))
             .then(most(b).total_cmp(&most(a)))
             .then(a.room.id.cmp(&b.room.id))
     });
@@ -167,7 +199,7 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
     let moved: Vec<Space> = was.iter().zip(&went).map(|(s, d)| shifted(s, *d)).collect();
     let empty = (was.iter().zip(&moved))
         .filter(|(old, _)| room_in(before, old).is_none())
-        .map(|(_, new)| shared(&now, new));
+        .map(|(_, new)| wanted(&now, new));
     let wants: Vec<Vec<usize>> = (floors.iter().map(|f| f.wants.clone()))
         .chain(empty)
         .map(|w| w.into_iter().map(|(space, _)| space).collect())
@@ -209,7 +241,7 @@ pub fn follow(before: &Document, after: &Document) -> RoomChanges {
     }
     // rooms whose space went to another; one that is only open stays as it is
     for (f, given) in floors.iter().zip(given) {
-        if !given && !f.wants.is_empty() && !f.room.locked {
+        if !given && f.lost && !f.kept {
             out.commands.push(Command::Delete { id: f.room.id });
             out.merged = true;
         }
@@ -609,12 +641,101 @@ mod tests {
             ("Larder", 1.3 * 3.7),
         ];
         is_list(&s, &twice);
-        // and still when the copy is pulled away
-        drag(&mut s, p(2500., 500.), p(22_500., 500.));
+        assert_eq!(s.notice(), Some(EN.copy_beside));
+        // the copy stands clear, so a wall drawn elsewhere changes nothing
+        let (dx, _) = apart(&s);
+        assert!(dx >= 5300., "{dx}");
+        draw(
+            &mut s,
+            HouseTool::ExteriorWall,
+            &[(30_000., 0.), (30_000., 3000.)],
+        );
+        is_list(&s, &twice);
+        // and still when it is moved
+        let copies: Vec<_> = s.doc().objects.iter().map(|o| o.id).collect();
+        s.selection = copies[7..14].to_vec();
+        drag(&mut s, p(dx + 2500., 0.), p(dx + 2500., 9000.));
         is_list(&s, &twice);
         assert_eq!(s.notice(), None);
         assert_eq!(room_at(&s, p(4000., 2000.)).name, "Kitchen");
-        assert_eq!(room_at(&s, p(24_500., 2500.)).name, "Kitchen");
+        assert_eq!(room_at(&s, p(dx + 4000., 11_000.)).name, "Kitchen");
+    }
+
+    /// How far the second Kitchen is from the first.
+    fn apart(s: &EditorState) -> (f64, f64) {
+        let mut at: Vec<Point> = rooms(s)
+            .iter()
+            .filter(|o| o.name == "Kitchen")
+            .map(|o| room_space(&o.kind).unwrap().inside_point())
+            .collect();
+        at.sort_by(|a, b| a.x.total_cmp(&b.x));
+        (at[1].x - at[0].x, at[1].y - at[0].y)
+    }
+
+    #[test]
+    fn copying_a_house_twice_keeps_every_copy_clear() {
+        let mut s = house();
+        for _ in 0..2 {
+            s.selection = s.doc().objects[..5].iter().map(|o| o.id).collect();
+            s.duplicate_selection(1);
+        }
+        let floors: Vec<_> = rooms(&s)
+            .iter()
+            .map(|o| room_space(&o.kind).unwrap())
+            .collect();
+        assert_eq!(floors.len(), 3);
+        for (i, a) in floors.iter().enumerate() {
+            assert!(floors[..i].iter().all(|b| a.overlap(b) < 1.));
+        }
+        // a single wall still lands half a metre off
+        let mut s = house();
+        let (id, start) = (s.doc().objects.iter())
+            .find_map(|o| match o.kind {
+                ObjectKind::Wall { start, .. } => Some((o.id, start)),
+                _ => None,
+            })
+            .unwrap();
+        s.selection = vec![id];
+        s.duplicate_selection(1);
+        let copy = s.doc().object(s.selection[0]).unwrap();
+        assert!(matches!(copy.kind, ObjectKind::Wall { start: c, .. }
+            if (c - start - kurbo::Vec2::new(500., 500.)).hypot() < 1e-6));
+    }
+
+    #[test]
+    fn an_open_room_stays_when_a_neighbour_moves_into_it() {
+        let mut s = divided(2500.);
+        name(&mut s, p(1000., 2000.), "Kitchen");
+        name(&mut s, p(4000., 2000.), "Bedroom");
+        click(&mut s, p(5000., 1000.), NO);
+        s.delete_selection(1);
+        let bedroom = room_at(&s, p(4000., 2000.));
+        drag(&mut s, p(2500., 1000.), p(2700., 1000.));
+        assert_eq!(list(&s).len(), 2, "{:?}", list(&s));
+        assert_eq!(room_at(&s, p(4000., 2000.)).kind, bedroom.kind);
+        assert_eq!(s.notice(), None);
+    }
+
+    #[test]
+    fn a_room_on_a_locked_or_hidden_layer_is_never_deleted() {
+        for hidden in [false, true] {
+            let mut s = divided(2500.);
+            let bed = name(&mut s, p(4000., 2000.), "Bed");
+            let id = loma_core::model::LayerId::new();
+            let layer = loma_core::model::Layer {
+                id,
+                name: "Kept".into(),
+                visible: !hidden,
+                locked: !hidden,
+            };
+            s.execute(super::Command::UpsertLayer { layer }, 1);
+            let mut o = s.doc().object(bed).unwrap().clone();
+            o.layer = id;
+            s.replace_object(o, 1).unwrap();
+            click(&mut s, p(2500., 1000.), NO);
+            s.delete_selection(1);
+            assert!(s.doc().object(bed).is_some(), "{hidden}");
+        }
     }
 
     #[test]

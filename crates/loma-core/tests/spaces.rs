@@ -354,3 +354,77 @@ fn any_walls_give_whole_spaces() {
     }
     assert!(some > 60, "only {some} spaces");
 }
+
+/// Areas in m², to 0.01, largest first.
+fn sizes(walls: &[W]) -> Vec<f64> {
+    let m2 = |s: &Space| (s.area() / 1e4).round() / 100.;
+    found(walls).iter().map(m2).collect()
+}
+
+#[test]
+fn a_pocket_too_narrow_to_see_doesnt_lose_the_room() {
+    let big = || ring(&[(0., 0.), (6500., 0.), (6500., 5500.), (0., 5500.)], 200.);
+    // a wall lying on another, a hair out of line
+    assert_eq!(
+        sizes(&with(big(), &[((0., 0.), (-0.5, 2500.), 200.)])),
+        [33.39]
+    );
+    // a dividing wall in two parts, end to end
+    let parts = |from: f64, gap: f64| {
+        with(
+            big(),
+            &[
+                ((from, 1500.), (4000., 1500.), 100.),
+                ((4000. + gap, 1500.), (6500., 1500.), 200.),
+            ],
+        )
+    };
+    for gap in [0.05, 0.3, 0.5, 1.] {
+        assert_eq!(sizes(&parts(0., gap)).len(), 2, "{gap}");
+    }
+    assert_eq!(sizes(&parts(0., 5.)).len(), 1);
+    // the same, not reaching the far side: one room, without the wall's floor
+    let whole = 6.3 * 5.3;
+    let free = sizes(&parts(500., 1.));
+    assert_eq!(free.len(), 1);
+    assert!(
+        (free[0] - (whole - 3.5 * 0.1 - 2.4 * 0.2)).abs() < 0.011,
+        "{free:?}"
+    );
+}
+
+/// Slanted walls ending near one another, a hair to a few mm apart: the house
+/// always has its floor, less the walls standing in it.
+#[test]
+fn near_misses_never_lose_floor() {
+    let mut seed = 5u64;
+    let mut next = |lo: f64, hi: f64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        lo + (hi - lo) * ((seed >> 33) % 100_000) as f64 / 1e5
+    };
+    for i in 0..400 {
+        let a = (next(800., 5700.), next(800., 4700.));
+        let b = (next(800., 5700.), next(800., 4700.));
+        let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+        let l = vx.hypot(vy).max(1.);
+        // the second starts beside the first, a small gap away
+        let gap = 100. + next(-0.5, 3.);
+        let t = next(0.1, 0.9);
+        let c = (a.0 + vx * t - vy / l * gap, a.1 + vy * t + vx / l * gap);
+        let k = next(-0.02, 0.02);
+        let d = (c.0 + (vx - vy * k) * 0.3, c.1 + (vy + vx * k) * 0.3);
+        let walls = with(
+            ring(&[(0., 0.), (6500., 0.), (6500., 5500.), (0., 5500.)], 200.),
+            &[(a, b, 100.), (c, d, 100.)],
+        );
+        let got: f64 = found(&walls).iter().map(Space::area).sum();
+        let most = 6300. * 5300.;
+        let walls_floor = 1.3 * l * 100.;
+        assert!(
+            got < most - l * 90. && got > most - walls_floor - 40_000.,
+            "{i}: {walls:?}: {got} of {most}"
+        );
+    }
+}

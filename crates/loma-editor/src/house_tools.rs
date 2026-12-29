@@ -995,11 +995,8 @@ mod tests {
             .collect();
         assert!(old.contains(&on[0].wall) && !old.contains(&on[1].wall));
         assert_eq!(on[0].at, on[1].at);
-        let y = |w| loma_core::query::wall_frame(s.doc(), w).unwrap().start;
-        assert!(
-            y(on[1].wall).distance(y(on[0].wall)) < 2000.,
-            "the same side of the copy"
-        );
+        let y = |w| loma_core::query::wall_frame(s.doc(), w).unwrap().start.y;
+        assert_eq!(y(on[1].wall), y(on[0].wall), "the same side of the copy");
     }
 
     /// The house with a 100 wall from `a` to `b`.
@@ -1065,6 +1062,32 @@ mod tests {
             assert!(s.undo(3), "one step");
             assert_eq!(wall_ends(&s)[4], ((2500., 0.), (2500., 3850.)));
             s.selection.clear();
+        }
+    }
+
+    #[test]
+    fn a_door_that_no_longer_fits_goes_whichever_way_its_wall_was_drawn() {
+        let (top, bottom) = ((2500., 0.), (2500., 4000.));
+        for (a, b) in [(top, bottom), (bottom, top)] {
+            let mut s = with_inner(a, b);
+            s.set_tool(house_tool(HouseTool::Door));
+            click(&mut s, Point::new(2500., 1500.), NO);
+            s.set_tool(ToolKind::Select);
+            s.selection.clear();
+            drag(&mut s, Point::new(1000., 0.), Point::new(1000., 3300.), ALT);
+            let inner = wall_ends(&s)[4];
+            assert_eq!((inner.0.1 - inner.1.1).abs(), 700., "{inner:?}");
+            assert!(kinds(&s, |k| matches!(k, ObjectKind::Opening { .. })).is_empty());
+            assert_eq!(s.notice(), Some(crate::strings::EN.opening_gone));
+            assert!(s.undo(3), "one step");
+            assert_eq!(
+                kinds(&s, |k| matches!(k, ObjectKind::Opening { .. })).len(),
+                1
+            );
+            // deleting a wall with its door needs no message
+            s.selection = vec![s.doc().objects[4].id];
+            s.delete_selection(4);
+            assert_ne!(s.notice(), Some(crate::strings::EN.opening_gone));
         }
     }
 
