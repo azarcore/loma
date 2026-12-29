@@ -73,6 +73,10 @@ pub fn up_to(doc: &Document, floor: Option<StoreyId>) -> Document {
     let mut out = cut(doc, |o| {
         o.storey.is_none_or(|f| storeys.iter().any(|s| s.id == f))
     });
+    if kept < doc.storeys.len() {
+        // as high as it was, so its stairs keep their steps
+        out.ground_ceiling = Some(doc.ceiling(None));
+    }
     out.storeys.truncate(kept);
     out
 }

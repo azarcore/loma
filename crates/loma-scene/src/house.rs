@@ -1,9 +1,9 @@
 //! The house in 3D: walls with real door and window openings, room floors,
 //! and furniture as simple blocks.
 
-use loma_core::geometry::{Point, Shape, WallOutline};
-use loma_core::model::{Color, Document, FLOOR_MM, Object, ObjectKind, OpeningKind, StoreyId};
-use loma_core::query::clamp_at;
+use loma_core::geometry::{Point, Shape, StairPlan, WallOutline};
+use loma_core::model::{Color, Document, FLOOR_MM, Object, ObjectKind, OpeningKind};
+use loma_core::query::{clamp_at, room_floor};
 
 use crate::{MeshBuilder, surfaces};
 
@@ -12,6 +12,10 @@ pub(crate) const FLOOR_M: f64 = 0.02;
 
 pub(crate) const WALL_COLOR: Color = Color(236, 232, 224, 255);
 pub(crate) const FURNITURE_COLOR: Color = Color(176, 160, 140, 255);
+/// Oak, a little darker than a wooden floor so the steps stand out on it.
+pub(crate) const STAIRS_COLOR: Color = Color(201, 170, 126, 255);
+/// How far a step reaches below the top of the one before it (mm).
+const STEP_DEPTH: f64 = 200.0;
 
 /// A piece of wall: `outline` (mm on the plan) from `y0` to `y1` metres, with
 /// an underside when it hangs over an opening.
@@ -75,21 +79,49 @@ pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joine
     wall_piece(b, &joined.slice(from, f64::INFINITY), foot, top);
 }
 
-/// A room's floor without its holes: just above the ground, or a slab between
-/// two floors when upstairs.
+/// A room's floor without its holes and `wells`, where stairs come up through
+/// it: just above the ground, or a slab between two floors when upstairs.
+/// Nothing when it is open all over; None when it can't be filled.
 pub(crate) fn add_floor(
     b: &mut MeshBuilder,
     doc: &Document,
-    storey: Option<StoreyId>,
-    shape: &Shape,
-    holes: &[Shape],
+    room: &Object,
+    wells: &[Vec<Point>],
 ) -> Option<()> {
-    let level = doc.level(storey);
+    let ObjectKind::Room { shape, holes, .. } = &room.kind else {
+        return None;
+    };
+    let level = doc.level(room.storey);
     let top = level / 1000.0 + FLOOR_M;
-    if storey.is_none() {
-        return surfaces::add_top_with_holes(b, shape, holes, top);
+    let mut part = |shape: &Shape, holes: &[Shape]| {
+        if room.storey.is_none() {
+            return surfaces::add_top_with_holes(b, shape, holes, top);
+        }
+        surfaces::add_slab(b, shape, holes, (level - FLOOR_MM) / 1000.0, top)
+    };
+    let Some(left) = room_floor(&room.kind, wells) else {
+        return part(shape, holes);
+    };
+    let ring = |r: &Vec<Point>| Shape::polyline(r, true);
+    left.iter().try_for_each(|s| {
+        let holes: Vec<Shape> = s.holes.iter().map(ring).collect();
+        part(&ring(&s.outer), &holes)
+    })
+}
+
+/// Stairs from the floor at `level` metres: every step a block, its underside
+/// a little below the step before it, so from below they climb too.
+pub(crate) fn add_stairs(b: &mut MeshBuilder, plan: &StairPlan, level: f64) -> Option<()> {
+    let floor = level + FLOOR_M;
+    let mut before = 0.0;
+    for t in &plan.treads {
+        let shape = Shape::polyline(&t.outline, true);
+        let bottom = floor + (before - STEP_DEPTH).max(0.0) / 1000.0;
+        surfaces::add_prism(b, &shape, bottom, floor + t.top / 1000.0)?;
+        surfaces::add_underside(b, &shape, bottom)?;
+        before = t.top;
     }
-    surfaces::add_slab(b, shape, holes, (level - FLOOR_MM) / 1000.0, top)
+    Some(())
 }
 
 /// A piece of furniture as a block on its (turned) footprint, standing at
@@ -131,12 +163,12 @@ pub(crate) fn add_furniture(b: &mut MeshBuilder, kind: &ObjectKind, level: f64) 
 #[cfg(test)]
 mod tests {
     use super::WALL_COLOR;
-    use crate::{MeshData, SurfaceKind, build};
+    use crate::{MeshData, SurfaceKind, build, rgba};
     use loma_core::command::Command;
     use loma_core::geometry::{Point, Shape};
     use loma_core::model::{
-        Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind, Storey,
-        StoreyId,
+        Color, Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind,
+        StairStyle, Storey, StoreyId, TurnSide,
     };
 
     fn add(d: &mut Document, kind: ObjectKind) -> ObjectId {
@@ -382,14 +414,16 @@ mod tests {
     fn the_floor_has_its_holes() {
         let mut b = crate::MeshBuilder::default();
         let hole = Shape::rect(Point::new(1500., 1250.), 1000., 500.);
-        crate::house::add_floor(
-            &mut b,
-            &Document::new("g", 0),
-            None,
-            &Shape::rect(Point::ZERO, 4000., 3000.),
-            &[hole],
-        )
-        .unwrap();
+        let d = Document::new("g", 0);
+        let kind = ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 4000., 3000.),
+            holes: vec![hole],
+            floor: FloorFinish::Wood,
+            height: 2500.,
+            seed: None,
+        };
+        let room = Object::new("", kind, d.layers[0].id);
+        crate::house::add_floor(&mut b, &d, &room, &[]).unwrap();
         let at = |i: u32| b.positions[i as usize];
         let area: f32 = b
             .indices
@@ -559,11 +593,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_ground_floor_is_unchanged() {
-        let text = include_str!("../../loma-core/tests/fixtures/house_v4.loma.json");
-        let d = loma_core::io::from_json(text).unwrap();
-        let got: Vec<(SurfaceKind, usize, f64)> = build(&d)
+    /// What each mesh is, how many corners it has, and a sum over them.
+    fn meshes_of(text: &str) -> Vec<(SurfaceKind, usize, f64)> {
+        build(&loma_core::io::from_json(text).unwrap())
             .meshes
             .iter()
             .map(|m| {
@@ -573,7 +605,37 @@ mod tests {
                     .sum();
                 (m.kind, m.positions.len(), (sum * 100.).round() / 100.)
             })
-            .collect();
+            .collect()
+    }
+
+    #[test]
+    fn the_house_without_stairs_is_unchanged() {
+        let got = meshes_of(include_str!(
+            "../../loma-core/tests/fixtures/house_v5.loma.json"
+        ));
+        use SurfaceKind::{Floor, Ground, HouseWall};
+        let want = [
+            (Ground, 6, 82.68),
+            (HouseWall, 30, 252.13),
+            (HouseWall, 30, 454.01),
+            (HouseWall, 30, 502.47),
+            (HouseWall, 30, 309.39),
+            (HouseWall, 96, 1023.6),
+            (Floor, 6, 74.04),
+            (Floor, 6, 89.06),
+            (HouseWall, 144, 1482.45),
+            (HouseWall, 36, 681.67),
+            (HouseWall, 36, 752.4),
+            (HouseWall, 36, 507.09),
+        ];
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn the_ground_floor_is_unchanged() {
+        let got = meshes_of(include_str!(
+            "../../loma-core/tests/fixtures/house_v4.loma.json"
+        ));
         // as before there were floors
         use SurfaceKind::{Floor, Ground, HouseWall};
         let want = [
@@ -621,6 +683,194 @@ mod tests {
             let away = c.radius - (y * up + z * back);
             let high = (y * back - z * up).hypot(x);
             assert!(high < away * 22.5_f32.to_radians().tan(), "{x} {y} {z}");
+        }
+    }
+
+    fn stairs(foot: (f64, f64), style: StairStyle) -> ObjectKind {
+        ObjectKind::Stairs {
+            foot: Point::from(foot),
+            rotation: 0.,
+            style,
+            turn: TurnSide::Right,
+            width: 900.,
+            going: 250.,
+            steps: None,
+            turn_after: None,
+        }
+    }
+
+    fn floor_of(w: f64, h: f64) -> ObjectKind {
+        ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, w, h),
+            holes: vec![],
+            floor: FloorFinish::Wood,
+            height: 2500.,
+            seed: None,
+        }
+    }
+
+    /// The heights at which a line straight up at (x, z) meets faces that lie
+    /// flat: (height, faces up), lowest first.
+    fn met(m: &MeshData, x: f64, z: f64) -> Vec<(f64, bool)> {
+        let mut out: Vec<(f64, bool)> = (m.indices.chunks(3))
+            .filter(|t| m.normals[t[0] as usize][1].abs() > 0.99)
+            .filter(|t| {
+                let p = [t[0], t[1], t[2]].map(|i| m.positions[i as usize].map(f64::from));
+                let side = |a: [f64; 3], b: [f64; 3]| {
+                    (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0])
+                };
+                let s = [side(p[0], p[1]), side(p[1], p[2]), side(p[2], p[0])];
+                s.iter().all(|v| *v > 0.) || s.iter().all(|v| *v < 0.)
+            })
+            .map(|t| {
+                let i = t[0] as usize;
+                (f64::from(m.positions[i][1]), m.normals[i][1] > 0.)
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn steps_climb_to_the_next_floor() {
+        // 15 steps of 186.7 mm up 2.80 m: 14 to stand on, then the floor
+        let rise = 2.8 / 15.;
+        let up = |foot| stairs(foot, StairStyle::Straight);
+        let mut d = stacked(vec![up((2500., 3700.))], vec![up((2500., 3700.))]);
+        // give the upper floor's stairs somewhere to go
+        let mut storeys = d.storeys.clone();
+        storeys.push(Storey {
+            id: StoreyId::new(),
+            name: String::new(),
+            ceiling: 2500.,
+        });
+        let ground_ceiling = d.ground_ceiling;
+        let more = Command::SetStoreys {
+            ground_ceiling,
+            storeys,
+        };
+        d.apply(more, 0).unwrap();
+        let m = of(&d, SurfaceKind::Stairs);
+        assert_eq!(m.len(), 2);
+        for (m, level) in m.iter().zip([0., 2.8]) {
+            for i in 0..14 {
+                let z = 3.7 - 0.25 * (f64::from(i) + 0.4);
+                let top = met(m, 2.45, z).last().copied().unwrap();
+                assert!(
+                    top.1 && close(top.0, level + 0.02 + rise * f64::from(i + 1)),
+                    "{i} {top:?}"
+                );
+            }
+            assert!(met(m, 2.45, 0.1).is_empty() && met(m, 2.45, 3.8).is_empty());
+            let (low, high) = span(m);
+            assert!(close(low.into(), level + 0.02));
+            assert!(close(high.into(), level + 0.02 + rise * 14.));
+        }
+        // a colour of its own is kept
+        d.objects[0].style.fill = Some(Color(1, 2, 3, 255));
+        assert_eq!(
+            of(&d, SurfaceKind::Stairs)[0].color,
+            rgba(Color(1, 2, 3, 255))
+        );
+    }
+
+    #[test]
+    fn each_step_is_solid() {
+        let rise = 2.8 / 15.;
+        for style in [StairStyle::Straight, StairStyle::L, StairStyle::U] {
+            let d = stacked(vec![stairs((2500., 3700.), style)], vec![]);
+            let plan = loma_core::query::stairs_of(&d, &d.objects[0]).unwrap();
+            let m = &of(&d, SurfaceKind::Stairs)[0];
+            for (i, t) in plan.treads.iter().enumerate() {
+                let r = &t.outline;
+                let at = r[0].lerp(r[2], 0.4);
+                let got = met(m, at.x / 1000., at.y / 1000.);
+                let under = (rise * i as f64 - 0.2).max(0.) + 0.02;
+                assert_eq!(got.len(), 2, "{style:?} {i} {got:?}");
+                assert!(close(got[0].0, under) && !got[0].1, "{style:?} {i} {got:?}");
+                assert!(close(got[1].0, rise * (i + 1) as f64 + 0.02) && got[1].1);
+            }
+        }
+    }
+
+    #[test]
+    fn the_slab_is_open_over_them() {
+        for style in [StairStyle::Straight, StairStyle::L, StairStyle::U] {
+            let d = stacked(
+                vec![floor_of(6000., 4000.), stairs((2500., 3700.), style)],
+                vec![floor_of(6000., 4000.)],
+            );
+            let floors = of(&d, SurfaceKind::Floor);
+            assert_eq!(floors.len(), 2);
+            let (ground, slab) = (&floors[0], &floors[1]);
+            assert!(near(area_facing(ground, [0., 1., 0.]), 24.), "whole");
+            let plan = loma_core::query::stairs_of(&d, &d.objects[1]).unwrap();
+            for t in &plan.treads {
+                let at = t.outline[0].lerp(t.outline[2], 0.4);
+                assert!(
+                    met(slab, at.x / 1000., at.y / 1000.).is_empty(),
+                    "{style:?}"
+                );
+            }
+            let round = Shape::polyline(&plan.outline, true);
+            let (area, edge) = (round.area() / 1e6, round.length() / 1000.);
+            let flat = area_facing(slab, [0., 1., 0.]);
+            assert!((flat - 2. * (24. - area)).abs() < 1e-3, "{style:?} {flat}");
+            // closed outside (20 m) and all round the opening
+            let sides = area_facing(slab, [1., 0., 0.]) + area_facing(slab, [0., 0., 1.]);
+            assert!(
+                (sides - (20. + edge) * 0.32).abs() < 1e-3,
+                "{style:?} {sides}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_room_cut_in_two_is_two_slabs() {
+        // 3.50 m of stairs across a room 3.40 m deep
+        let d = stacked(
+            vec![stairs((2500., 3450.), StairStyle::Straight)],
+            vec![floor_of(6000., 3400.)],
+        );
+        let slab = &of(&d, SurfaceKind::Floor)[0];
+        let flat = area_facing(slab, [0., 1., 0.]);
+        assert!((flat - 2. * 5.1 * 3.4).abs() < 1e-3, "{flat}");
+        assert!(met(slab, 2.5, 1.7).is_empty());
+        assert!(met(slab, 1.0, 1.7).len() == 2 && met(slab, 4.0, 1.7).len() == 2);
+        // four long sides now
+        assert!((area_facing(slab, [1., 0., 0.]) - 4. * 3.4 * 0.32).abs() < 1e-3);
+        // a cupboard the opening swallows whole is just open
+        let d = stacked(
+            vec![stairs((400., 3400.), StairStyle::Straight)],
+            vec![floor_of(800., 1000.)],
+        );
+        assert!(of(&d, SurfaceKind::Floor).is_empty());
+        assert_eq!(build(&d).skipped, 0);
+    }
+
+    #[test]
+    fn up_to_the_ground_shows_the_stairs() {
+        // a wall lower than the ceiling doesn't change the climb
+        let mut d = stacked(
+            vec![
+                wall(0., 2300.),
+                stairs((2500., 3700.), StairStyle::Straight),
+            ],
+            vec![],
+        );
+        for ground_ceiling in [Some(2500.), None] {
+            d.ground_ceiling = ground_ceiling;
+            let ground = loma_core::query::up_to(&d, None);
+            let (whole, cut) = (
+                of(&d, SurfaceKind::Stairs),
+                of(&ground, SurfaceKind::Stairs),
+            );
+            assert_eq!(cut.len(), 1);
+            assert_eq!(whole, cut, "{ground_ceiling:?}");
         }
     }
 }
