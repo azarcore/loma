@@ -3,8 +3,9 @@
 use loma_core::geometry::{Point, Shape};
 use loma_core::model::{
     AreaType, Color, Document, LinearKind, ObjectId, ObjectKind, PlantCategory, PlantSymbol,
+    StoreyId,
 };
-use loma_core::query::dimension_line;
+use loma_core::query::{dimension_line, floor_below, floor_view};
 use loma_core::units::format_length;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -265,6 +266,34 @@ pub fn scene_in(
         }
     }
     items
+}
+
+/// The outlines of the visible walls on the floor below `floor`.
+pub fn below(doc: &Document, floor: StoreyId) -> Vec<RenderItem> {
+    let view = floor_view(doc, floor_below(doc, floor));
+    let outlines = loma_core::query::house_outlines(&view);
+    view.objects
+        .iter()
+        .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
+        .filter_map(|o| {
+            let outline = outlines.get(&o.id)?.polygon();
+            Some(RenderItem {
+                id: o.id,
+                shape: RenderShape::Path {
+                    d: loma_core::geometry::Shape::polyline(&outline, true)
+                        .to_bez_path()
+                        .to_svg(),
+                    closed: true,
+                },
+                fill: None,
+                stroke: None,
+                stroke_width: None,
+                selected: false,
+                class: "below-wall",
+                faded: false,
+            })
+        })
+        .collect()
 }
 
 fn scene_all(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {

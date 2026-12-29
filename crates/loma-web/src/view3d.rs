@@ -3,6 +3,8 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use loma_core::model::StoreyId;
+use loma_editor::floors::floor_name;
 use loma_editor::state::EditorState;
 use loma_editor::strings::EN;
 use wasm_bindgen::prelude::*;
@@ -41,6 +43,8 @@ pub struct View3d {
     sun_minute: RwSignal<u32>,
     /// Whose clock the times are in: the garden's zone, or `None` for the device's.
     clock: RwSignal<Option<String>>,
+    /// The highest floor shown; `None`: the whole house.
+    top: RwSignal<Option<Option<StoreyId>>>,
 }
 
 pub fn provide_view3d() {
@@ -52,6 +56,7 @@ pub fn provide_view3d() {
         sun_day: RwSignal::new(1),
         sun_minute: RwSignal::new(12 * 60),
         clock: RwSignal::new(None),
+        top: RwSignal::new(None),
     };
     sun_to_now(view);
     provide_context(view);
@@ -196,8 +201,58 @@ fn call(module: &JsValue, name: &str, args: &[&JsValue]) -> Result<JsValue, JsVa
     f.apply(&JsValue::NULL, &args)
 }
 
-fn snapshot(state: RwSignal<EditorState>) -> Option<String> {
-    state.with_untracked(|s| loma_core::io::to_json(s.doc()).ok())
+/// The design as 3D shows it: without the floors above the chosen one.
+fn snapshot(view: View3d, state: RwSignal<EditorState>) -> Option<String> {
+    state.with_untracked(|s| match view.top.get_untracked() {
+        None => loma_core::io::to_json(s.doc()).ok(),
+        Some(floor) => loma_core::io::to_json(&loma_core::query::up_to(s.doc(), floor)).ok(),
+    })
+}
+
+/// Show the house up to `top`, seen from where the camera is.
+fn show_up_to(view: View3d, state: RwSignal<EditorState>, top: Option<Option<StoreyId>>) {
+    view.top.set(top);
+    // while it loads, loading picks up the choice
+    if view.status.get_untracked() == Status::Ready
+        && let (Some(module), Some(json)) = (view.module.get_value(), snapshot(view, state))
+        && call(&module, "show_same_view", &[&JsValue::from_str(&json)]).is_err()
+    {
+        view.status.set(Status::Failed(EN.err_3d_failed));
+    }
+}
+
+/// How far up to show the house, when it has more than one floor.
+#[component]
+fn FloorPicker() -> impl IntoView {
+    let view = expect_context::<View3d>();
+    let state = expect_context::<RwSignal<EditorState>>();
+    // the whole house, then each floor below the top one, highest first
+    let choices = Memo::new(move |_| {
+        state.with(|s| {
+            let doc = s.doc();
+            let below_top = doc.storeys.iter().rev().skip(1).map(|f| Some(f.id));
+            let floors = below_top.chain((!doc.storeys.is_empty()).then_some(None));
+            let choices: Vec<_> = floors.map(|f| (Some(f), floor_name(doc, f))).collect();
+            choices
+        })
+    });
+    let choice = move |(top, name): (Option<Option<StoreyId>>, String)| {
+        view! {
+            <button aria-pressed=move || (view.top.get() == top).to_string()
+                on:click=move |_| show_up_to(view, state, top)>{name}</button>
+        }
+    };
+    move || {
+        let floors = choices.get();
+        (!floors.is_empty()).then(|| {
+            let whole = (None, EN.whole_house.to_string());
+            view! {
+                <div class="segmented view3d-floors" role="group" aria-label=EN.floors_label>
+                    {std::iter::once(whole).chain(floors).map(choice).collect_view()}
+                </div>
+            }
+        })
+    }
 }
 
 /// Show the 3D view with the current design, loading the bundle the first time.
@@ -207,6 +262,7 @@ pub fn open_3d(view: View3d, state: RwSignal<EditorState>) {
         return;
     }
     view.open.set(true);
+    view.top.set(None);
     sun_to_now(view);
     focus_canvas();
     if view.module.with_value(Option::is_some) && viewer_failed(view) {
@@ -217,7 +273,7 @@ pub fn open_3d(view: View3d, state: RwSignal<EditorState>) {
         Status::Loading => {} // the design is read when loading finishes
         Status::Ready => {
             let module = view.module.get_value();
-            if let (Some(module), Some(json)) = (module, snapshot(state))
+            if let (Some(module), Some(json)) = (module, snapshot(view, state))
                 && call(&module, "show", &[&JsValue::from_str(&json)]).is_err()
             {
                 view.status.set(Status::Failed(EN.err_3d_failed));
@@ -302,7 +358,7 @@ async fn load_and_start(view: View3d, state: RwSignal<EditorState>) -> Result<()
             module
         }
     };
-    let json = snapshot(state).ok_or_else(|| JsValue::from_str("design"))?;
+    let json = snapshot(view, state).ok_or_else(|| JsValue::from_str("design"))?;
     call(
         &module,
         "open",
@@ -497,6 +553,7 @@ pub fn View3dOverlay() -> impl IntoView {
             <canvas id=CANVAS_ID tabindex="0"></canvas>
             <header class="view3d-bar">
                 <h2>{EN.view_3d}</h2>
+                <FloorPicker />
                 <button class="view3d-close" on:click=close>{icon(Icon::Close)}{EN.close_3d}</button>
             </header>
             {status}

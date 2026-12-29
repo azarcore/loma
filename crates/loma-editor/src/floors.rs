@@ -13,6 +13,7 @@ use loma_core::units::{format_length, parse_length};
 
 use crate::inspector::FieldError;
 use crate::part::{Part, in_part};
+use crate::render::RenderItem;
 use crate::state::EditorState;
 use crate::strings::EN;
 
@@ -124,6 +125,51 @@ impl EditorState {
     /// The design as it is worked on: the garden and the floor on screen.
     pub fn view(&self) -> Cow<'_, Document> {
         floor_view(self.doc(), self.floor())
+    }
+
+    /// The floor above or below the one on screen, in House.
+    fn floor_beside(&self, up: bool) -> Option<Option<StoreyId>> {
+        if self.part() != Part::House {
+            return None;
+        }
+        let storeys = &self.doc().storeys;
+        let here = self.floor();
+        let at = storeys.iter().position(|s| Some(s.id) == here);
+        if up {
+            storeys.get(at.map_or(0, |i| i + 1)).map(|s| Some(s.id))
+        } else {
+            at.map(|i| i.checked_sub(1).map(|i| storeys[i].id))
+        }
+    }
+
+    pub fn can_step_floor(&self, up: bool) -> bool {
+        self.floor_beside(up).is_some()
+    }
+
+    /// Go one floor up or down; false when there is none that way.
+    pub fn step_floor(&mut self, up: bool) -> bool {
+        let Some(to) = self.floor_beside(up) else {
+            return false;
+        };
+        self.set_floor(to);
+        true
+    }
+
+    /// The design's name, with the floor shown when the house has several.
+    pub fn plan_title(&self) -> String {
+        let doc = self.doc();
+        if doc.storeys.is_empty() || self.part() != Part::House {
+            return doc.name.clone();
+        }
+        format!("{}, {}", doc.name, floor_name(doc, self.floor()))
+    }
+
+    /// Outlines of the walls on the floor below, to draw faintly.
+    pub fn walls_below(&self) -> Vec<RenderItem> {
+        match self.floor() {
+            Some(floor) => crate::render::below(self.doc(), floor),
+            None => Vec::new(),
+        }
     }
 
     /// The view, and the walls of the floor below to line up with.
@@ -954,5 +1000,78 @@ mod tests {
         s.replace_object(plant, 1).unwrap();
         assert!(s.undo(1));
         assert_eq!(s.floor(), up);
+    }
+
+    #[test]
+    fn below_is_only_walls() {
+        let mut s = ground_house();
+        s.set_tool(ToolKind::Furniture(
+            crate::catalog::furniture_def("bath").unwrap(),
+        ));
+        click(&mut s, p(2500., 2000.), ALT);
+        let walls = heights(&s, None).len();
+        s.add_floor(1);
+        let first = s.floor();
+        s.add_floor(1);
+        assert_eq!(walls, 4);
+        let ids = |s: &EditorState| -> Vec<ObjectId> {
+            let items = s.walls_below();
+            assert!(
+                items
+                    .iter()
+                    .all(|i| i.class == "below-wall" && i.fill.is_none())
+            );
+            items.iter().map(|i| i.id).collect()
+        };
+        let walls_on = |s: &EditorState, floor| -> Vec<ObjectId> {
+            let on = on(s, floor).into_iter();
+            on.filter(|o| height(o).is_some()).map(|o| o.id).collect()
+        };
+        assert_eq!(ids(&s), walls_on(&s, first), "of the floor just below");
+        s.set_floor(first);
+        assert_eq!(ids(&s), walls_on(&s, None));
+        // a hidden layer stays hidden
+        let mut layer = s
+            .doc()
+            .layers
+            .iter()
+            .find(|l| l.name == "House")
+            .unwrap()
+            .clone();
+        layer.visible = false;
+        assert!(s.execute(Command::UpsertLayer { layer }, 1));
+        assert!(ids(&s).is_empty());
+        s.set_floor(None);
+        assert!(ids(&s).is_empty());
+    }
+
+    #[test]
+    fn a_step_up_or_down() {
+        let mut s = ground_house();
+        assert!(!s.step_floor(true) && !s.step_floor(false));
+        s.add_floor(1);
+        let first = s.floor();
+        s.add_floor(1);
+        assert!(!s.step_floor(true));
+        assert!(s.step_floor(false));
+        assert_eq!(s.floor(), first);
+        assert!(s.step_floor(false) && !s.step_floor(false));
+        assert_eq!(s.floor(), None);
+        assert!(s.step_floor(true));
+        assert_eq!(s.floor(), first);
+        s.set_part(Part::Garden);
+        assert!(!s.step_floor(true));
+    }
+
+    #[test]
+    fn a_printed_plan_names_its_floor() {
+        let mut s = ground_house();
+        assert_eq!(s.plan_title(), "g");
+        s.add_floor(1);
+        assert_eq!(s.plan_title(), "g, First floor");
+        s.set_floor(None);
+        assert_eq!(s.plan_title(), "g, Ground floor");
+        s.set_part(Part::Garden);
+        assert_eq!(s.plan_title(), "g");
     }
 }

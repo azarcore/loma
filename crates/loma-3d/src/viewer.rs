@@ -22,8 +22,9 @@ use loma_core::model::{PlantCategory, PlantSymbol};
 use loma_scene::{CameraStart, MeshData, PlantInstance, Scene, SurfaceKind};
 use wasm_bindgen::prelude::*;
 
-/// The next scene to show, handed over from JavaScript.
-static PENDING: Mutex<Option<Scene>> = Mutex::new(None);
+/// The next scene to show, handed over from JavaScript, and whether the
+/// camera stays where it is.
+static PENDING: Mutex<Option<(Scene, bool)>> = Mutex::new(None);
 /// Wakes the (otherwise idle) viewer when a new snapshot arrives.
 static WAKER: Mutex<Option<EventLoopProxy<WinitUserEvent>>> = Mutex::new(None);
 /// Set if the viewer panicked (e.g. the GPU lacks what Bevy needs).
@@ -58,9 +59,11 @@ const MAX_PITCH: f32 = 1.5;
 const SETTLE_FRAMES: u8 = 10;
 
 /// Hand a new scene to the viewer and wake it so it shows straight away.
-fn hand_over(scene: Scene) {
+fn hand_over(scene: Scene, same_view: bool) {
     if let Ok(mut p) = PENDING.lock() {
-        *p = Some(scene);
+        // one not shown yet may still have a camera to put in place
+        let unplaced = p.as_ref().is_some_and(|(_, same)| !same);
+        *p = Some((scene, same_view && !unplaced));
     }
     wake();
 }
@@ -89,7 +92,7 @@ fn parse(design_json: &str) -> Result<Scene, JsValue> {
 /// Start the viewer in the canvas matching `canvas_selector` (once), showing `design_json`.
 #[wasm_bindgen]
 pub fn open(canvas_selector: &str, design_json: &str) -> Result<(), JsValue> {
-    hand_over(parse(design_json)?);
+    hand_over(parse(design_json)?, false);
     if !STARTED.swap(true, Ordering::SeqCst) {
         start(canvas_selector);
     }
@@ -105,7 +108,14 @@ pub fn has_failed() -> bool {
 /// Show another snapshot in the running viewer (re-opening 3D after edits).
 #[wasm_bindgen]
 pub fn show(design_json: &str) -> Result<(), JsValue> {
-    hand_over(parse(design_json)?);
+    hand_over(parse(design_json)?, false);
+    Ok(())
+}
+
+/// Show another snapshot without moving the camera (more or less of the house).
+#[wasm_bindgen]
+pub fn show_same_view(design_json: &str) -> Result<(), JsValue> {
+    hand_over(parse(design_json)?, true);
     Ok(())
 }
 
@@ -433,7 +443,7 @@ fn apply_pending(
     mut start_view: ResMut<StartView>,
 ) {
     let Some(shapes) = shapes else { return };
-    let Some(scene) = PENDING.lock().ok().and_then(|mut p| p.take()) else {
+    let Some((scene, same_view)) = PENDING.lock().ok().and_then(|mut p| p.take()) else {
         return;
     };
     settling.0 = SETTLE_FRAMES;
@@ -467,7 +477,8 @@ fn apply_pending(
             .clone();
         spawn_plant(&mut commands, &shapes, material, p);
     }
-    if let (Some(start), Ok((mut orbit, mut t))) = (scene.camera, camera.single_mut()) {
+    if !same_view && let (Some(start), Ok((mut orbit, mut t))) = (scene.camera, camera.single_mut())
+    {
         start_view.0 = Some(start);
         *orbit = Orbit::from_start(start);
         orbit.place(&mut t);

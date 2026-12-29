@@ -112,9 +112,13 @@ house and garden always line up and share the same sun.
 - **Rooms made from walls:** close a loop of walls and the room is there, filled to the inside faces with its name and
   floor area. Add an inner wall and it becomes two; take the wall away and they are one again. Move a wall and its rooms
   and the inner walls that end on it follow. Pick a floor finish for each, or click inside the walls to fill an empty one.
+- **Floors:** add a floor above and it starts with the outer walls of the one below. Each floor is drawn on its own, with
+  the walls below as faint lines to line up with, and has its own ceiling height. In 3D they stand on each other, and you
+  can look into any of them.
 - **Furniture at real sizes** — beds, sofas, tables, chairs, wardrobes, kitchen units, bath, shower and more — each with
   a plan symbol you can recognise, to place, resize and rotate.
-- The **garden list** gains a house section: room areas, flooring by finish, wall lengths, doors, windows and furniture.
+- The **garden list** gains a house section: rooms with their floor and area, flooring by finish, wall lengths, doors,
+  windows and furniture.
 
 ### Sun and shade
 
@@ -305,7 +309,7 @@ and warnings, and never guesses or supplies intervals of its own.
 <summary><b>Can I use it for things other than gardens?</b></summary>
 
 Yes — switch to **House** to plan rooms, doors, windows and furniture, on the same plan as the garden so the sun and
-shadows line up. Multiple storeys and roofs are still to come.
+shadows line up, one floor or several. Stairs and roofs are still to come.
 </details>
 
 ## Where it's heading
@@ -328,7 +332,8 @@ shadows line up. Multiple storeys and roofs are still to come.
 - [x] Loma Hub, part 2: switch valves, plugs and lights, with Hub-run watering timers
 - [x] Loma Hub, part 3: automations at set times, from sensors, or with the sun
 - [ ] Loma Hub: a ready-made Raspberry Pi image
-- [ ] More than one storey, and roofs
+- [x] More than one storey: draw a house floor by floor
+- [ ] Stairs, and roofs
 - [ ] More plants, and plant information beyond size
 - [ ] Optional sync between your devices
 - [ ] More languages

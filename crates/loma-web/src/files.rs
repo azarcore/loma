@@ -155,6 +155,7 @@ pub fn plan_svg(
         ".selection",
         ".handles",
         ".trace-photo",
+        ".plan-below",
     ] {
         if let Ok(nodes) = svg.query_selector_all(selector) {
             for i in 0..nodes.length() {
@@ -203,9 +204,9 @@ pub fn plan_svg(
         let frame = crate::print::plan_bounds(state).unwrap_or(world);
         let names = state.with_untracked(|s| {
             let labels = if style.key {
-                code_labels(s.doc(), &key_rows(s.doc()), on, mm_per_px, frame)
+                code_labels(&s.view(), &key_rows(s.doc()), on, mm_per_px, frame)
             } else if on {
-                plan_labels(s.doc(), &[], s.part(), mm_per_px, &[])
+                plan_labels(&s.view(), &[], s.part(), mm_per_px, &[])
             } else {
                 Vec::new()
             };
