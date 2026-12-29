@@ -1,8 +1,10 @@
 //! Files in and out: download, pick a file to import, and export the plan
 //! as SVG or PNG.
 
+use crate::plan_art::PlanStyle;
 use js_sys::{Array, Promise};
 use leptos::prelude::*;
+use loma_editor::line_style::line_defs;
 use loma_editor::plan_labels::{CopyTo, PICTURE_PX, copy_scale, labels_svg, plan_labels};
 use loma_editor::state::EditorState;
 use wasm_bindgen::JsCast;
@@ -131,6 +133,7 @@ pub fn plan_svg(
     state: RwSignal<EditorState>,
     world: kurbo::Rect,
     size_mm: Option<(f64, f64)>,
+    style: PlanStyle,
 ) -> Option<(String, f64, f64)> {
     let doc = document()?;
     let live = doc.query_selector("svg.plan").ok()??;
@@ -154,6 +157,18 @@ pub fn plan_svg(
             }
         }
     }
+    if style.line {
+        // colour laid over the plan has no place in black and white
+        for selector in [".sun-map-layer", ".garden-marks"] {
+            if let Ok(Some(n)) = svg.query_selector(selector) {
+                n.remove();
+            }
+        }
+        if let Ok(Some(defs)) = svg.query_selector("defs") {
+            defs.set_inner_html(&line_defs());
+        }
+        let _ = svg.set_attribute("data-style", "line");
+    }
     if let Ok(Some(g)) = svg.query_selector("g[transform]") {
         let _ = g.remove_attribute("transform");
     }
@@ -171,6 +186,7 @@ pub fn plan_svg(
             state,
             g.unchecked_into(),
             mm_per_px,
+            style.line,
         ));
     }
     if let Ok(Some(g)) = svg.query_selector(".plan-labels") {
@@ -207,9 +223,9 @@ pub fn plan_svg(
     let _ = svg.set_attribute("height", &height);
     let _ = svg.set_attribute("data-theme", "light");
     let _ = svg.set_attribute("style", "background:#ffffff");
-    let style = doc.create_element_ns(Some(SVG_NS), "style").ok()?;
-    style.set_text_content(Some(&page_css(&doc)));
-    let _ = svg.prepend_with_node_1(&style);
+    let sheet = doc.create_element_ns(Some(SVG_NS), "style").ok()?;
+    sheet.set_text_content(Some(&page_css(&doc)));
+    let _ = svg.prepend_with_node_1(&sheet);
     let text = XmlSerializer::new().ok()?.serialize_to_string(&svg).ok()?;
     drop(drawn);
     Some((loma_editor::render::scope_ids(&text, "-out"), w, h))

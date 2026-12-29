@@ -4655,3 +4655,66 @@ ul.devices {
     border-radius: 8px 8px 0 0;
   }
 }
+
+/* the black-line plan: only ever a printed or exported copy, or its key. It
+   comes after the light colours, which are just as specific */
+svg.plan[data-style="line"],
+svg.plan-key[data-style="line"] {
+  --plot: #ffffff;
+  --plot-edge: #1c241e;
+  --plan-ink: #1c241e;
+  --house-ink: #1c241e;
+  --text: #1c241e;
+  --muted: #1c241e;
+  --card: #ffffff;
+  --accent: #1c241e;
+  --accent-strong: #1c241e;
+  --watch: #1c241e;
+  --error: #1c241e;
+  --g-soil: #ffffff;
+  --g-soil-dot: #1c241e;
+  --g-lawn: #ffffff;
+  --g-paving: #ffffff;
+  --g-joint: #1c241e;
+  --g-gravel: #ffffff;
+  --g-gravel-dot: #1c241e;
+  --g-water: #ffffff;
+  --g-water-line: #1c241e;
+  --g-other: #ffffff;
+  --g-shed: #ffffff;
+  --g-path: #ffffff;
+  --p-tree: #ffffff;
+  --p-conifer: #ffffff;
+  --p-shrub: #ffffff;
+  --p-small: #ffffff;
+  --p-grass: #1c241e;
+  --p-herb: #ffffff;
+}
+
+svg[data-style="line"] .obj.path .edge,
+svg[data-style="line"] .obj.wall .edge,
+svg[data-style="line"] .obj.wall .body {
+  stroke: var(--plan-ink);
+}
+
+svg[data-style="line"] .obj .rim {
+  stroke-opacity: 1;
+}
+
+/* what grows under a tree shows through it */
+svg[data-style="line"] .cat-tree .canopy,
+svg[data-style="line"] .cat-fruit-tree .canopy,
+svg[data-style="line"] .sym-conifer .canopy {
+  fill: none;
+}
+
+svg[data-style="line"] .marks {
+  stroke-width: 0.6px;
+  opacity: 1;
+}
+
+svg[data-style="line"] .bloom {
+  fill: var(--plot);
+  stroke: var(--plan-ink);
+  stroke-width: 0.6px;
+}

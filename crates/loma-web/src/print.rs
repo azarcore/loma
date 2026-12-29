@@ -20,6 +20,22 @@ enum Choice {
     Fit,
 }
 
+/// What prints and pictures look like.
+pub fn style() -> crate::plan_art::PlanStyle {
+    // CHECK-ONLY until the controls exist
+    let on = |key| {
+        web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item(key).ok().flatten())
+            .as_deref()
+            == Some("1")
+    };
+    crate::plan_art::PlanStyle {
+        line: on("loma.print-line"),
+        key: on("loma.print-key"),
+    }
+}
+
 /// Everything drawn, framed with a little room around it.
 fn plan_bounds(state: RwSignal<EditorState>) -> Option<kurbo::Rect> {
     state.with_untracked(|s| {
@@ -72,9 +88,12 @@ fn print_now(state: RwSignal<EditorState>, paper: Paper, layout: Layout) {
     let Some(bounds) = plan_bounds(state) else {
         return;
     };
-    let Some((svg, _, _)) =
-        crate::files::plan_svg(state, bounds, Some((layout.width_mm, layout.height_mm)))
-    else {
+    let Some((svg, _, _)) = crate::files::plan_svg(
+        state,
+        bounds,
+        Some((layout.width_mm, layout.height_mm)),
+        style(),
+    ) else {
         return;
     };
     let (name, units, north) =
@@ -105,7 +124,7 @@ fn print_tiled(state: RwSignal<EditorState>, paper: Paper, tiling: &Tiling, over
     if overview {
         let fit = fit_in(bounds, paper, tiling.landscape);
         if let Some((svg, _, _)) =
-            crate::files::plan_svg(state, bounds, Some((fit.width_mm, fit.height_mm)))
+            crate::files::plan_svg(state, bounds, Some((fit.width_mm, fit.height_mm)), style())
         {
             // the page grid over the plan, in world units (fit.scale world mm per paper mm)
             let k = fit.scale;
@@ -142,7 +161,8 @@ fn print_tiled(state: RwSignal<EditorState>, paper: Paper, tiling: &Tiling, over
     }
     let (pw, ph) = tiling.page_mm;
     for (i, t) in tiling.tiles.iter().enumerate() {
-        let Some((svg, _, _)) = crate::files::plan_svg(state, t.world, Some((pw, ph))) else {
+        let Some((svg, _, _)) = crate::files::plan_svg(state, t.world, Some((pw, ph)), style())
+        else {
             continue;
         };
         let [left, right, up, down] = neighbours(t, tiling);

@@ -122,6 +122,7 @@ mod house_tools;
 pub mod inspector;
 pub mod layers;
 pub mod library;
+pub mod line_style;
 pub mod list;
 pub mod objects;
 pub mod part;

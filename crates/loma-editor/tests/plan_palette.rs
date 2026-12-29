@@ -105,3 +105,25 @@ fn labels_read_on_every_ground() {
         }
     }
 }
+
+#[test]
+fn black_line_replaces_every_plan_colour_with_ink_or_paper() {
+    let line = block("svg.plan[data-style=\"line\"]");
+    for name in light().keys().filter(|k| {
+        k.starts_with("--g-")
+            || k.starts_with("--p-")
+            || k.starts_with("--plot")
+            || ["--plan-ink", "--text", "--accent", "--accent-strong"].contains(&k.as_str())
+    }) {
+        let colour = line
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} keeps its colour"));
+        assert!(
+            ["#1c241e", "#ffffff"].contains(&colour.as_str()),
+            "{name}: {colour}"
+        );
+    }
+    // it has to come after the light colours, which are just as specific
+    let last_light = SHEET.rfind("svg.plan[data-theme=\"light\"]").unwrap();
+    assert!(SHEET.find("svg.plan[data-style=\"line\"]").unwrap() > last_light);
+}
