@@ -291,7 +291,7 @@ fn on_plan(
             } => surfaces.push((i, Outline::new(shape))),
             ObjectKind::Room { shape, .. } => {
                 surfaces.push((i, Outline::new(shape)));
-                for (at, text, size) in room_texts(doc, &o.name, &o.kind, wells) {
+                for (at, text, size) in room_texts(doc, o, wells) {
                     taken.push(text_box(at, &text, size));
                 }
             }

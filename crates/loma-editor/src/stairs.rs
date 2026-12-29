@@ -882,6 +882,28 @@ mod tests {
     }
 
     #[test]
+    fn a_rooms_name_keeps_clear_of_its_stairs() {
+        let (mut s, _) = house();
+        let area = text_of(&s.plan_items(&[]), "room-area").0;
+        let id = place(&mut s, 2500., 3700., ALT);
+        let covered = |s: &EditorState| {
+            let items = s.plan_items(&[]);
+            let stairs = path_of(&items, "stairs").bounding_box();
+            ["room-name", "room-area"].map(|class| {
+                let (text, at, size) = text_of(&items, class);
+                let w = crate::plan_labels::text_width(&text, size);
+                let b = Rect::from_center_size(at, (w, size)).intersect(stairs);
+                b.width() > 0. && b.height() > 0.
+            })
+        };
+        assert_eq!(covered(&s), [false; 2]);
+        // they stand on the floor: it is as large as it was
+        assert_eq!(text_of(&s.plan_items(&[]), "room-area").0, area);
+        s.set_stairs(id, StairStyle::L, TurnSide::Right, 1);
+        assert_eq!(covered(&s), [false; 2]);
+    }
+
+    #[test]
     fn the_list_counts_stairs() {
         let (mut s, _) = house();
         place(&mut s, 2500., 3700., ALT);

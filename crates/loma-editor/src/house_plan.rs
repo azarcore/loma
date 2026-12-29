@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use kurbo::{Affine, BezPath, Ellipse, Line, Shape as _, Vec2};
 use loma_core::geometry::{Point, Shape, Space, WallOutline};
 use loma_core::model::{Color, Document, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind};
-use loma_core::query::{clamp_at, opening_span, room_floor};
+use loma_core::query::{clamp_at, opening_span, room_floor, stairs_of};
 use loma_core::units::format_area;
 
 use crate::catalog::{FurnitureSymbol, furniture_def};
@@ -135,13 +135,13 @@ fn crosses_box(a: Vec2, b: Vec2, half: Vec2) -> bool {
 }
 
 /// A room's name and its area: where, what and how big (mm). It is written on
-/// what `wells` leave of it.
+/// what `wells` leave of it, beside the stairs that stand on it.
 pub(crate) fn room_texts(
     doc: &Document,
-    name: &str,
-    kind: &ObjectKind,
+    room: &Object,
     wells: &[Vec<Point>],
 ) -> [(Point, String, f64); 2] {
+    let (name, kind) = (room.name.as_str(), &room.kind);
     let ObjectKind::Room { shape, holes, .. } = kind else {
         unreachable!("only rooms have a floor to write on")
     };
@@ -153,8 +153,17 @@ pub(crate) fn room_texts(
         |left| left.iter().map(Space::area).sum(),
     );
     let area = format_area(area, doc.units);
-    // the largest part is the first
-    let largest = left.and_then(|left| left.into_iter().next());
+    let mut covered = wells.to_vec();
+    covered.extend(
+        (doc.objects.iter())
+            .filter(|o| o.storey == room.storey)
+            .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
+            .filter_map(|o| Some(stairs_of(doc, o)?.outline)),
+    );
+    // the largest part is the first; stairs all over it hide the text anyway
+    let largest = room_floor(kind, &covered)
+        .and_then(|clear| clear.into_iter().next())
+        .or_else(|| left.and_then(|left| left.into_iter().next()));
     let floor = largest.unwrap_or_else(|| Space {
         outer: shape.flatten(10.0),
         holes: holes.iter().map(|h| h.flatten(10.0)).collect(),
@@ -257,7 +266,7 @@ pub(crate) fn items(
                 selected,
                 floor_class(*floor),
             )];
-            for ((at, text, size), class) in room_texts(doc, &o.name, &o.kind, wells)
+            for ((at, text, size), class) in room_texts(doc, o, wells)
                 .into_iter()
                 .zip(["room-name", "room-area"])
             {
@@ -463,14 +472,16 @@ mod tests {
             .collect()
     }
 
-    fn room(shape: &Shape, holes: &[Shape]) -> ObjectKind {
-        ObjectKind::Room {
+    fn room(name: &str, shape: &Shape, holes: &[Shape]) -> loma_core::model::Object {
+        let kind = ObjectKind::Room {
             shape: shape.clone(),
             holes: holes.to_vec(),
             floor: FloorFinish::Wood,
             height: 2500.,
             seed: None,
-        }
+        };
+        let layer = loma_core::model::Document::new("g", 0).layers[0].id;
+        loma_core::model::Object::new(name, kind, layer)
     }
 
     #[test]
@@ -613,7 +624,7 @@ mod tests {
         let shape = Shape::rect(Point::ZERO, 4000., 3000.);
         let holes = [wall.clone()];
         d.units = loma_core::units::UnitSystem::Metric;
-        for (at, text, size) in room_texts(&d, "Kitchen", &room(&shape, &holes), &[]) {
+        for (at, text, size) in room_texts(&d, &room("Kitchen", &shape, &holes), &[]) {
             let (w, h) = (text_width(&text, size) / 2., size / 2.);
             let b = wall.bounding_box();
             let apart = at.y + h < b.y0 || at.y - h > b.y1 || at.x + w < b.x0 || at.x - w > b.x1;
@@ -622,14 +633,13 @@ mod tests {
             assert!(at.distance(Point::new(2000., 1500.)) < 700., "{at:?}");
         }
         // in the middle when nothing is in the way
-        let [name, _] = room_texts(&d, "Kitchen", &room(&shape, &[]), &[]);
+        let [name, _] = room_texts(&d, &room("Kitchen", &shape, &[]), &[]);
         assert_eq!(name.0.x, 2000.);
         // a name too long for its room stays in the room
         let tiny = Shape::rect(Point::ZERO, 500., 500.);
         let [name, _] = room_texts(
             &d,
-            "A very long name for a cupboard",
-            &room(&tiny, &[]),
+            &room("A very long name for a cupboard", &tiny, &[]),
             &[],
         );
         assert!(tiny.contains(name.0));

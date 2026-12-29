@@ -2,15 +2,19 @@
 
 use leptos::prelude::*;
 use loma_core::geometry::SegmentKind;
-use loma_core::model::{AreaType, DoorStyle, FloorFinish, Object, ObjectKind, OpeningKind};
+use loma_core::model::{
+    AreaType, Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind,
+    StairStyle, TurnSide,
+};
 use loma_core::units::UnitSystem;
 use loma_editor::inspector::{
     EdgeRow, Field, FieldError, apply_corner_angle, apply_edge_length, apply_field,
-    apply_segment_kind, edge_rows, field_value, flipped, inspector_fields, measures, room_open,
-    with_door_style, with_floor,
+    apply_segment_kind, edge_rows, field_hint, field_value, flipped, inspector_fields, measures,
+    room_open, with_door_style, with_floor,
 };
 use loma_editor::layers::{Align, ZOrder};
 use loma_editor::render::style_class;
+use loma_editor::stairs::{Facts, facts};
 use loma_editor::state::EditorState;
 use loma_editor::strings::{EN, category_label, door_style_label, floor_label, kind_label};
 
@@ -71,9 +75,15 @@ fn try_commit_object(state: RwSignal<EditorState>, before: &Object, after: Objec
     ok
 }
 
-/// One text field. Invalid input shows a message and changes nothing.
+/// One text field. Invalid input shows a message and changes nothing. While it
+/// is empty it shows its `hint`.
 #[component]
-fn FieldInput(object: Object, field: Field, units: UnitSystem) -> impl IntoView {
+fn FieldInput(
+    object: Object,
+    field: Field,
+    units: UnitSystem,
+    #[prop(into)] hint: Option<String>,
+) -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
     let initial = field_value(&object, field, units);
     let text = RwSignal::new(initial.clone());
@@ -99,7 +109,7 @@ fn FieldInput(object: Object, field: Field, units: UnitSystem) -> impl IntoView 
     view! {
         <div class="field">
             <label for=id.clone()>{field_label(field)}</label>
-            <input type="text" id=id prop:value=move || text.get() class:invalid=move || error.get().is_some()
+            <input type="text" id=id placeholder=hint prop:value=move || text.get() class:invalid=move || error.get().is_some()
                 on:input=move |e| text.set(event_target_value(&e))
                 on:keydown=move |e: leptos::ev::KeyboardEvent| match e.key().as_str() {
                     "Enter" => try_commit(),
@@ -301,12 +311,52 @@ fn house_controls(object: &Object) -> Option<AnyView> {
             }
             .into_any())
         }
+        ObjectKind::Stairs { style, turn, .. } => Some(stairs_controls(obj.id, *style, *turn)),
         ObjectKind::Sensor { .. } => {
             let o = object.clone();
             Some(view! { <crate::devices::SensorPanel object=o /> }.into_any())
         }
         _ => None,
     }
+}
+
+/// The shape of stairs, and which way they turn.
+fn stairs_controls(id: ObjectId, style: StairStyle, turn: TurnSide) -> AnyView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    let set = move |style, turn| state.update(|s| s.set_stairs(id, style, turn, now()));
+    let shapes = [
+        (StairStyle::Straight, EN.stairs_straight),
+        (StairStyle::L, EN.stairs_l),
+        (StairStyle::U, EN.stairs_u),
+    ];
+    let shapes = shapes.map(|(s, label)| {
+        view! {
+            <button type="button" aria-pressed=(s == style).to_string()
+                on:click=move |_| set(s, turn)>{label}</button>
+        }
+    });
+    let turns = (style != StairStyle::Straight).then(|| {
+        let turns = [
+            (TurnSide::Left, EN.stairs_left),
+            (TurnSide::Right, EN.stairs_right),
+        ];
+        let turns = turns.map(|(t, label)| {
+            view! {
+                <button type="button" aria-pressed=(t == turn).to_string()
+                    on:click=move |_| set(style, t)>{label}</button>
+            }
+        });
+        view! {
+            <div class="segmented" role="group" aria-label=EN.stairs_turn>{turns.collect_view()}</div>
+        }
+    });
+    view! {
+        <div class="stairs-shape">
+            <div class="segmented" role="group" aria-label=EN.stairs_shape>{shapes.collect_view()}</div>
+            {turns}
+        </div>
+    }
+    .into_any()
 }
 
 /// Stacking order, alignment (two or more objects) and which layer the selection is on.
@@ -406,12 +456,29 @@ fn hero(object: &Object) -> AnyView {
     }
 }
 
-#[component]
-fn ObjectPanel(
-    object: Object,
-    units: UnitSystem,
+/// What the panel says about an object that depends on the design around it.
+#[derive(Clone, PartialEq)]
+struct About {
     measures: Vec<(&'static str, String)>,
-) -> impl IntoView {
+    hints: Vec<(Field, String)>,
+    stairs: Facts,
+}
+
+impl About {
+    fn new(doc: &Document, o: &Object) -> About {
+        About {
+            measures: measures(doc, o, doc.units),
+            hints: [Field::Steps, Field::TurnAfter]
+                .into_iter()
+                .filter_map(|f| Some((f, field_hint(doc, o, f)?)))
+                .collect(),
+            stairs: facts(doc, o),
+        }
+    }
+}
+
+#[component]
+fn ObjectPanel(object: Object, units: UnitSystem, about: About) -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
     let subtitle = match &object.kind {
         ObjectKind::Plant { category, .. } => format!(
@@ -425,13 +492,27 @@ fn ObjectPanel(
     let name_field = fields
         .iter()
         .find(|f| **f == Field::Name)
-        .map(|f| view! { <FieldInput object=object.clone() field=*f units=units /> });
+        .map(|f| view! { <FieldInput object=object.clone() field=*f units=units hint=None /> });
     let tiles = fields
         .into_iter()
         .filter(|f| *f != Field::Name)
-        .map(|f| view! { <FieldInput object=object.clone() field=f units=units /> })
+        .map(|f| {
+            let hint = about
+                .hints
+                .iter()
+                .find(|(h, _)| *h == f)
+                .map(|(_, n)| n.clone());
+            view! { <FieldInput object=object.clone() field=f units=units hint=hint /> }
+        })
         .collect_view();
-    let stats = measures
+    let Facts { lines, steep } = about.stairs;
+    let stairs = (lines.into_iter())
+        .map(|l| view! { <p class="stairs-fact">{l}</p> })
+        .collect_view();
+    // said aloud by the panel's own status line
+    let steep = steep.map(|l| view! { <p class="stairs-fact steep">{l}</p> });
+    let stats = about
+        .measures
         .into_iter()
         .map(|(label, value)| {
             view! {
@@ -484,6 +565,8 @@ fn ObjectPanel(
         <SelectionActions />
         <div class="tiles">{tiles}{stats}{area_select}</div>
         {house}
+        {stairs}
+        {steep}
         <label class="lock">
             <input type="checkbox" checked=locked on:change=move |e| {
                 let mut after = obj.clone();
@@ -599,18 +682,20 @@ pub fn Inspector() -> impl IntoView {
     let single = Memo::new(move |_| {
         state.with(|s| match s.selection.as_slice() {
             [id] => s.doc().object(*id).cloned().map(|o| {
-                let m = measures(s.doc(), &o, s.doc().units);
-                (o, m)
+                let about = About::new(s.doc(), &o);
+                (o, about)
             }),
             _ => None,
         })
     });
     let units = Memo::new(move |_| state.with(|s| s.doc().units));
-    move || {
+    // always there, so that screen readers notice when it fills
+    let steep = move || single.with(|s| s.as_ref().and_then(|(_, a)| a.stairs.steep.clone()));
+    let panel = move || {
         match (count.get(), single.get()) {
         (0, _) => None,
-        (1, Some((object, m))) => Some(
-            view! { <aside class="card inspector"><ObjectPanel object=object units=units.get() measures=m /></aside> }
+        (1, Some((object, about))) => Some(
+            view! { <aside class="card inspector"><ObjectPanel object=object units=units.get() about=about /></aside> }
                 .into_any(),
         ),
         (n, _) => Some(view! {
@@ -622,5 +707,9 @@ pub fn Inspector() -> impl IntoView {
             </aside>
         }.into_any()),
     }
+    };
+    view! {
+        {panel}
+        <p class="sr-only" role="status">{steep}</p>
     }
 }
