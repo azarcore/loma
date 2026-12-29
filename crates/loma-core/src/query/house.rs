@@ -5,12 +5,18 @@ use std::collections::HashMap;
 use kurbo::Vec2;
 
 use crate::geometry::{Point, Space, WallLine, WallOutline, spaces, wall_outlines};
-use crate::model::{Document, ObjectId, ObjectKind};
+use crate::model::{Document, Object, ObjectId, ObjectKind};
 
-/// Every house wall, as the joins see it.
+/// Every house wall, as the joins see it. Give it one floor (`floor_view`):
+/// walls on different floors never meet.
 pub fn wall_lines(doc: &Document) -> Vec<WallLine> {
+    lines_where(doc, |_| true)
+}
+
+fn lines_where(doc: &Document, keep: impl Fn(&Object) -> bool) -> Vec<WallLine> {
     doc.objects
         .iter()
+        .filter(|o| keep(o))
         .filter_map(|o| match o.kind {
             ObjectKind::Wall {
                 start,
@@ -29,15 +35,17 @@ pub fn wall_lines(doc: &Document) -> Vec<WallLine> {
 }
 
 /// The outline of every house wall, by its id. (Walls on hidden layers count
-/// too, so hiding a layer never reshapes the others.)
+/// too, so hiding a layer never reshapes the others.) Each floor's walls join
+/// on their own.
 pub fn house_outlines(doc: &Document) -> HashMap<ObjectId, WallOutline> {
-    wall_outlines(&wall_lines(doc))
-        .into_iter()
+    let floors = std::iter::once(None).chain(doc.storeys.iter().map(|s| Some(s.id)));
+    floors
+        .flat_map(|floor| wall_outlines(&lines_where(doc, |o| o.storey == floor)))
         .map(|o| (o.id, o))
         .collect()
 }
 
-/// The spaces the house walls close off, largest first.
+/// The spaces the house walls close off, largest first. Give it one floor.
 pub fn house_spaces(doc: &Document) -> Vec<Space> {
     spaces(&wall_outlines(&wall_lines(doc)))
 }
