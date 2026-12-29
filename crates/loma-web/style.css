@@ -1454,10 +1454,10 @@ button.title-card {
 .plan-label {
   font-family: var(--font);
   font-weight: 600;
-  fill: var(--plan-ink);
+  fill: var(--text);
   paint-order: stroke;
   stroke: var(--plot);
-  stroke-opacity: 0.8;
+  stroke-opacity: 0.85;
   stroke-width: 3px;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
@@ -2037,6 +2037,9 @@ button.title-card {
   gap: 8px;
   margin: 4px 4px 10px;
   font-size: 13px;
+}
+.names-switch input {
+  accent-color: var(--accent);
 }
 .layer-list {
   list-style: none;

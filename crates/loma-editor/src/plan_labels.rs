@@ -52,6 +52,11 @@ fn touch(a: Rect, b: Rect) -> bool {
     a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1
 }
 
+/// How far `p` is from `r` (0 inside).
+fn distance(r: Rect, p: Point) -> f64 {
+    p.distance(Point::new(p.x.clamp(r.x0, r.x1), p.y.clamp(r.y0, r.y1)))
+}
+
 /// An area's outline as straight pieces.
 struct Outline {
     pts: Vec<Point>,
@@ -105,11 +110,11 @@ impl Outline {
     fn spots(&self) -> Vec<Point> {
         let b = self.bounds;
         let middle = centroid(&self.pts).unwrap_or(b.center());
-        let mut spots: Vec<Point> = (1..12)
+        let mut spots: Vec<Point> = (1..24)
             .flat_map(|i| {
-                let y = b.y0 + b.height() * f64::from(i) / 12.0;
+                let y = b.y0 + b.height() * f64::from(i) / 24.0;
                 self.chords(y).into_iter().flat_map(move |(x0, x1)| {
-                    [0.5, 0.25, 0.75].map(|t| Point::new(x0 + (x1 - x0) * t, y))
+                    (1..12).map(move |j| Point::new(x0 + (x1 - x0) * f64::from(j) / 12.0, y))
                 })
             })
             .collect();
@@ -281,6 +286,10 @@ pub fn plan_labels(
     }
 
     let mut found: Vec<Candidate> = Vec::new();
+    let crowns: Vec<(Point, f64)> = kinds
+        .iter()
+        .flat_map(|(_, plants)| plants.iter().map(|p| (p.at, p.r)))
+        .collect();
     for (n, (i, outline)) in surfaces.iter().enumerate() {
         let o = visible[*i];
         let mut lines = vec![o.name.trim().to_string()];
@@ -300,14 +309,35 @@ pub fn plan_labels(
         let selected = selection.contains(&o.id);
         let size = block(&lines, mm_per_px);
         let spots = outline.spots();
-        let at = spots
+        let near: Vec<_> = crowns
             .iter()
-            .find(|p| {
-                let r = Rect::from_center_size(**p, size);
-                // what is drawn later lies on top of it
-                outline.holds(r) && !surfaces[n + 1..].iter().any(|(_, over)| over.covers(r))
+            .filter(|(c, r)| {
+                touch(
+                    outline.bounds,
+                    Rect::from_center_size(*c, (2.0 * r, 2.0 * r)),
+                )
             })
-            .or(spots.first().filter(|_| selected));
+            .collect();
+        // on open ground if there is any, else over as few plants as possible,
+        // but never in the middle of one
+        let mut at = None;
+        let mut fewest = usize::MAX;
+        for p in &spots {
+            let r = Rect::from_center_size(*p, size);
+            let over = near.iter().filter(|(c, cr)| distance(r, *c) < *cr).count();
+            if over < fewest
+                && !near.iter().any(|(c, cr)| c.distance(*p) < *cr)
+                && outline.holds(r)
+                // what is drawn later lies on top of it
+                && !surfaces[n + 1..].iter().any(|(_, over)| over.covers(r))
+            {
+                (at, fewest) = (Some(p), over);
+                if over == 0 {
+                    break;
+                }
+            }
+        }
+        let at = at.or(spots.first().filter(|_| selected));
         if let Some(at) = at {
             found.push(Candidate {
                 label: PlanLabel {
@@ -525,6 +555,27 @@ mod tests {
         };
         let l = garden(&doc(vec![("Lawn", kind)]), 10.0);
         assert!(u.contains(l[0].at));
+    }
+
+    #[test]
+    fn an_areas_name_keeps_off_the_plants() {
+        // a rose in the middle of the bed: the bed's name goes beside it
+        let bed = area(AreaType::Bed, 0., 0., 4000., 3000.);
+        let d = doc(vec![
+            ("Bed", bed.clone()),
+            ("Rose", plant_at(2000., 1500., 1200.)),
+        ]);
+        let l = garden(&d, 10.0);
+        let name = l.iter().find(|l| l.lines[0] == "Bed").unwrap();
+        assert!(!touch(
+            space(name, 10.),
+            Rect::new(1400., 900., 2600., 2100.)
+        ));
+        // under a tree that hides all of it, it has none, unless selected
+        let d = doc(vec![("Bed", bed), ("Oak", plant_at(2000., 1500., 9000.))]);
+        assert_eq!(lines(&garden(&d, 10.0)), vec![vec!["Oak"]]);
+        let l = plan_labels(&d, &[d.objects[0].id], Part::Garden, 10.0);
+        assert!(l.iter().any(|l| l.lines[0] == "Bed"));
     }
 
     #[test]
