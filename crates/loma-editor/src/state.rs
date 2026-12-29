@@ -76,10 +76,12 @@ pub(crate) enum Gesture {
     /// Rectangle / ellipse tools.
     DragShape {
         start: Point,
-        /// Unsnapped press position, to tell a click from a drag.
+        /// Where the first press was, unsnapped.
         raw_start: Point,
-        current: Point,
-        shift: bool,
+        /// The press going on now, unsnapped, to tell a click from a drag.
+        pressed: Option<Point>,
+        /// The first corner was clicked; the next click places the other one.
+        waiting: bool,
     },
     /// Polygon / polyline tools: placed points and where the last press began.
     Poly {
@@ -270,12 +272,13 @@ impl EditorState {
         self.set_tool(tool);
     }
 
-    /// How many points the polygon/line being drawn has (0 when not drawing one).
+    /// How many points the shape or line being drawn has (0 when not drawing one).
     pub fn points_placed(&self) -> usize {
         match &self.gesture {
             Gesture::Poly { points, .. }
             | Gesture::Scale { points }
             | Gesture::TwoPoints { points } => points.len(),
+            Gesture::DragShape { waiting: true, .. } => 1,
             _ => 0,
         }
     }
@@ -343,6 +346,11 @@ impl EditorState {
         if let Gesture::TwoPoints { points } = &self.gesture
             && points.len() == 1
         {
+            self.cancel_gesture();
+            return true;
+        }
+        // so does a rectangle or oval with one corner
+        if matches!(self.gesture, Gesture::DragShape { waiting: true, .. }) {
             self.cancel_gesture();
             return true;
         }
