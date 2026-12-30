@@ -27,6 +27,8 @@ const NUDGES: [Vec2; 4] = [
     Vec2::new(-0.04, 0.03),
     Vec2::new(0.04, -0.03),
 ];
+/// Edges up to this long (mm) are smoothed away when a cut goes wrong.
+const STEPS: [f64; 2] = [0.0, HAIR];
 /// Smaller spaces (mm²) are slivers, not spaces.
 const SMALLEST: f64 = 10_000.0;
 
@@ -147,45 +149,96 @@ impl Space {
     /// What is left of it without `cuts`, largest first: itself when none
     /// reaches it. Leftovers too small to be a space are dropped.
     pub fn without(&self, cuts: &[Vec<Point>]) -> Vec<Space> {
-        // one cut at a time: two side by side and a hair out of line can't
-        // confuse the tracing when it never sees both
-        let mut left = vec![self.clone()];
-        for cut in cuts.iter().filter(|c| c.len() > 2) {
-            let cut = Space {
-                outer: cut.clone(),
+        let cuts: Vec<Space> = cuts
+            .iter()
+            .filter(|c| c.len() > 2)
+            .map(|c| Space {
+                outer: c.clone(),
                 holes: Vec::new(),
-            };
-            left = left.iter().flat_map(|s| s.without_one(&cut)).collect();
+            })
+            .filter(|c| self.overlap(c) >= SMALLEST)
+            .collect();
+        if cuts.is_empty() {
+            return vec![self.clone()];
         }
+        // One cut at a time: two side by side and a hair out of line can't
+        // confuse the tracing when it never sees both as new. Should a cut
+        // still go wrong because of those before it, another goes last.
+        let mut best: Option<(f64, Vec<Space>)> = None;
+        for last in 0..cuts.len() {
+            let mut left = vec![self.clone()];
+            let mut off = 0.0;
+            for cut in cuts[last..].iter().chain(&cuts[..last]) {
+                let mut next = Vec::new();
+                for part in &left {
+                    let (wrong, rest) = part.without_one(cut);
+                    off += wrong;
+                    next.extend(rest);
+                }
+                left = next;
+            }
+            if best.as_ref().is_none_or(|b| off < b.0) {
+                best = Some((off, left));
+            }
+            if off == 0.0 {
+                break;
+            }
+        }
+        let mut left = best.map(|b| b.1).unwrap_or_default();
         left.sort_by(|a, b| b.area().total_cmp(&a.area()));
         left
     }
 
-    /// [`Space::without`] for a single cut.
-    fn without_one(&self, cut: &Space) -> Vec<Space> {
+    /// [`Space::without`] for a single cut, and by how much (mm²) its area is
+    /// wrong: 0 when it is as good as exact.
+    fn without_one(&self, cut: &Space) -> (f64, Vec<Space>) {
         if self.overlap(cut) < SMALLEST {
-            return vec![self.clone()];
+            return (0.0, vec![self.clone()]);
         }
         // At exactly the distance where two points become one, rounding can
         // make one step of the tracing say yes and the next no, and whole
         // spaces get lost. So the area is checked, and if it is off, the cut
-        // is moved by less than can be seen.
+        // is moved by less than can be seen. Tiny steps left by an earlier cut
+        // can do the same: smoothing them away is tried next.
         let want = self.area() - self.overlap(cut);
         let rings = self.edges().chain(cut.edges());
         let around: f64 = rings.map(|(a, b)| a.distance(b)).sum();
         let slack = SMALLEST + HAIR * around;
-        let off = |left: &[Space]| (left.iter().map(Space::area).sum::<f64>() - want).abs();
-        let mut best = self.cut_by(cut, Vec2::ZERO);
-        for by in NUDGES {
-            if off(&best) <= slack {
-                break;
-            }
-            let left = self.cut_by(cut, by);
-            if off(&left) < off(&best) {
-                best = left;
+        let mut best = (f64::INFINITY, Vec::new());
+        for step in STEPS {
+            let from = self.smoothed(step);
+            for by in [Vec2::ZERO].into_iter().chain(NUDGES) {
+                let left = from.cut_by(cut, by);
+                let off = (left.iter().map(Space::area).sum::<f64>() - want).abs();
+                if off <= slack {
+                    return (0.0, left);
+                }
+                if off < best.0 {
+                    best = (off, left);
+                }
             }
         }
         best
+    }
+
+    /// The same without edges up to `step` long.
+    fn smoothed(&self, step: f64) -> Space {
+        let ring = |r: &Vec<Point>| {
+            let mut out: Vec<Point> = Vec::with_capacity(r.len());
+            for p in r {
+                if out.last().is_none_or(|l| l.distance(*p) > step) {
+                    out.push(*p);
+                }
+            }
+            while out.len() > 1 && out[0].distance(out[out.len() - 1]) <= step {
+                out.pop();
+            }
+            if out.len() < 3 { r.clone() } else { out }
+        };
+        Space {
+            outer: ring(&self.outer),
+            holes: self.holes.iter().map(ring).collect(),
+        }
     }
 
     /// What is left without `cut`, moved `by`.
