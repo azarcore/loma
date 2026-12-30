@@ -131,6 +131,29 @@ pub fn free_area(plan: Rect, panels: &[Rect]) -> Rect {
     }
 }
 
+/// How far to move the drawing, px, so that `seen` lies in the `free` part of
+/// the canvas with `margin` around it: just enough, and not at all when it
+/// does. What is too big for that stays while it fills half the free part.
+pub fn reveal(seen: Rect, free: Rect, margin: f64) -> Vec2 {
+    let along = |(from, to): (f64, f64), (start, end): (f64, f64)| {
+        let (from, to) = (from - margin, to + margin);
+        let room = end - start;
+        if to - from <= room {
+            (start - from).max(0.0) + (end - to).min(0.0)
+        } else if to.min(end) - from.max(start) >= room / 2.0 {
+            0.0
+        } else if from > start {
+            start - from
+        } else {
+            end - to
+        }
+    };
+    Vec2::new(
+        along((seen.x0, seen.x1), (free.x0, free.x1)),
+        along((seen.y0, seen.y1), (free.y0, free.y1)),
+    )
+}
+
 /// A "nice" scale-bar length (mm) that is at most `max_px` wide on screen,
 /// from 1 mm (¼ inch) when zoomed right in to 100 m (500 ft) when zoomed out.
 pub fn scale_bar_length(scale: f64, units: loma_core::units::UnitSystem, max_px: f64) -> f64 {
@@ -273,6 +296,29 @@ mod tests {
             free_area(plan, &[bigger, smaller]),
             Rect::new(420., 0., 1000., 700.)
         );
+    }
+
+    #[test]
+    fn reveal_slides_just_enough() {
+        let free = Rect::new(0., 0., 800., 700.);
+        let r = |x0, y0, x1, y1| reveal(Rect::new(x0, y0, x1, y1), free, 12.);
+        assert_eq!(r(100., 100., 300., 300.), Vec2::ZERO); // in view already
+        assert_eq!(r(700., 100., 900., 300.), Vec2::new(-112., 0.)); // under a side panel
+        assert_eq!(r(100., 650., 200., 750.), Vec2::new(0., -62.)); // under a sheet
+        assert_eq!(r(795., 100., 799., 300.), Vec2::new(-11., 0.)); // the margin counts
+        // under a panel at the left
+        let right = Rect::new(268., 0., 1000., 700.);
+        let under = Rect::new(200., 100., 400., 300.);
+        assert_eq!(reveal(under, right, 12.), Vec2::new(80., 0.));
+    }
+
+    #[test]
+    fn reveal_leaves_big_things_that_show_enough() {
+        let free = Rect::new(0., 0., 800., 700.);
+        let r = |x0, x1| reveal(Rect::new(x0, 100., x1, 300.), free, 12.).x;
+        assert_eq!(r(100., 1100.), 0.); // 700 of the 800 px show it
+        assert_eq!(r(600., 1600.), -588.); // only 200 do: its near side comes in
+        assert_eq!(r(-900., 100.), 688.); // the same from the other side
     }
 
     #[test]

@@ -19,7 +19,7 @@ use crate::inspector::{Field, FieldError, apply_field, field_value};
 use crate::objects::{object_bounds_in, object_vertices, translate_kind};
 use crate::render::{outline, outline_in};
 use crate::tools::{Input, Key, Modifiers, Preview, ToolKind};
-use crate::viewport::Viewport;
+use crate::viewport::{Viewport, reveal};
 
 /// Pointer travel (px) below which a press counts as a click.
 const DRAG_THRESHOLD_PX: f64 = 3.0;
@@ -29,6 +29,8 @@ const MIN_FIT_MM: f64 = 10_000.0;
 const MIN_FIT_SIDE_MM: f64 = 1_000.0;
 /// Room left around a fitted plan, px.
 const FIT_MARGIN_PX: f64 = 40.0;
+/// Room left between what is selected and the panel beside it, px.
+const REVEAL_MARGIN_PX: f64 = 12.0;
 /// Wall ends this close (mm) share a corner, as the joins see it.
 const SAME_CORNER_MM: f64 = 1.0;
 /// A wall following the wall it ends on is never left shorter than this (mm).
@@ -1058,6 +1060,54 @@ impl EditorState {
         self.fitted = Some(self.viewport);
     }
 
+    /// How far the drawing has to move, px, to bring what is selected out from
+    /// under the panels, which leave the `free` part of the canvas (px). Only
+    /// what they cover counts, not what the canvas itself cuts off. None when
+    /// it can stay.
+    pub fn slide_to_selection(&self, free: Rect) -> Option<Vec2> {
+        let canvas = self.viewport.area();
+        let seen = {
+            let view = self.view();
+            (self.selection.iter())
+                .filter_map(|id| view.object(*id))
+                .map(|o| self.on_canvas(object_bounds_in(&view, o)))
+                .filter(|b| b.overlaps(canvas))
+                .map(|b| b.intersect(canvas))
+                .reduce(|a, b| a.union(b))
+        }?;
+        // no margin is needed at the canvas's own edges
+        let edge = |free: f64, canvas: f64, out: f64| {
+            if (free - canvas).abs() < 0.5 {
+                free + out
+            } else {
+                free
+            }
+        };
+        let m = REVEAL_MARGIN_PX;
+        let free = Rect::new(
+            edge(free.x0, canvas.x0, -m),
+            edge(free.y0, canvas.y0, -m),
+            edge(free.x1, canvas.x1, m),
+            edge(free.y1, canvas.y1, m),
+        );
+        let slide = reveal(seen, free, m);
+        (slide.hypot() >= 0.5).then_some(slide)
+    }
+
+    /// Slide the view by `slide_to_selection`. True when it moved.
+    pub fn reveal_selection(&mut self, free: Rect) -> bool {
+        let Some(slide) = self.slide_to_selection(free) else {
+            return false;
+        };
+        let fitted = self.is_fitted();
+        self.viewport.pan_by(slide);
+        if fitted {
+            // still the plan's fitted view as far as a turned phone goes
+            self.fitted = Some(self.viewport);
+        }
+        true
+    }
+
     /// Whether anything of the plan is on the canvas. An empty design has
     /// nothing to lose.
     pub fn plan_in_sight(&self) -> bool {
@@ -1719,6 +1769,108 @@ mod tests {
         assert!(!s.plan_in_sight());
         s.viewport.center = Point::new(1000., 0.);
         assert!(s.plan_in_sight());
+    }
+
+    /// Select these, with 288 px at the right under a panel.
+    fn revealed(s: &mut EditorState, only: &[usize]) -> bool {
+        let ids: Vec<_> = s.doc().objects.iter().map(|o| o.id).collect();
+        s.selection = only.iter().map(|i| ids[*i]).collect();
+        let (w, h) = (s.viewport.width, s.viewport.height);
+        s.reveal_selection(Rect::new(0., 0., w - 288., h))
+    }
+
+    /// Where an object is on the canvas, px.
+    fn on_screen(s: &EditorState, i: usize) -> Rect {
+        s.on_canvas(object_bounds_in(s.doc(), &s.doc().objects[i]))
+    }
+
+    /// Plants 500 px apart on a 1000 × 500 canvas, 50 px wide; the middle one
+    /// in its middle.
+    fn row() -> EditorState {
+        let at = |x| plant_at(x, 0., 1000.);
+        state_with(vec![at(-8000.), at(0.), at(8000.)])
+    }
+
+    #[test]
+    fn a_covered_selection_slides_into_view() {
+        let mut s = row();
+        let before = s.viewport;
+        assert!(revealed(&mut s, &[2]));
+        assert!((on_screen(&s, 2).x1 - 700.).abs() < 1e-6);
+        assert_eq!(s.viewport.scale, before.scale);
+        assert_eq!(s.viewport.center.y, before.center.y);
+        assert!(!revealed(&mut s, &[2]), "once is enough");
+        assert!(!revealed(&mut s, &[1]), "in view already");
+    }
+
+    #[test]
+    fn several_selected_slide_together() {
+        let mut s = row();
+        assert!(revealed(&mut s, &[1, 2]));
+        assert!((on_screen(&s, 2).x1 - 700.).abs() < 1e-6);
+        assert!(on_screen(&s, 1).x0 > 0.);
+    }
+
+    #[test]
+    fn what_the_window_cuts_off_stays() {
+        let mut s = row();
+        // half off, just touching and just inside the left edge
+        for middle in [2000., 1500., 1400.] {
+            s.viewport.center = Point::new(middle, 0.);
+            let x0 = on_screen(&s, 0).x0;
+            assert!(!revealed(&mut s, &[0]), "{x0}");
+        }
+        s.viewport.pan_by(Vec2::new(-500., 0.));
+        assert!(!revealed(&mut s, &[0]), "out of the window");
+    }
+
+    #[test]
+    fn selecting_the_plot_or_everything_stays_put() {
+        let mut s = small_garden(1152., 750.);
+        assert!(!revealed(&mut s, &[0]));
+        let mut s = row();
+        assert!(!revealed(&mut s, &[0, 1, 2]));
+        assert!(!revealed(&mut s, &[]));
+    }
+
+    #[test]
+    fn a_fitted_plan_is_fitted_again_after_a_slide() {
+        let lawn = small_garden(1152., 750.).doc().objects[0].kind.clone();
+        let plants = vec![lawn, plant_at(9000., 3000., 1000.)];
+        let mut s = EditorState::new(crate::test_util::doc_with(plants), 1152., 750.);
+        assert!(revealed(&mut s, &[1]));
+        resize(&mut s, 390., 694.);
+        let mut fresh = small_garden(390., 694.);
+        fresh.fit_to_content();
+        assert_eq!(s.viewport, fresh.viewport);
+    }
+
+    #[test]
+    fn a_door_slides_into_view() {
+        let wall = ObjectKind::Wall {
+            start: Point::ZERO,
+            end: Point::new(10_000., 0.),
+            thickness: 300.,
+            height: 2500.,
+        };
+        let mut s = state_with(vec![wall]);
+        s.set_part(crate::part::Part::House);
+        let wall = s.doc().objects[0].id;
+        let door = ObjectKind::Opening {
+            on: loma_core::model::WallAnchor { wall, at: 8500. },
+            width: 900.,
+            kind: loma_core::model::OpeningKind::Door {
+                style: loma_core::model::DoorStyle::Single,
+                height: 2100.,
+                flip_hinge: false,
+                flip_side: false,
+            },
+        };
+        let layer = s.doc().layers[0].id;
+        let object = Object::new("Door", door, layer);
+        s.execute(Command::Insert { object, index: 1 }, 1);
+        assert!(revealed(&mut s, &[1]));
+        assert!(on_screen(&s, 1).x1 <= 700.001);
     }
 
     #[test]
