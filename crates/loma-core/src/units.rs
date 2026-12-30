@@ -23,6 +23,15 @@ pub enum ParseLengthError {
     Negative,
 }
 
+/// The longest length or furthest place in a design (mm): 10,000 km, past any
+/// real plot. Damaged files and slips of the keyboard go beyond it.
+pub const LONGEST: f64 = 1e10;
+
+/// Whether `mm` can be a length or a coordinate in a design.
+pub fn is_length(mm: f64) -> bool {
+    mm.abs() <= LONGEST // false for NaN
+}
+
 /// Format a length for display, e.g. `"45 cm"`, `"1.25 m"`, `"5' 3 1/4\""`.
 pub fn format_length(mm: f64, system: UnitSystem) -> String {
     if !mm.is_finite() {
@@ -245,7 +254,7 @@ pub fn parse_length(input: &str, system: UnitSystem) -> Result<f64, ParseLengthE
         total += value * unit.mm();
         prev = Some(unit);
     }
-    if count == 0 || !total.is_finite() {
+    if count == 0 || !is_length(total) {
         return Err(invalid());
     }
     Ok(total)
@@ -254,6 +263,19 @@ pub fn parse_length(input: &str, system: UnitSystem) -> Result<f64, ParseLengthE
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lengths_past_any_real_place_are_refused() {
+        assert!(parse_length("1000 km", UnitSystem::Metric).is_err()); // no such unit
+        assert_eq!(parse_length("1000000", UnitSystem::Metric), Ok(1e9));
+        for text in ["100000000 m", "99999999999", "1e30"] {
+            assert!(parse_length(text, UnitSystem::Metric).is_err(), "{text}");
+        }
+        assert!(is_length(-LONGEST) && is_length(0.0));
+        for v in [LONGEST * 1.01, -1e12, f64::NAN, f64::INFINITY] {
+            assert!(!is_length(v), "{v}");
+        }
+    }
 
     #[test]
     fn formats_metric() {

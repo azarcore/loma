@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{LayerId, Object, ObjectKind};
 use crate::geometry::Point;
+use crate::units::is_length;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -45,7 +46,7 @@ pub struct PlantDef {
 
 impl PlantDef {
     pub fn is_finite(&self) -> bool {
-        self.spread.is_finite() && self.height.is_finite()
+        is_length(self.spread) && is_length(self.height)
     }
 
     /// Create a placed plant. Values are copied so later catalog changes never resize it.

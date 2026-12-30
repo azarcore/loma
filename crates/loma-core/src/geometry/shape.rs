@@ -1,7 +1,11 @@
 use kurbo::{BezPath, ParamCurve, ParamCurveArclen, ParamCurveNearest, PathEl, Point, Rect, Vec2};
 use serde::{Deserialize, Serialize};
 
+use crate::units::is_length;
+
 const ARC_TOLERANCE: f64 = 0.01;
+/// How closely `flatten` follows a curve at most, as a part of the shape's size.
+const FINEST: f64 = 1e-6;
 const ACCURACY: f64 = 1e-3;
 const EPS: f64 = 1e-9;
 /// Magic number for approximating a quarter ellipse with one cubic.
@@ -87,33 +91,32 @@ pub(crate) fn arc_geometry(from: Point, to: Point, sweep: f64) -> Option<(Point,
     Some((center, r, start_angle))
 }
 
-fn point_finite(p: Point) -> bool {
-    p.x.is_finite() && p.y.is_finite()
+fn point_ok(p: Point) -> bool {
+    is_length(p.x) && is_length(p.y)
 }
 
 impl Shape {
-    /// True when every coordinate, sweep and hint value is a finite number.
+    /// True when every number is finite, and every length and coordinate one
+    /// a design can have (see `is_length`).
     pub fn is_finite(&self) -> bool {
         let segments_ok = self.segments.iter().all(|s| match *s {
-            Segment::Line { to } => point_finite(to),
-            Segment::Arc { to, sweep } => point_finite(to) && sweep.is_finite(),
-            Segment::Cubic { c1, c2, to } => {
-                point_finite(c1) && point_finite(c2) && point_finite(to)
-            }
+            Segment::Line { to } => point_ok(to),
+            Segment::Arc { to, sweep } => point_ok(to) && sweep.is_finite(),
+            Segment::Cubic { c1, c2, to } => point_ok(c1) && point_ok(c2) && point_ok(to),
         });
         let hint_ok = match self.hint {
             Some(PrimitiveHint::Rect {
                 width,
                 height,
                 rotation,
-            }) => width.is_finite() && height.is_finite() && rotation.is_finite(),
-            Some(PrimitiveHint::Circle { radius }) => radius.is_finite(),
+            }) => is_length(width) && is_length(height) && rotation.is_finite(),
+            Some(PrimitiveHint::Circle { radius }) => is_length(radius),
             Some(PrimitiveHint::Ellipse { rx, ry, rotation }) => {
-                rx.is_finite() && ry.is_finite() && rotation.is_finite()
+                is_length(rx) && is_length(ry) && rotation.is_finite()
             }
             None => true,
         };
-        point_finite(self.start) && segments_ok && hint_ok
+        point_ok(self.start) && segments_ok && hint_ok
     }
 
     pub fn polyline(points: &[Point], closed: bool) -> Shape {
@@ -269,19 +272,14 @@ impl Shape {
     /// Area covered by a closed shape, counting every loop of one whose
     /// edges cross (a figure-eight bed); 0 for open shapes.
     pub fn filled_area(&self) -> f64 {
-        if !self.closed || self.segments.is_empty() {
+        if !self.closed || self.segments.is_empty() || !self.is_finite() {
             return 0.0;
         }
-        // flatten to a polygon (0.5 mm tolerance)
-        let mut pts: Vec<Point> = Vec::new();
-        kurbo::flatten(self.to_bez_path(), 0.5, |el| match el {
-            kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => pts.push(p),
-            _ => {}
-        });
+        let mut pts = self.flatten(0.5);
         if pts.len() > 1 && pts.first() == pts.last() {
             pts.pop();
         }
-        if pts.len() < 3 || pts.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+        if pts.len() < 3 {
             return 0.0;
         }
         let edges: Vec<(Point, Point)> = (0..pts.len())
@@ -365,15 +363,21 @@ impl Shape {
             .unwrap_or(self.start)
     }
 
-    /// Polyline approximation within `tolerance` mm (used by 3D).
+    /// Polyline approximation within `tolerance` mm, or a millionth of the
+    /// shape's size if that is more: a huge curve doesn't become more pieces
+    /// than anything can work through.
     pub fn flatten(&self, tolerance: f64) -> Vec<Point> {
+        let path = self.to_bez_path();
+        let b = kurbo::Shape::bounding_box(&path);
+        let least = finite(b.width().max(b.height())) * FINEST;
         let tol = if tolerance.is_finite() && tolerance > 1e-3 {
             tolerance
         } else {
             1e-3
-        };
+        }
+        .max(least);
         let mut out = Vec::new();
-        kurbo::flatten(self.to_bez_path(), tol, |el| match el {
+        kurbo::flatten(path, tol, |el| match el {
             PathEl::MoveTo(p) | PathEl::LineTo(p) => out.push(p),
             _ => {}
         });
@@ -407,6 +411,23 @@ mod tests {
 
     fn approx(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-2
+    }
+
+    #[test]
+    fn huge_curves_stay_a_few_pieces() {
+        // 1,000 km across: at a fixed 0.5 mm this was 300,000 pieces, each
+        // compared with every other
+        let big = Shape::circle(Point::ZERO, 5e8);
+        for tolerance in [0.5, 10.0, 20.0] {
+            assert!(big.flatten(tolerance).len() < 5_000);
+        }
+        let exact = std::f64::consts::PI * 5e8 * 5e8;
+        assert!((big.filled_area() / exact - 1.0).abs() < 1e-5);
+        // the size of a garden: as fine as asked for
+        let pond = Shape::circle(Point::ZERO, 50_000.0);
+        assert!(pond.flatten(0.5).len() > pond.flatten(10.0).len());
+        let off = |p: &Point| (p.to_vec2().hypot() - 50_000.0).abs();
+        assert!(pond.flatten(0.5).iter().all(|p| off(p) < 0.6));
     }
 
     #[test]

@@ -7,7 +7,7 @@ use super::{
     Storey, mend_ceiling,
 };
 use crate::io::SCHEMA_VERSION;
-use crate::units::UnitSystem;
+use crate::units::{UnitSystem, is_length};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layer {
@@ -272,7 +272,8 @@ impl Document {
         changed
     }
 
-    /// True when the whole document can be saved (no NaN or infinite numbers).
+    /// True when the whole document can be saved and opened: no NaN, infinite
+    /// numbers or impossible lengths (see `is_length`).
     pub fn is_finite(&self) -> bool {
         self.objects.iter().all(|o| o.kind.is_finite())
             && self
@@ -285,7 +286,7 @@ impl Document {
                 .iter()
                 .map(|s| s.ceiling)
                 .chain(self.ground_ceiling)
-                .all(f64::is_finite)
+                .all(is_length)
     }
 
     pub fn object(&self, id: ObjectId) -> Option<&Object> {

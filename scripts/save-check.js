@@ -93,6 +93,31 @@ async function drawBed(page) {
 const saved = (page) => until("Saved", async () => (await status(page)) === "saved");
 const settled = async (page) => (await sleep(1300), await saved(page));
 
+/** Store a record as it is, the way an older version of Loma could have. */
+const put = (page, record) =>
+  page.evaluate(
+    (record) =>
+      new Promise((res, rej) => {
+        const open = indexedDB.open("loma");
+        open.onerror = () => rej(open.error);
+        open.onsuccess = () => {
+          const tx = open.result.transaction("designs", "readwrite");
+          tx.objectStore("designs").put(record);
+          tx.oncomplete = () => (open.result.close(), res());
+        };
+      }),
+    record,
+  );
+/** `design()` with a round bed `mm` across. */
+function withBed(mm, name, id = ID) {
+  const file = JSON.parse(design(name));
+  const at = (x) => ({ x, y: 0 });
+  const half = (to) => ({ type: "arc", to: at(to), sweep: Math.PI });
+  const shape = { start: at(mm), segments: [half(0), half(mm)], closed: true, hint: null };
+  const bed = { ...file.objects[0], id: "aaaaaaaa-3c67-4bed-978b-966ddd620ae6", name: "Bed", storey: undefined, kind: { type: "area", area_type: "bed", shape } };
+  return JSON.stringify({ ...file, id, objects: [...file.objects, bed] });
+}
+
 const checks = {
   /** The Import button reads the file, and says so when it can't. */
   async import(context) {
@@ -365,6 +390,53 @@ const checks = {
     await saved(page);
     const list = await stored(page);
     check("the early edit is stored", list.length === 2 && list.some((d) => d.id !== ID && d.objects === 1), list);
+  },
+
+  /** A file with an absurd size is refused, and says why. */
+  async absurd(context) {
+    const page = await visit(context);
+    await page.evaluate((text) => {
+      const data = new DataTransfer();
+      data.items.add(new File([text], "x.loma.json", { type: "application/json" }));
+      document.querySelector("svg.plan").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+    }, withBed(1e12, "Absurd"));
+    await sleep(500);
+    await panel(page);
+    await until("the message", async () => /far too large/.test((await page.locator(".file-message").allInnerTexts()).join()));
+    check("nothing is stored", !(await stored(page)).some((d) => d.name === "Absurd"), await stored(page));
+  },
+
+  /** An absurd design stored earlier doesn't keep the others from opening. */
+  async lockout(context) {
+    const first = await visit(context);
+    await drop(first, design("Good"));
+    const id = "bbbbbbbb-3c67-4bed-978b-966ddd620ae6";
+    await put(first, { id, name: "Absurd", modified: Date.now() + 60000, json: withBed(1e12, "Absurd", id) });
+    await first.close();
+    const page = await visit(context);
+    await until("the good design", async () => (await title(page)) === "Good");
+    await panel(page);
+    const row = page.locator(".design-row", { hasText: "Absurd" });
+    check("the absurd one is listed as such", /Can't open/.test(await row.innerText()), await row.innerText());
+    await rename(page, "Still works");
+    await settled(page);
+    await row.locator(".design-delete").click();
+    await row.locator(".danger").click();
+    await until("it to be deleted", async () => (await stored(page)).length === 1);
+    check("the good one is kept", (await stored(page))[0].name === "Still works", await stored(page));
+  },
+
+  /** A curve 1,000 km across is silly but allowed: Loma stays quick. */
+  async vast(context) {
+    const page = await visit(context);
+    await drop(page, withBed(1e9, "Vast"));
+    await page.reload();
+    await until("the design", async () => (await title(page)) === "Vast");
+    const start = Date.now();
+    await rename(page, "Vast 2");
+    await page.getByRole("button", { name: /list/i }).first().click();
+    await saved(page);
+    check("it answers within 3 s", Date.now() - start < 3000, Date.now() - start);
   },
 };
 
