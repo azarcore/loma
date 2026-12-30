@@ -426,8 +426,14 @@ mod tests {
         // the size of a garden: as fine as asked for
         let pond = Shape::circle(Point::ZERO, 50_000.0);
         assert!(pond.flatten(0.5).len() > pond.flatten(10.0).len());
-        let off = |p: &Point| (p.to_vec2().hypot() - 50_000.0).abs();
-        assert!(pond.flatten(0.5).iter().all(|p| off(p) < 0.6));
+        // (halfway between points is where it is furthest off)
+        let furthest = |shape: &Shape, r: f64, tolerance: f64| {
+            (shape.flatten(tolerance).windows(2))
+                .map(|w| (w[0].midpoint(w[1]).to_vec2().hypot() - r).abs())
+                .fold(0.0, f64::max)
+        };
+        assert!(furthest(&pond, 50_000.0, 0.5) < 0.6);
+        assert!(furthest(&big, 5e8, 0.5) < 1_200.0);
     }
 
     #[test]

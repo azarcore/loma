@@ -426,10 +426,13 @@ const checks = {
     check("the good one is kept", (await stored(page))[0].name === "Still works", await stored(page));
   },
 
-  /** A curve 1,000 km across is silly but allowed: Loma stays quick. */
+  /** A curve 1,000 km across and a longer sofa are silly but allowed: Loma stays quick. */
   async vast(context) {
     const page = await visit(context);
-    await drop(page, withBed(1e9, "Vast"));
+    const file = JSON.parse(withBed(1e9, "Vast"));
+    const sofa = { type: "furniture", catalog_id: "sofa-3", center: { x: 0, y: 0 }, width: 1e10, depth: 900, height: 800, rotation: 0 };
+    file.objects.push({ ...file.objects.at(-1), id: "cccccccc-3c67-4bed-978b-966ddd620ae6", name: "Sofa", kind: sofa });
+    await drop(page, JSON.stringify(file));
     await page.reload();
     await until("the design", async () => (await title(page)) === "Vast");
     const start = Date.now();

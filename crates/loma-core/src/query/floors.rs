@@ -12,6 +12,8 @@ use crate::model::{Document, Object, ObjectId, ObjectKind, StoreyId};
 
 /// How far apart (mm) a wall's sides are looked at, and how far out.
 const LOOK_EVERY: f64 = 100.0;
+/// The most places looked at along one wall, however long it is.
+const LOOKS_MAX: f64 = 2000.0;
 const LOOK_OUT: f64 = 1.0;
 
 /// `doc` with only the objects `keep` wants, for looking at: without care,
@@ -115,7 +117,7 @@ fn beside(w: &WallOutline, all: &[WallOutline], rooms: &[Space]) -> Vec<Beside> 
     let out = Vec2::new(-along.y, along.x) / along.hypot().max(1e-9) * LOOK_OUT;
     let mut found = Vec::new();
     for ([a, b], out) in [(w.left, out), (w.right, -out)] {
-        let steps = (a.distance(b) / LOOK_EVERY).ceil().max(1.0) as usize;
+        let steps = (a.distance(b) / LOOK_EVERY).ceil().clamp(1.0, LOOKS_MAX) as usize;
         for i in 0..steps {
             let p = a.lerp(b, (i as f64 + 0.5) / steps as f64) + out;
             found.push(if rooms.iter().any(|r| r.contains(p)) {
