@@ -6,7 +6,7 @@ WORKDIR /src
 COPY . .
 RUN cargo build --release -p loma-hub
 
-FROM node:20-bookworm-slim
+FROM node:24-bookworm-slim
 LABEL org.opencontainers.image.source="https://github.com/azarcore/loma" \
       org.opencontainers.image.title="Loma Hub" \
       org.opencontainers.image.description="Sensors for Loma: pairs with Loma, collects readings, keeps their history." \
