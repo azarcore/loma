@@ -1014,18 +1014,28 @@ impl EditorState {
         }
     }
 
-    /// The bounds of every visible object; on a floor with nothing on it yet,
-    /// of the other floors'. None when there is nothing to see.
-    pub fn content_bounds(&self) -> Option<Rect> {
-        let bounds = |doc: &Document| {
+    /// The bounds of each visible object; on a floor with nothing on it yet,
+    /// of the other floors'.
+    fn visible_bounds(&self) -> Vec<Rect> {
+        let bounds = |doc: &Document| -> Vec<Rect> {
             doc.objects
                 .iter()
                 .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
                 .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
                 .map(|o| object_bounds_in(doc, o))
-                .reduce(|a, b| a.union(b))
+                .collect()
         };
-        bounds(&self.view()).or_else(|| bounds(self.doc()))
+        let here = bounds(&self.view());
+        if here.is_empty() {
+            bounds(self.doc())
+        } else {
+            here
+        }
+    }
+
+    /// The bounds of everything visible. None when there is nothing to see.
+    pub fn content_bounds(&self) -> Option<Rect> {
+        self.visible_bounds().into_iter().reduce(|a, b| a.union(b))
     }
 
     /// Zoom to show every visible object (or a 20 × 20 m area when empty).
@@ -1048,10 +1058,11 @@ impl EditorState {
         self.fitted = Some(self.viewport);
     }
 
-    /// Whether any of the plan is on the canvas. An empty design has nothing to lose.
+    /// Whether anything of the plan is on the canvas. An empty design has
+    /// nothing to lose.
     pub fn plan_in_sight(&self) -> bool {
-        self.content_bounds()
-            .is_none_or(|b| self.on_canvas(b).overlaps(self.viewport.area()))
+        let (bounds, area) = (self.visible_bounds(), self.viewport.area());
+        bounds.is_empty() || bounds.iter().any(|b| self.on_canvas(*b).overlaps(area))
     }
 
     /// Where `world` is on the canvas, px.
@@ -1072,12 +1083,10 @@ impl EditorState {
         let bounds = self.content_bounds();
         // all of it on the canvas, and some of it
         let seen = |s: &Self| {
-            bounds.map_or((true, true), |b| {
-                let (at, canvas) = (s.on_canvas(b), s.viewport.area());
-                // a pixel is rounding, not a cut
-                let all = canvas.inflate(1.0, 1.0).contains_rect(at);
-                (all, at.overlaps(canvas))
-            })
+            // a pixel is rounding, not a cut
+            let canvas = s.viewport.area().inflate(1.0, 1.0);
+            let all = bounds.is_none_or(|b| canvas.contains_rect(s.on_canvas(b)));
+            (all, s.plan_in_sight())
         };
         let fitted = self.is_fitted();
         let before = seen(self);
@@ -1698,6 +1707,18 @@ mod tests {
         assert!((s.viewport.center.x - 55_000.).abs() < 500.);
         s.viewport.pan_by(Vec2::new(5000., 0.));
         assert!(!s.plan_in_sight());
+    }
+
+    #[test]
+    fn bare_ground_between_far_things_is_out_of_sight() {
+        let mut s = state_with(vec![
+            plant_at(0., 0., 2000.),
+            plant_at(40_000., 30_000., 2000.),
+        ]);
+        s.viewport.center = Point::new(20_000., 15_000.);
+        assert!(!s.plan_in_sight());
+        s.viewport.center = Point::new(1000., 0.);
+        assert!(s.plan_in_sight());
     }
 
     #[test]

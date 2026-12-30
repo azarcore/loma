@@ -120,8 +120,10 @@ function withBed(mm, name, id = ID) {
 }
 
 const PHONE = { width: 390, height: 844 };
-const onPhone = (context) =>
-  context.browser().newContext({ viewport: PHONE, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+/** Phones down to the smallest, some with the browser's own bars showing. */
+const PHONES = [PHONE, { width: 375, height: 553 }, { width: 320, height: 568 }];
+const onPhone = (context, viewport = PHONE) =>
+  context.browser().newContext({ viewport, hasTouch: true, isMobile: true, serviceWorkers: "block" });
 /** Opens the 10 × 6 m garden that comes with Loma. */
 async function smallGarden(context) {
   context.setDefaultTimeout(8000);
@@ -145,7 +147,13 @@ const plot = (page) =>
   });
 const within = (a, b) => a.left >= b.left - 1 && a.top >= b.top - 1 && a.right <= b.right + 1 && a.bottom <= b.bottom + 1;
 const still = (a, b) => ["left", "top", "right", "bottom"].every((k) => Math.abs(a.at[k] - b.at[k]) < 1);
-const sized = async (page, width, height) => (await page.setViewportSize({ width, height }), await sleep(300), await plot(page));
+async function sized(page, width, height) {
+  await page.setViewportSize({ width, height });
+  await sleep(300);
+  // a busy computer can be slower than that to lay the page out
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  return plot(page);
+}
 /** Click a point of the design (mm). */
 async function pick(page, x, y) {
   const { at, zoom } = await plot(page);
@@ -663,15 +671,17 @@ const checks = {
     const beside = await plot(page);
     check("all of it is left of the panel", within(beside.at, { ...beside.plan, right: panel.x }), [beside, panel]);
 
-    const phone = await smallGarden(await onPhone(context));
-    await pick(phone, 6800, 2700);
-    await phone.getByRole("button", { name: "More" }).click();
-    await phone.getByRole("menuitem", { name: "Fit" }).click();
-    await sleep(200);
-    const sheet = await phone.locator(".inspector").boundingBox();
-    const above = await plot(phone);
-    check("all of it is above the sheet", within(above.at, { ...above.plan, bottom: sheet.y }), [above, sheet]);
-    await phone.context().close();
+    for (const size of PHONES) {
+      const phone = await smallGarden(await onPhone(context, size));
+      await pick(phone, 6800, 2700);
+      await phone.getByRole("button", { name: "More" }).click();
+      await phone.getByRole("menuitem", { name: "Fit" }).click();
+      await sleep(200);
+      const sheet = await phone.locator(".inspector").boundingBox();
+      const above = await plot(phone);
+      check("all of it is above the sheet", within(above.at, { ...above.plan, bottom: sheet.y }), [above, sheet]);
+      await phone.context().close();
+    }
   },
 
   /** A plan that is out of sight has a button that brings it back. */
@@ -698,15 +708,17 @@ const checks = {
       }
     }
     // a sheet or panel doesn't hide it
-    const page = await smallGarden(await onPhone(context));
-    await pan(page, 0, 300);
-    await pan(page, 0, 300);
-    await page.getByRole("button", { name: "List" }).click();
-    await sleep(200);
-    await button(page).click();
-    await sleep(200);
-    const [seen, sheet] = [await plot(page), await page.locator(".list-card").boundingBox()];
-    check("it shows above an open sheet", within(seen.at, { ...seen.plan, bottom: sheet.y }), [seen, sheet]);
+    for (const size of PHONES) {
+      const page = await smallGarden(await onPhone(context, size));
+      for (let i = 0; i < 4; i++) await pan(page, 0, 200);
+      await page.getByRole("button", { name: "List" }).click();
+      await sleep(200);
+      await button(page).click();
+      await sleep(200);
+      const [seen, sheet] = [await plot(page), await page.locator(".list-card").boundingBox()];
+      check("it shows above an open sheet", within(seen.at, { ...seen.plan, bottom: sheet.y }), [seen, sheet]);
+      await page.context().close();
+    }
   },
 };
 

@@ -71,10 +71,12 @@ impl Viewport {
         self.fit_in(world, self.area(), margin_px);
     }
 
-    /// Show the whole of `world` in the `free` part of the canvas (px).
+    /// Show the whole of `world` in the `free` part of the canvas (px), with
+    /// `margin_px` around it, or less where there is little room.
     pub fn fit_in(&mut self, world: Rect, free: Rect, margin_px: f64) {
         let (w, h) = (world.width(), world.height());
         if w > 0.0 && h > 0.0 {
+            let margin_px = margin_px.min(free.width().min(free.height()) / 10.0);
             let avail_w = (free.width() - 2.0 * margin_px).max(1.0);
             let avail_h = (free.height() - 2.0 * margin_px).max(1.0);
             self.scale = (avail_w / w)
@@ -95,29 +97,38 @@ impl Viewport {
     }
 }
 
-/// The least room (px, either way) worth fitting a plan into.
-const MIN_FREE_PX: f64 = 160.0;
+/// The least room worth fitting a plan into, px: beside panels, and above a
+/// sheet on a small phone, where that is all there is.
+const MIN_FREE_WIDTH_PX: f64 = 160.0;
+const MIN_FREE_HEIGHT_PX: f64 = 80.0;
 
 /// The part of `plan` that `panels` leave free: beside a panel at a side, above
-/// a sheet across the bottom. The whole plan when that is hardly anything.
+/// a sheet across the bottom. When that is hardly anything, the biggest panel
+/// is looked past.
 pub fn free_area(plan: Rect, panels: &[Rect]) -> Rect {
-    let mut free = plan;
-    for panel in panels.iter().map(|p| p.intersect(plan)) {
-        if panel.width() <= 0.0 || panel.height() <= 0.0 {
-            continue;
+    let mut panels: Vec<Rect> = panels
+        .iter()
+        .map(|p| p.intersect(plan))
+        .filter(|p| p.width() > 0.0 && p.height() > 0.0)
+        .collect();
+    panels.sort_by(|a, b| a.area().total_cmp(&b.area()));
+    loop {
+        let mut free = plan;
+        for panel in &panels {
+            if panel.width() >= 0.9 * plan.width() {
+                free.y1 = free.y1.min(panel.y0);
+            } else if panel.center().x > plan.center().x {
+                free.x1 = free.x1.min(panel.x0);
+            } else {
+                free.x0 = free.x0.max(panel.x1);
+            }
         }
-        if panel.width() >= 0.9 * plan.width() {
-            free.y1 = free.y1.min(panel.y0);
-        } else if panel.center().x > plan.center().x {
-            free.x1 = free.x1.min(panel.x0);
-        } else {
-            free.x0 = free.x0.max(panel.x1);
+        let room =
+            free.x1 - free.x0 >= MIN_FREE_WIDTH_PX && free.y1 - free.y0 >= MIN_FREE_HEIGHT_PX;
+        if room || panels.pop().is_none() {
+            return free;
         }
     }
-    if free.x1 - free.x0 < MIN_FREE_PX || free.y1 - free.y0 < MIN_FREE_PX {
-        return plan;
-    }
-    free
 }
 
 /// A "nice" scale-bar length (mm) that is at most `max_px` wide on screen,
@@ -247,9 +258,31 @@ mod tests {
             Rect::new(268., 0., 712., 700.)
         );
         assert_eq!(free_area(plan, &[sheet]), Rect::new(0., 0., 1000., 350.));
+        // the strip a sheet leaves on a small phone is still used
+        let phone = Rect::new(0., 0., 320., 367.);
+        let sheet = Rect::new(0., 90., 320., 367.);
+        assert_eq!(free_area(phone, &[sheet]), Rect::new(0., 0., 320., 90.));
         // hardly anything left: use the whole plan
-        assert_eq!(free_area(plan, &[Rect::new(0., 90., 1000., 700.)]), plan);
+        assert_eq!(free_area(plan, &[Rect::new(0., 70., 1000., 700.)]), plan);
         let wide = Rect::new(150., 0., 1000., 700.);
         assert_eq!(free_area(plan, &[wide]), plan);
+        // two panels leave too little: look past the bigger one only
+        let bigger = Rect::new(560., 0., 1000., 700.);
+        let smaller = Rect::new(0., 0., 420., 700.);
+        assert_eq!(
+            free_area(plan, &[bigger, smaller]),
+            Rect::new(420., 0., 1000., 700.)
+        );
+    }
+
+    #[test]
+    fn a_small_free_part_has_a_small_margin() {
+        let mut v = Viewport::new(320., 367.);
+        let free = Rect::new(0., 0., 320., 90.);
+        v.fit_in(Rect::new(0., 0., 10_000., 6_000.), free, 40.);
+        let top = v.world_to_screen(Point::ZERO).y;
+        let bottom = v.world_to_screen(Point::new(0., 6_000.)).y;
+        assert!(top >= 0. && bottom <= 90., "{top} {bottom}");
+        assert!(bottom - top > 70., "{top} {bottom}");
     }
 }
