@@ -11,8 +11,9 @@ use wasm_bindgen::{JsCast, JsValue};
 
 const DB_NAME: &str = "loma";
 /// 1: designs. 2: adds the images store (traced photos). 3: adds the plants
-/// store (the person's own plants).
-const DB_VERSION: u32 = 3;
+/// store (the person's own plants). 4: nothing new, but designs carry stamps
+/// from here on, so tabs on an older version, which don't check them, must let go.
+const DB_VERSION: u32 = 4;
 const STORE: &str = "designs";
 const IMAGES: &str = "images";
 const PLANTS: &str = "plants";

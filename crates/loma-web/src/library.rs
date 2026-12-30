@@ -15,6 +15,7 @@ use loma_editor::strings::EN;
 
 use crate::app::now;
 use crate::storage::{self, StorageError, Store, StoredDesign};
+use wasm_bindgen::JsCast;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SaveStatus {
@@ -195,6 +196,12 @@ fn keep_last_change(lib: Library, state: RwSignal<EditorState>) {
         }
     });
     let _ = window_event_listener(leptos::ev::beforeunload, move |e| {
+        // a value typed in a box counts once the box is left
+        if let Some(el) = document().active_element()
+            && let Ok(el) = el.dyn_into::<web_sys::HtmlElement>()
+        {
+            let _ = el.blur();
+        }
         // a save started now may not finish, so the browser asks first
         if hurry() {
             e.prevent_default();
@@ -255,9 +262,10 @@ pub fn provide_library(state: RwSignal<EditorState>) -> Library {
             records.clone(),
             state,
         ));
-        // Only replace the blank start-up design if nothing has been drawn yet.
+        // Only replace the blank start-up design if nothing has been drawn yet,
+        // or is being drawn.
         // Otherwise it goes on being saved like any other.
-        if state.with_untracked(|s| s.change_count() == 0) {
+        if state.with_untracked(|s| s.change_count() == 0 && !s.is_busy()) {
             match newest(&records) {
                 Some((doc, stamp)) => show(lib, state, doc, Some(stamp)),
                 None => lib.reset_autosave(0),
@@ -308,16 +316,20 @@ pub async fn new_design_from(
     if !leave_current(lib, state).await {
         return false;
     }
-    create_new(lib, state, template).await;
+    let (doc, stamp) = make_new(lib, template).await;
+    // the current design may have changed while the new one was being stored
+    if !leave_current(lib, state).await {
+        return false;
+    }
+    show_new(lib, state, doc, stamp).await;
     true
 }
 
-/// Create, store and open a new design without touching the current one.
-async fn create_new(
+/// Create and store a new design. No stamp: it couldn't be stored.
+async fn make_new(
     lib: Library,
-    state: RwSignal<EditorState>,
     template: Option<loma_editor::templates::TemplateId>,
-) {
+) -> (Document, Option<String>) {
     refresh_summaries(lib).await; // names must include a just-saved rename
     let names: Vec<String> = lib
         .summaries
@@ -334,17 +346,25 @@ async fn create_new(
             loma_editor::templates::instantiate(id, &name, now())
         }
     };
-    match lib.store.get_value() {
-        Some(store) => {
-            let stamp = store.put_new(&doc).await.ok();
-            let stored = stamp.is_some();
-            show(lib, state, doc, stamp);
-            if !stored {
-                lib.autosave.update_value(Autosave::unstored);
-                lib.status.set(SaveStatus::Unsaved);
-            }
-        }
-        None => show(lib, state, doc, None),
+    let stamp = match lib.store.get_value() {
+        Some(store) => store.put_new(&doc).await.ok(),
+        None => None,
+    };
+    (doc, stamp)
+}
+
+/// Open a design from `make_new`.
+async fn show_new(
+    lib: Library,
+    state: RwSignal<EditorState>,
+    doc: Document,
+    stamp: Option<String>,
+) {
+    let stored = stamp.is_some();
+    show(lib, state, doc, stamp);
+    if !stored && lib.store.with_value(Option::is_some) {
+        lib.autosave.update_value(Autosave::unstored);
+        lib.status.set(SaveStatus::Unsaved);
     }
     refresh_summaries(lib).await;
 }
@@ -365,6 +385,8 @@ pub async fn open_design(lib: Library, state: RwSignal<EditorState>, id: String)
     let mut opened = false;
     if let Ok(Some(record)) = store.get(&id).await
         && let Ok(doc) = parse(&record)
+        // the current design may have changed while this one was being read
+        && leave_current(lib, state).await
     {
         show(lib, state, doc, Some(record.stamp));
         opened = true;
@@ -394,7 +416,8 @@ pub async fn delete_design(lib: Library, state: RwSignal<EditorState>, id: Strin
         match next {
             Some((doc, stamp)) => show(lib, state, doc, Some(stamp)),
             None => {
-                create_new(lib, state, None).await;
+                let (doc, stamp) = make_new(lib, None).await;
+                show_new(lib, state, doc, stamp).await;
                 return;
             }
         }
@@ -491,7 +514,10 @@ pub async fn import_text(
             }
         }
     }
-    show(lib, state, doc, stamp);
+    // the current design may have changed while this one was being stored
+    if leave_current(lib, state).await {
+        show(lib, state, doc, stamp);
+    }
     refresh_summaries(lib).await;
 }
 

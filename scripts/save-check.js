@@ -236,6 +236,108 @@ const checks = {
     await saved(page);
     await page.reload();
     check("nothing to ask about once saved", asked === 1, asked);
+    // a name typed, but the box not left yet
+    await page.waitForSelector("svg.plan");
+    await until("the design", async () => (await title(page)) === "Hidden");
+    await panel(page);
+    await page.locator("#design-name").pressSequentially(" too");
+    page.reload({ timeout: 1500 }).catch(() => {});
+    await until("the browser to ask again", async () => asked === 2);
+    await until("the typed name to be stored", async () => /too/.test((await stored(page))[0].name));
+  },
+
+  /** An edit made while another design is on its way isn't dropped. */
+  async between(context) {
+    const page = await visit(context, () => {
+      // reading designs takes 600 ms longer once __slow is set
+      for (const name of ["get", "getAll"]) {
+        const read = IDBObjectStore.prototype[name];
+        IDBObjectStore.prototype[name] = function (...args) {
+          const request = read.apply(this, args);
+          if (!window.__slow || this.name !== "designs" || this.transaction.mode !== "readonly") return request;
+          const listen = request.addEventListener.bind(request);
+          const late = (f) => (e) => setTimeout(() => (f.handleEvent ? f.handleEvent(e) : f.call(request, e)), 600);
+          request.addEventListener = (type, f, o) => listen(type, type === "success" ? late(f) : f, o);
+          Object.defineProperty(request, "onsuccess", { set: (f) => f && listen("success", late(f)) });
+          return request;
+        };
+      }
+    });
+    await sleep(500);
+    await drop(page, design("First"));
+    await panel(page);
+    await page.getByRole("button", { name: /^New design/ }).click();
+    await page.locator(".template-tile").first().click();
+    await until("the new design", async () => (await title(page)) !== "First");
+    await rename(page, "Second");
+    await settled(page);
+    await page.evaluate(() => (window.__slow = true));
+    await panel(page);
+    await page.locator(".design-open", { hasText: "First" }).click();
+    await rename(page, "Edited while opening");
+    await until("First to open", async () => (await title(page)) === "First");
+    let names = (await stored(page)).map((d) => d.name);
+    check("opening keeps the edit", names.includes("Edited while opening"), names);
+    await panel(page);
+    await page.getByRole("button", { name: /^New design/ }).click();
+    await page.locator(".template-tile").nth(1).click();
+    await page.evaluate(() => {
+      const box = document.querySelector("#design-name") || (document.querySelector(".design-btn").click(), null);
+      return box && ((box.value = "Edited before new"), box.dispatchEvent(new Event("change", { bubbles: true })));
+    });
+    await page.evaluate(async () => {
+      await new Promise((r) => requestAnimationFrame(r));
+      const box = document.querySelector("#design-name");
+      box.value = "Edited before new";
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await until("the new design", async () => !/First|Edited/.test(await title(page)));
+    names = (await stored(page)).map((d) => d.name);
+    check("a new design keeps the edit", names.includes("Edited before new"), names);
+  },
+
+  /** The reason for a copy is shown even when it's made on the way to a new design. */
+  async told(context) {
+    const a = await visit(context);
+    await drop(a, design());
+    const b = await visit(context);
+    await rename(a, "From A");
+    await settled(a);
+    await rename(b, "From B");
+    await b.getByRole("button", { name: /^New design/ }).click();
+    await b.locator(".template-tile").first().click();
+    await until("the message", async () => /another tab/.test((await b.locator(".file-message").allInnerTexts()).join()));
+    const names = (await stored(b)).map((d) => d.name);
+    check("both are kept", names.includes("From A") && names.includes("From B (copy)"), names);
+  },
+
+  /** A tab still on an older version lets go, so it can't write over this one. */
+  async older(context) {
+    const old = await context.newPage();
+    await old.goto(base + "blank");
+    await old.evaluate(
+      ([id, json]) =>
+        new Promise((res) => {
+          const open = indexedDB.open("loma", 3);
+          open.onupgradeneeded = () => {
+            open.result.createObjectStore("designs", { keyPath: "id" }).put({ id, name: "Old", modified: 5, json });
+            open.result.createObjectStore("images");
+            open.result.createObjectStore("plants", { keyPath: "id" });
+          };
+          open.onsuccess = () => {
+            open.result.onversionchange = () => (open.result.close(), (window.__letGo = true));
+            res();
+          };
+        }),
+      [ID, design("Old")],
+    );
+    const page = await visit(context);
+    check("the older tab was told", await old.evaluate(() => window.__letGo), "nothing");
+    check("the stored design opens", (await title(page)) === "Old", await title(page));
+    await rename(page, "Now new");
+    await settled(page);
+    const list = await stored(page);
+    check("and is saved in place", list.length === 1 && list[0].name === "Now new", list);
   },
 
   /** An edit made before the list of designs has loaded is saved too. */
@@ -269,6 +371,7 @@ const checks = {
 function serve() {
   const server = http.createServer((req, res) => {
     const name = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (name === "/blank") return res.writeHead(200, { "content-type": "text/html" }).end("blank");
     const file = path.join(DIST, name.endsWith("/") ? name + "index.html" : name);
     if (!file.startsWith(DIST) || !fs.existsSync(file)) return res.writeHead(404).end();
     res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
