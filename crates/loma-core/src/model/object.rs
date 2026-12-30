@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{LayerId, ObjectId, PlantCategory, PlantSymbol, StoreyId};
 use crate::geometry::{Point, Shape};
+use crate::units::is_length;
 
 /// RGBA colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,8 +75,8 @@ pub enum OpeningKind {
 impl OpeningKind {
     pub fn is_finite(&self) -> bool {
         match self {
-            OpeningKind::Door { height, .. } => height.is_finite(),
-            OpeningKind::Window { sill, head } => sill.is_finite() && head.is_finite(),
+            OpeningKind::Door { height, .. } => is_length(*height),
+            OpeningKind::Window { sill, head } => is_length(*sill) && is_length(*head),
         }
     }
 }
@@ -258,39 +259,40 @@ pub struct Object {
 }
 
 impl ObjectKind {
-    /// True when every number in the geometry is finite (NaN/inf cannot be saved).
+    /// True when every number in the geometry is finite, and every length and
+    /// coordinate one a design can have (see `is_length`).
     pub fn is_finite(&self) -> bool {
-        let pt = |p: &Point| p.x.is_finite() && p.y.is_finite();
+        let pt = |p: &Point| is_length(p.x) && is_length(p.y);
         match self {
             ObjectKind::PlotBoundary { shape } | ObjectKind::Area { shape, .. } => {
                 shape.is_finite()
             }
-            ObjectKind::Path { shape, width } => shape.is_finite() && width.is_finite(),
+            ObjectKind::Path { shape, width } => shape.is_finite() && is_length(*width),
             ObjectKind::Linear {
                 shape,
                 thickness,
                 height,
                 ..
-            } => shape.is_finite() && thickness.is_finite() && height.is_finite(),
+            } => shape.is_finite() && is_length(*thickness) && is_length(*height),
             ObjectKind::Structure {
                 footprint, height, ..
-            } => footprint.is_finite() && height.is_finite(),
+            } => footprint.is_finite() && is_length(*height),
             ObjectKind::Plant {
                 position,
                 spread,
                 height,
                 ..
-            } => pt(position) && spread.is_finite() && height.is_finite(),
-            ObjectKind::Label { position, size, .. } => pt(position) && size.is_finite(),
-            ObjectKind::Dimension { from, to, offset } => pt(from) && pt(to) && offset.is_finite(),
+            } => pt(position) && is_length(*spread) && is_length(*height),
+            ObjectKind::Label { position, size, .. } => pt(position) && is_length(*size),
+            ObjectKind::Dimension { from, to, offset } => pt(from) && pt(to) && is_length(*offset),
             ObjectKind::Wall {
                 start,
                 end,
                 thickness,
                 height,
-            } => pt(start) && pt(end) && thickness.is_finite() && height.is_finite(),
+            } => pt(start) && pt(end) && is_length(*thickness) && is_length(*height),
             ObjectKind::Opening { on, width, kind } => {
-                on.at.is_finite() && width.is_finite() && kind.is_finite()
+                is_length(on.at) && is_length(*width) && kind.is_finite()
             }
             ObjectKind::Room {
                 shape,
@@ -301,7 +303,7 @@ impl ObjectKind {
             } => {
                 shape.is_finite()
                     && holes.iter().all(Shape::is_finite)
-                    && height.is_finite()
+                    && is_length(*height)
                     && seed.as_ref().is_none_or(pt)
             }
             ObjectKind::Sensor { position, .. } => pt(position),
@@ -314,9 +316,9 @@ impl ObjectKind {
                 ..
             } => {
                 pt(center)
-                    && width.is_finite()
-                    && depth.is_finite()
-                    && height.is_finite()
+                    && is_length(*width)
+                    && is_length(*depth)
+                    && is_length(*height)
                     && rotation.is_finite()
             }
             ObjectKind::Stairs {
@@ -325,7 +327,7 @@ impl ObjectKind {
                 width,
                 going,
                 ..
-            } => pt(foot) && rotation.is_finite() && width.is_finite() && going.is_finite(),
+            } => pt(foot) && rotation.is_finite() && is_length(*width) && is_length(*going),
         }
     }
 

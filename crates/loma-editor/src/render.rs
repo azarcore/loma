@@ -431,6 +431,9 @@ fn scene_all(doc: &Document, wells: &[Vec<Point>], selection: &[ObjectId]) -> Ve
     items
 }
 
+/// The most seats drawn on a sofa, however long it is.
+const SEATS_MAX: f64 = 40.0;
+
 /// The marks inside a piece of furniture's outline that say what it is
 /// (pillows on a bed, the back and arms of a sofa…), as SVG path data in
 /// world mm, turned and placed like the piece. Empty for other kinds.
@@ -481,7 +484,7 @@ pub fn furniture_marks(kind: &ObjectKind, symbol: crate::catalog::FurnitureSymbo
             let seats = if symbol == Y::Armchair {
                 1
             } else {
-                (inner / 650.0).round().max(1.0) as usize
+                (inner / 650.0).round().clamp(1.0, SEATS_MAX) as usize
             };
             for i in 1..seats {
                 let x = x0 + arm + inner * i as f64 / seats as f64;

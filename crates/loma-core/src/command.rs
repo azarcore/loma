@@ -133,7 +133,7 @@ pub enum CommandError {
     StoreyInUse,
     #[error("last layer")]
     LastLayer,
-    #[error("a number is not finite")]
+    #[error("a number is not finite, or an impossible size")]
     InvalidValue,
     #[error("the layout can't be changed in Garden mode")]
     LayoutLocked,

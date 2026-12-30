@@ -451,6 +451,10 @@ pub async fn import_text(
             message.set(Some(EN.too_new));
             return;
         }
+        Err(io::LoadError::TooBig) => {
+            message.set(Some(EN.too_big));
+            return;
+        }
         Err(_) => {
             message.set(Some(EN.import_failed));
             return;

@@ -2,6 +2,7 @@ use kurbo::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::geometry::Point;
+use crate::units::is_length;
 
 /// A photo, aerial image or survey plan shown under the design for tracing.
 /// `image_ref` is an opaque key; the image bytes are stored elsewhere.
@@ -29,9 +30,9 @@ pub enum CalibrationError {
 
 impl BackgroundImage {
     pub fn is_finite(&self) -> bool {
-        self.origin.x.is_finite()
-            && self.origin.y.is_finite()
-            && self.mm_per_px.is_finite()
+        is_length(self.origin.x)
+            && is_length(self.origin.y)
+            && is_length(self.mm_per_px)
             && self.rotation.is_finite()
             && self.opacity.is_finite()
     }

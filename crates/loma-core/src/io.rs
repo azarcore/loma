@@ -33,13 +33,15 @@ pub enum LoadError {
     MissingVersion,
     #[error("file is from a newer version ({0})")]
     TooNew(u32),
+    #[error("the design contains an impossible size")]
+    TooBig,
     #[error("migration failed: {0}")]
     Migration(String),
 }
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum SaveError {
-    #[error("the design contains an invalid (non-finite) number")]
+    #[error("the design contains an invalid number")]
     NonFinite,
     #[error("could not serialize: {0}")]
     Serialize(String),
@@ -173,6 +175,9 @@ pub fn from_json(s: &str) -> Result<Document, LoadError> {
     let mut doc: Document =
         serde_json::from_value(value).map_err(|e| LoadError::Parse(e.to_string()))?;
     doc.repair();
+    if !doc.is_finite() {
+        return Err(LoadError::TooBig);
+    }
     Ok(doc)
 }
 
