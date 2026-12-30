@@ -4591,6 +4591,10 @@ ul.devices {
     display: block;
   }
 
+  .wide-only {
+    display: none;
+  }
+
   .editor {
     grid-template: auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
     grid-template-areas:
