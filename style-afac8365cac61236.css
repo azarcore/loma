@@ -3848,6 +3848,38 @@ svg.plan-key {
   stroke-width: 1px;
 }
 
+/* stairs: pale steps with thin edges, like furniture; what is over your head
+   is dashed */
+.obj.stairs .rim,
+.obj.stairs-treads .rim,
+.obj.stairs-above .rim,
+.obj.stairs-break .rim,
+.obj.stairs-arrow .rim {
+  stroke: #60625c;
+  stroke-width: 1px;
+  stroke-opacity: 1;
+}
+
+.obj.stairs .rim {
+  stroke-width: 1.2px;
+}
+
+.obj.stairs-above .rim {
+  stroke-dasharray: 4 3;
+}
+
+.obj.stairs-break .rim,
+.obj.stairs-arrow .rim {
+  stroke: #3a3c38;
+  stroke-width: 1.2px;
+}
+
+.obj.stairs-word.lettering {
+  fill: #2f312d;
+  stroke: #faf8f2;
+  font-weight: 600;
+}
+
 /* room names sit on light floors in either theme: dark ink, light halo */
 .obj.room-name.lettering,
 .obj.room-area.lettering {
@@ -3889,6 +3921,32 @@ svg.plan-key {
 
 .sample-furniture {
   background: #faf8f2;
+}
+
+.sample-stairs {
+  background: repeating-linear-gradient(90deg, #faf8f2 0 26px, #60625c 26px 27px);
+}
+
+.stairs-shape {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 10px;
+}
+
+.stairs-shape .segmented button {
+  flex: 1;
+  padding: 6px 4px;
+  white-space: nowrap;
+}
+
+.stairs-fact {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.stairs-fact.steep {
+  color: var(--error);
 }
 
 .flip-row {
