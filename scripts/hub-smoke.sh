@@ -63,6 +63,15 @@ if docker exec "$NAME" mosquitto_pub -h 127.0.0.1 -p 1883 -t loma/hub/demo -m x 
 fi
 echo "hub smoke: no open editor or password-free MQTT"
 
+# the Hub's own Tailscale passes visitors on from the loopback address: they
+# don't get the Hub page, while the Hub's home-network address still opens it
+status_at() { docker exec "$NAME" curl -s -o /dev/null -w '%{http_code}' -H 'host: loma-hub:7811' "$1" || true; }
+[ "$(status_at http://127.0.0.1:7811/)" = "403" ] || fail "the Hub page opens for Tailscale visitors"
+[ "$(status_at http://127.0.0.1:7811/api/info)" = "200" ] || fail "Loma can't reach the Hub through Tailscale"
+OWN=$(docker exec "$NAME" hostname -i | awk '{print $1}')
+[ "$(status_at "http://$OWN:7811/")" = "200" ] || fail "the Hub page doesn't open at the Hub's own address"
+echo "hub smoke: the Hub page is closed to Tailscale"
+
 curl -fsS -X POST -d on=1 "$URL/demo" >/dev/null || fail "demo switch"
 CODE=$(curl -fsS "$URL/" | sed -n 's/.*class="code">\([0-9]\{6\}\)<.*/\1/p' | head -1)
 [ -n "$CODE" ] || fail "no pairing code on the Hub page"

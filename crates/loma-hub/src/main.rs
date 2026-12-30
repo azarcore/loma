@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use loma_hub::api::{AppState, HubInfo, now_ms, router};
+use loma_hub::api::{AppState, HubInfo, now_ms, serve};
 use loma_hub::mqtt::Live;
 use loma_hub::pairing::Throttle;
 use loma_hub::store::Store;
@@ -140,10 +140,12 @@ async fn main() {
         sent: Arc::new(Mutex::new(Vec::new())),
     };
     // remote access, when the tailscale program is here (it is in the container)
-    let has_tailscale = std::process::Command::new("tailscale")
+    // only a missing program counts as none: any other trouble must not open
+    // the Hub page to this computer's loopback address
+    let has_tailscale = !std::process::Command::new("tailscale")
         .arg("version")
         .output()
-        .is_ok_and(|o| o.status.success());
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     let state = if has_tailscale {
         let ts: Arc<dyn loma_hub::tailscale::Tailscale> = Arc::new(loma_hub::tailscale::Cli {
             socket: data.join("tailscale/sock").to_string_lossy().into_owned(),
@@ -224,7 +226,5 @@ async fn main() {
         .await
         .expect("the Hub port is free");
     eprintln!("Loma Hub on http://{}:{port}", state.info.lan_host);
-    axum::serve(listener, router(state))
-        .await
-        .expect("the Hub serves");
+    serve(listener, state).await.expect("the Hub serves");
 }

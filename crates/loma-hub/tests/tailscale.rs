@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
+use axum::extract::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use loma_hub::api::{AppState, router};
@@ -44,9 +45,16 @@ fn setup() -> (AppState, Arc<Fake>) {
     (s, fake)
 }
 
+/// A request from a phone on the home network.
+fn at_home(mut req: Request<Body>) -> Request<Body> {
+    let phone: std::net::SocketAddr = "192.168.1.30:50000".parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(phone));
+    req
+}
+
 async fn page(s: &AppState) -> String {
     let res = router(s.clone())
-        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .oneshot(at_home(Request::get("/").body(Body::empty()).unwrap()))
         .await
         .unwrap();
     String::from_utf8_lossy(&res.into_body().collect().await.unwrap().to_bytes()).into_owned()
@@ -85,7 +93,9 @@ async fn the_page_walks_through_turning_it_on() {
     let (s, fake) = setup();
     assert!(page(&s).await.contains("Turn on remote access"));
     let res = router(s.clone())
-        .oneshot(Request::post("/remote/on").body(Body::empty()).unwrap())
+        .oneshot(at_home(
+            Request::post("/remote/on").body(Body::empty()).unwrap(),
+        ))
         .await
         .unwrap();
     assert!(res.status().is_redirection() || res.status() == StatusCode::OK);

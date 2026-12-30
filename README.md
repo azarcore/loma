@@ -231,8 +231,8 @@ Raspberry Pi with Docker:
 docker run -d --name loma-hub --restart unless-stopped --network host -v loma-hub:/data ghcr.io/azarcore/loma-hub:latest
 ```
 
-Then open its page at port 7811 of that computer. Automations like "water when dry", and a ready-made Raspberry Pi card,
-come next.
+Then open its page at port 7811 of that computer's home-network address. Automations like "water when dry", and a
+ready-made Raspberry Pi card, come next.
 
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
@@ -379,10 +379,12 @@ http://localhost:7811:
 
 ```bash
 docker build -t loma-hub -f hub/Dockerfile .
-docker run -d --name loma-hub -p 7811:7811 -p 1883:1883 -v loma-hub:/data loma-hub
+docker run -d --name loma-hub -p 7811:7811 -p 1883:1883 -e LOMA_HOST=localhost -v loma-hub:/data loma-hub
 ```
 
-On Linux, use `--network host` instead of the `-p` options so sensors on your Wi-Fi can reach it.
+On Linux, use `--network host` instead of the `-p` and `-e` options so sensors on your Wi-Fi can reach it, and open the
+page at the computer's home-network address: the Hub refuses `localhost` there, because Tailscale visitors arrive the
+same way.
 `scripts/hub-smoke.sh` builds the image and checks it end to end (pairing, demo and device readings, logins,
 restarts).
 
