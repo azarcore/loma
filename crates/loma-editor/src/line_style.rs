@@ -107,6 +107,7 @@ pub fn line_material(class: &str) -> Option<&'static str> {
         "water" => "url(#l-water)",
         "structure" => "url(#l-shed)",
         "area" => "url(#l-other)",
+        "stairs-treads" | "stairs-above" | "stairs-break" | "stairs-arrow" => "none",
         _ => return None,
     })
 }
@@ -147,6 +148,10 @@ mod tests {
         }
         assert_eq!(bodies.len(), CLASSES.len());
         assert_eq!(line_material("furniture"), None);
+        // an arrow that turns must not cover the steps inside its turn
+        for class in ["treads", "above", "break", "arrow"] {
+            assert_eq!(line_material(&format!("stairs-{class}")), Some("none"));
+        }
     }
 
     #[test]

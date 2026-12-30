@@ -1,0 +1,318 @@
+{
+  "schema_version": 6,
+  "id": "00000000-0000-0000-0000-000000000003",
+  "name": "A house with stairs",
+  "created": 0,
+  "modified": 0,
+  "units": "metric",
+  "layers": [
+    {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "name": "Garden",
+      "visible": true,
+      "locked": false
+    }
+  ],
+  "storeys": [
+    {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "ceiling": 2500.0
+    }
+  ],
+  "ground_ceiling": 2500.0,
+  "objects": [
+    {
+      "id": "00000000-0000-0000-0000-00000000000a",
+      "name": "House wall",
+      "kind": {
+        "type": "wall",
+        "start": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "end": {
+          "x": 6000.0,
+          "y": 0.0
+        },
+        "thickness": 300.0,
+        "height": 2500.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000b",
+      "name": "House wall",
+      "kind": {
+        "type": "wall",
+        "start": {
+          "x": 6000.0,
+          "y": 0.0
+        },
+        "end": {
+          "x": 6000.0,
+          "y": 5000.0
+        },
+        "thickness": 300.0,
+        "height": 2500.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000c",
+      "name": "House wall",
+      "kind": {
+        "type": "wall",
+        "start": {
+          "x": 6000.0,
+          "y": 5000.0
+        },
+        "end": {
+          "x": 0.0,
+          "y": 5000.0
+        },
+        "thickness": 300.0,
+        "height": 2500.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000d",
+      "name": "House wall",
+      "kind": {
+        "type": "wall",
+        "start": {
+          "x": 0.0,
+          "y": 5000.0
+        },
+        "end": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "thickness": 300.0,
+        "height": 2500.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000e",
+      "name": "House wall",
+      "kind": {
+        "type": "wall",
+        "start": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "end": {
+          "x": 6000.0,
+          "y": 0.0
+        },
+        "thickness": 300.0,
+        "height": 2500.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0,
+      "storey": "00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000000f",
+      "name": "House wall",
+      "kind": {
+        "type": "wall",
+        "start": {
+          "x": 6000.0,
+          "y": 0.0
+        },
+        "end": {
+          "x": 6000.0,
+          "y": 5000.0
+        },
+        "thickness": 300.0,
+        "height": 2500.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0,
+      "storey": "00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000010",
+      "name": "House wall",
+      "kind": {
+        "type": "wall",
+        "start": {
+          "x": 6000.0,
+          "y": 5000.0
+        },
+        "end": {
+          "x": 0.0,
+          "y": 5000.0
+        },
+        "thickness": 300.0,
+        "height": 2500.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0,
+      "storey": "00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000011",
+      "name": "House wall",
+      "kind": {
+        "type": "wall",
+        "start": {
+          "x": 0.0,
+          "y": 5000.0
+        },
+        "end": {
+          "x": 0.0,
+          "y": 0.0
+        },
+        "thickness": 300.0,
+        "height": 2500.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0,
+      "storey": "00000000-0000-0000-0000-000000000002"
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000001e",
+      "name": "Stairs",
+      "kind": {
+        "type": "stairs",
+        "foot": {
+          "x": 600.0,
+          "y": 4500.0
+        },
+        "rotation": 0.0,
+        "style": "straight",
+        "turn": "right",
+        "width": 900.0,
+        "going": 250.0
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0
+    },
+    {
+      "id": "00000000-0000-0000-0000-00000000001f",
+      "name": "Stairs",
+      "kind": {
+        "type": "stairs",
+        "foot": {
+          "x": 2500.0,
+          "y": 4500.0
+        },
+        "rotation": 0.0,
+        "style": "u",
+        "turn": "right",
+        "width": 900.0,
+        "going": 250.0,
+        "steps": 16
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000020",
+      "name": "Stairs",
+      "kind": {
+        "type": "stairs",
+        "foot": {
+          "x": 5400.0,
+          "y": 4500.0
+        },
+        "rotation": 0.0,
+        "style": "l",
+        "turn": "left",
+        "width": 900.0,
+        "going": 250.0,
+        "turn_after": 5
+      },
+      "style": {
+        "fill": null,
+        "stroke": null,
+        "material": null
+      },
+      "layer": "00000000-0000-0000-0000-000000000001",
+      "locked": false,
+      "revision": 1,
+      "modified": 0,
+      "storey": "00000000-0000-0000-0000-000000000002"
+    }
+  ],
+  "background": null,
+  "custom_plants": [],
+  "tombstones": []
+}

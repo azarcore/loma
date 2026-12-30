@@ -104,7 +104,7 @@ mod tests {
     #[test]
     fn the_other_part_is_drawn_faded() {
         let s = state_with(vec![wall(), plant_at(2000., 2000., 600.)]);
-        let items = crate::render::scene_in(s.doc(), &[], Some(Part::Garden));
+        let items = crate::render::scene_in(s.doc(), &[], &[], Some(Part::Garden));
         assert!(
             items
                 .iter()

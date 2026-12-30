@@ -395,7 +395,7 @@ fn content_view(
     mm_per_px: f64,
     line: bool,
 ) -> impl IntoView + use<> {
-    loma_editor::render::scene_in(&s.view(), selection, Some(s.part()))
+    s.plan_items(selection)
         .into_iter()
         .map(|it| item_view(it, mm_per_px, line))
         .collect_view()
@@ -745,7 +745,7 @@ pub fn Canvas() -> impl IntoView {
                 return None; // hide while dragging
             }
             let mm = s.viewport.px_to_mm(1.0);
-            let b = loma_editor::objects::object_bounds_in(s.doc(), &o.kind);
+            let b = loma_editor::objects::object_bounds_in(s.doc(), o);
             // sit above the rotate handle when there is one
             let lift = if s.handles().iter().any(|h| h.kind == HandleKind::Rotate) { 30.0 } else { 0.0 };
             let detail = match &o.kind {

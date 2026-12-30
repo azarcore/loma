@@ -20,6 +20,13 @@ const HAIR: f64 = 1.0;
 const LOOK: f64 = 0.05;
 /// Breaks up to this long (mm) are bridged, should rounding leave any.
 const BRIDGE: f64 = 2.0;
+/// How far cuts move (mm) to get off an edge they are exactly `SAME` from.
+const NUDGES: [Vec2; 4] = [
+    Vec2::new(0.03, 0.04),
+    Vec2::new(-0.03, -0.04),
+    Vec2::new(-0.04, 0.03),
+    Vec2::new(0.04, -0.03),
+];
 /// Smaller spaces (mm²) are slivers, not spaces.
 const SMALLEST: f64 = 10_000.0;
 
@@ -135,6 +142,96 @@ impl Space {
                 shared * (w[1] - w[0])
             })
             .sum()
+    }
+
+    /// What is left of it without `cuts`, largest first: itself when none
+    /// reaches it. Leftovers too small to be a space are dropped.
+    pub fn without(&self, cuts: &[Vec<Point>]) -> Vec<Space> {
+        let cuts: Vec<Space> = cuts
+            .iter()
+            .filter(|c| c.len() > 2)
+            .map(|c| Space {
+                outer: c.clone(),
+                holes: Vec::new(),
+            })
+            .filter(|c| self.overlap(c) >= SMALLEST)
+            .collect();
+        if cuts.is_empty() {
+            return vec![self.clone()];
+        }
+        // At exactly the distance where two points become one, rounding can
+        // make one step of the tracing say yes and the next no, and whole
+        // spaces get lost. So the area is checked, and if it is off, the cuts
+        // are moved by less than can be seen.
+        let want = self.area_outside(&cuts);
+        let rings = || self.edges().chain(cuts.iter().flat_map(Space::edges));
+        let around: f64 = rings().map(|(a, b)| a.distance(b)).sum();
+        let slack = SMALLEST + HAIR * around;
+        let off = |left: &[Space]| (left.iter().map(Space::area).sum::<f64>() - want).abs();
+        let mut best = self.cut_by(&cuts, Vec2::ZERO);
+        for by in NUDGES {
+            if off(&best) <= slack {
+                break;
+            }
+            let left = self.cut_by(&cuts, by);
+            if off(&left) < off(&best) {
+                best = left;
+            }
+        }
+        best
+    }
+
+    /// The area (mm²) that none of `cuts` covers.
+    fn area_outside(&self, cuts: &[Space]) -> f64 {
+        let all: Vec<_> = (self.edges())
+            .chain(cuts.iter().flat_map(Space::edges))
+            .collect();
+        let mut ys: Vec<f64> = all.iter().map(|e| e.0.y).collect();
+        for (i, a) in all.iter().enumerate() {
+            ys.extend(
+                all[i + 1..]
+                    .iter()
+                    .filter_map(|b| crossing(*a, *b))
+                    .map(|p| p.y),
+            );
+        }
+        ys.sort_by(f64::total_cmp);
+        let free = |y: f64| {
+            let mut covered: Vec<(f64, f64)> = cuts.iter().flat_map(|c| c.stretches(y)).collect();
+            covered.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut sum = 0.0;
+            for (mut from, to) in self.stretches(y) {
+                for &(a, b) in &covered {
+                    sum += (a.min(to) - from).max(0.0);
+                    from = from.max(b);
+                }
+                sum += (to - from).max(0.0);
+            }
+            sum
+        };
+        ys.windows(2)
+            .filter(|w| w[1] - w[0] > 1e-9)
+            .map(|w| free((w[0] + w[1]) / 2.0) * (w[1] - w[0]))
+            .sum()
+    }
+
+    /// What is left without `cuts`, moved `by`.
+    fn cut_by(&self, cuts: &[Space], by: Vec2) -> Vec<Space> {
+        // everything but what is left counts as wall
+        let taken = self.holes.iter().filter(|h| h.len() > 2);
+        let mut solids: Vec<Solid> = taken
+            .cloned()
+            .chain((cuts.iter()).map(|c| c.outer.iter().map(|p| *p + by).collect()))
+            .map(Solid::new)
+            .collect();
+        let edge = solids.len();
+        solids.push(Solid::new(self.outer.clone()));
+        let gaps = hair_gaps(&solids);
+        solids.extend(gaps);
+        trace(&solids, |p| {
+            !solids[edge].contains(p)
+                || (solids.iter().enumerate()).any(|(i, s)| i != edge && s.contains(p))
+        })
     }
 
     /// A point well inside: the middle if that is inside, else the middle of
@@ -421,13 +518,16 @@ pub fn spaces(outlines: &[WallOutline]) -> Vec<Space> {
         .collect();
     let gaps = hair_gaps(&solids);
     solids.extend(gaps);
-    let wall = |p: Point| solids.iter().any(|s| s.contains(p));
+    trace(&solids, |p| solids.iter().any(|s| s.contains(p)))
+}
 
+/// The spaces between `solids` where `wall` says there is none, largest first.
+fn trace(solids: &[Solid], wall: impl Fn(Point) -> bool) -> Vec<Space> {
     // the pieces between wall and free space, free space on the side reached
     // by turning from x towards y
     let mut points = Points::default();
     let mut next: Vec<Vec<usize>> = Vec::new();
-    for (a, b) in cut_edges(&solids) {
+    for (a, b) in cut_edges(solids) {
         let v = b - a;
         if v.hypot() <= SAME {
             continue;

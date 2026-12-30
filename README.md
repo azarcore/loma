@@ -115,10 +115,13 @@ house and garden always line up and share the same sun.
 - **Floors:** add a floor above and it starts with the outer walls of the one below. Each floor is drawn on its own, with
   the walls below as faint lines to line up with, and has its own ceiling height. In 3D they stand on each other, and you
   can look into any of them.
+- **Stairs:** straight, L- or U-shaped. Put them against a wall or in a corner and drag to choose which way they go up.
+  Loma works out how many steps it takes to reach the next floor, says when they are steep, and leaves an opening for
+  them in the floor above: on the plan, in the floor areas and in 3D.
 - **Furniture at real sizes** — beds, sofas, tables, chairs, wardrobes, kitchen units, bath, shower and more — each with
   a plan symbol you can recognise, to place, resize and rotate.
 - The **garden list** gains a house section: rooms with their floor and area, flooring by finish, wall lengths, doors,
-  windows and furniture.
+  windows, stairs and furniture.
 
 ### Sun and shade
 
@@ -249,7 +252,7 @@ come next.
 | <kbd>P</kbd> | Path | | | |
 
 In **House**: <kbd>W</kbd> house wall, <kbd>I</kbd> interior wall, <kbd>O</kbd> door, <kbd>N</kbd> window,
-<kbd>R</kbd> room, <kbd>F</kbd> fill room; <kbd>V</kbd>, <kbd>T</kbd>, <kbd>D</kbd> and <kbd>M</kbd> as above.
+<kbd>R</kbd> room, <kbd>F</kbd> fill room, <kbd>S</kbd> stairs; <kbd>V</kbd>, <kbd>T</kbd>, <kbd>D</kbd> and <kbd>M</kbd> as above.
 
 | Key | Does |
 | --- | --- |
@@ -309,7 +312,7 @@ and warnings, and never guesses or supplies intervals of its own.
 <summary><b>Can I use it for things other than gardens?</b></summary>
 
 Yes — switch to **House** to plan rooms, doors, windows and furniture, on the same plan as the garden so the sun and
-shadows line up, one floor or several. Stairs and roofs are still to come.
+shadows line up, one floor or several. Roofs are still to come.
 </details>
 
 ## Where it's heading
@@ -333,7 +336,8 @@ shadows line up, one floor or several. Stairs and roofs are still to come.
 - [x] Loma Hub, part 3: automations at set times, from sensors, or with the sun
 - [ ] Loma Hub: a ready-made Raspberry Pi image
 - [x] More than one storey: draw a house floor by floor
-- [ ] Stairs, and roofs
+- [x] Stairs between the floors: straight, L or U
+- [ ] Roofs
 - [ ] More plants, and plant information beyond size
 - [ ] Optional sync between your devices
 - [ ] More languages

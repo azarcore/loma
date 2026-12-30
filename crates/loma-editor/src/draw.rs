@@ -62,6 +62,7 @@ pub(crate) fn handle(s: &mut EditorState, input: Input, now_ms: i64) {
             crate::house_tools::opening_tool(s, input, now_ms, kind, width)
         }
         ToolKind::FillRoom => crate::house_tools::fill_tool(s, input, now_ms),
+        ToolKind::Stairs => crate::stairs::stairs_tool(s, input, now_ms),
         ToolKind::Furniture(def) => crate::house_tools::furniture_tool(s, input, now_ms, &def),
         ToolKind::PlaceSensor {
             device,

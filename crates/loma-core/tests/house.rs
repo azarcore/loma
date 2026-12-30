@@ -153,7 +153,7 @@ fn house_saves_version_4() {
 }
 
 #[test]
-fn version_1_and_4_load_and_6_is_refused() {
+fn version_1_and_4_load_and_7_is_refused() {
     let mut d = Document::new("g", 0);
     let v1 = to_json(&d).unwrap();
     assert!(from_json(&v1).is_ok());
@@ -161,7 +161,7 @@ fn version_1_and_4_load_and_6_is_refused() {
     let v4 = to_json(&d).unwrap();
     assert_eq!(from_json(&v4).unwrap(), d);
     let mut v: serde_json::Value = serde_json::from_str(&v4).unwrap();
-    v["schema_version"] = 6.into();
+    v["schema_version"] = 7.into();
     assert!(from_json(&v.to_string()).is_err());
 }
 

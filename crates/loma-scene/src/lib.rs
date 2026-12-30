@@ -10,7 +10,7 @@ mod surfaces;
 use kurbo::Rect;
 use loma_core::geometry::Point;
 use loma_core::model::{
-    AreaType, Color, Document, LinearKind, Object, ObjectKind, PlantCategory, PlantSymbol,
+    AreaType, Color, Document, LinearKind, Object, ObjectKind, PlantCategory, PlantSymbol, StoreyId,
 };
 use loma_editor::render::default_style;
 
@@ -38,6 +38,7 @@ pub enum SurfaceKind {
     HouseWall,
     Floor,
     Furniture,
+    Stairs,
 }
 
 /// Triangles with one normal per vertex (flat shaded), in metres.
@@ -218,6 +219,13 @@ pub fn build(doc: &Document) -> Scene {
     let mut beds: Vec<(&loma_core::geometry::Shape, f64)> = Vec::new();
     let mut plants: Vec<&Object> = Vec::new();
     let walls = loma_core::query::house_outlines(doc);
+    // where stairs come up through each floor
+    let wells: Vec<_> = (doc.storeys.iter())
+        .map(|f| (f.id, loma_core::query::stairwells(doc, Some(f.id))))
+        .collect();
+    let wells_of = |floor: Option<StoreyId>| {
+        (wells.iter().find(|(id, _)| Some(*id) == floor)).map_or(&[][..], |(_, w)| w)
+    };
     for o in &doc.objects {
         if !doc.layer(o.layer).is_some_and(|l| l.visible) {
             continue;
@@ -228,7 +236,7 @@ pub fn build(doc: &Document) -> Scene {
         ) {
             continue;
         }
-        let b = loma_editor::objects::object_bounds_in(doc, &o.kind);
+        let b = loma_editor::objects::object_bounds_in(doc, o);
         bounds = Some(bounds.map_or(b, |a| a.union(b)));
         // the plot is the ground itself: it stays at the bottom, unstacked
         let flat = matches!(o.kind, ObjectKind::Area { .. } | ObjectKind::Path { .. });
@@ -304,17 +312,21 @@ pub fn build(doc: &Document) -> Scene {
                 }
                 Some((SurfaceKind::HouseWall, own_color(o, house::WALL_COLOR)))
             }
-            ObjectKind::Room {
-                shape,
-                holes,
-                floor,
-                ..
-            } => house::add_floor(&mut mb, doc, o.storey, shape, holes).map(|_| {
-                (
-                    SurfaceKind::Floor,
-                    own_color(o, loma_editor::house::floor_color(*floor)),
-                )
-            }),
+            ObjectKind::Room { floor, .. } => {
+                let made = house::add_floor(&mut mb, doc, o, wells_of(o.storey));
+                if made.is_some() && mb.is_empty() {
+                    continue; // open all over
+                }
+                made.map(|_| {
+                    (
+                        SurfaceKind::Floor,
+                        own_color(o, loma_editor::house::floor_color(*floor)),
+                    )
+                })
+            }
+            ObjectKind::Stairs { .. } => loma_core::query::stairs_of(doc, o)
+                .and_then(|plan| house::add_stairs(&mut mb, &plan, doc.level(o.storey) / 1000.0))
+                .map(|_| (SurfaceKind::Stairs, own_color(o, house::STAIRS_COLOR))),
             ObjectKind::Furniture { .. } => {
                 house::add_furniture(&mut mb, &o.kind, doc.level(o.storey) / 1000.0)
                     .map(|_| (SurfaceKind::Furniture, own_color(o, house::FURNITURE_COLOR)))

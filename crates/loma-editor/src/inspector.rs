@@ -1,8 +1,10 @@
 //! Which properties the inspector shows for an object, and how typed text is applied.
 
-use loma_core::geometry::{EdgeEditError, Segment, SegmentKind, Shape};
-use loma_core::model::{Document, DoorStyle, FloorFinish, Object, ObjectKind, OpeningKind};
-use loma_core::query::floor_view;
+use loma_core::geometry::{EdgeEditError, Segment, SegmentKind, Shape, mend_stairs, stair_plan};
+use loma_core::model::{
+    Document, DoorStyle, FloorFinish, Object, ObjectKind, OpeningKind, StairStyle,
+};
+use loma_core::query::{climb, floor_view};
 use loma_core::units::{UnitSystem, format_area, format_length, parse_length};
 
 use crate::objects::{kind_shape, with_shape};
@@ -23,6 +25,11 @@ pub enum Field {
     Head,
     /// Degrees, clockwise on the plan.
     Rotation,
+    /// How deep a step of stairs is.
+    Going,
+    Steps,
+    /// Steps before the turn of L stairs.
+    TurnAfter,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +39,7 @@ pub enum FieldError {
     MustBePositive,
     NotStraight,
     NotAnAngle,
+    NotACount,
     AngleNotPossible,
     SillAboveHead,
 }
@@ -44,6 +52,7 @@ impl FieldError {
             FieldError::MustBePositive => s.err_must_be_positive,
             FieldError::NotStraight => s.err_not_straight,
             FieldError::NotAnAngle => s.err_not_an_angle,
+            FieldError::NotACount => s.err_not_a_count,
             FieldError::AngleNotPossible => s.err_angle_not_possible,
             FieldError::SillAboveHead => s.err_sill_above_head,
         }
@@ -73,6 +82,11 @@ pub fn inspector_fields(kind: &ObjectKind) -> Vec<Field> {
         ObjectKind::Room { .. } => vec![Name, Height],
         ObjectKind::Sensor { .. } => vec![Name],
         ObjectKind::Furniture { .. } => vec![Name, Width, Depth, Height, Rotation],
+        ObjectKind::Stairs {
+            style: StairStyle::L,
+            ..
+        } => vec![Name, Width, Going, Steps, TurnAfter, Rotation],
+        ObjectKind::Stairs { .. } => vec![Name, Width, Going, Steps, Rotation],
     }
 }
 
@@ -97,7 +111,9 @@ fn length_slot(kind: &mut ObjectKind, field: Field) -> Option<&mut f64> {
             Field::Height,
         ) => Some(height),
         (ObjectKind::Opening { width, .. }, Field::Width)
-        | (ObjectKind::Furniture { width, .. }, Field::Width) => Some(width),
+        | (ObjectKind::Furniture { width, .. }, Field::Width)
+        | (ObjectKind::Stairs { width, .. }, Field::Width) => Some(width),
+        (ObjectKind::Stairs { going, .. }, Field::Going) => Some(going),
         (ObjectKind::Furniture { depth, .. }, Field::Depth) => Some(depth),
         (
             ObjectKind::Opening {
@@ -142,16 +158,15 @@ pub fn measures(doc: &Document, object: &Object, units: UnitSystem) -> Vec<(&'st
             vec![(EN.measure_in_plan, count.to_string())]
         }
         ObjectKind::Label { .. } | ObjectKind::Dimension { .. } => Vec::new(),
-        ObjectKind::Room { shape, holes, .. } => {
-            vec![(
-                EN.measure_area,
-                format_area(crate::house::room_area(shape, holes), units),
-            )]
+        ObjectKind::Room { .. } => {
+            let area = crate::stairs::room_area_in(doc, object);
+            vec![(EN.measure_area, format_area(area, units))]
         }
         // a wall's length is a field of its own
         ObjectKind::Wall { .. }
         | ObjectKind::Opening { .. }
         | ObjectKind::Furniture { .. }
+        | ObjectKind::Stairs { .. }
         | ObjectKind::Sensor { .. } => Vec::new(),
     }
 }
@@ -161,7 +176,15 @@ pub fn field_value(object: &Object, field: Field, units: UnitSystem) -> String {
     match (field, &object.kind) {
         (Field::Name, _) => object.name.clone(),
         (Field::Text, ObjectKind::Label { text, .. }) => text.clone(),
-        (Field::Rotation, ObjectKind::Furniture { rotation, .. }) => {
+        // empty: as many as it takes (see `field_hint`)
+        (Field::Steps, ObjectKind::Stairs { steps: n, .. })
+        | (Field::TurnAfter, ObjectKind::Stairs { turn_after: n, .. }) => {
+            n.map(|n| n.to_string()).unwrap_or_default()
+        }
+        (
+            Field::Rotation,
+            ObjectKind::Furniture { rotation, .. } | ObjectKind::Stairs { rotation, .. },
+        ) => {
             format!("{}°", round1(*rotation))
         }
         (Field::Length, ObjectKind::Wall { start, end, .. }) => {
@@ -174,6 +197,29 @@ pub fn field_value(object: &Object, field: Field, units: UnitSystem) -> String {
                 .unwrap_or_default()
         }
     }
+}
+
+/// What an empty box stands for: how many steps are worked out.
+pub fn field_hint(doc: &Document, object: &Object, field: Field) -> Option<String> {
+    let mut kind = object.kind.clone();
+    let ObjectKind::Stairs {
+        steps, turn_after, ..
+    } = &mut kind
+    else {
+        return None;
+    };
+    let n = match field {
+        Field::Steps => {
+            *steps = None;
+            stair_plan(&kind, climb(doc, object.storey))?.steps
+        }
+        Field::TurnAfter => {
+            *turn_after = None;
+            crate::stairs::half_way(doc, object.storey, &kind)?
+        }
+        _ => return None,
+    };
+    Some(n.to_string())
 }
 
 /// A copy of `object` with `input` applied to `field`, or why it can't be.
@@ -205,10 +251,30 @@ pub fn apply_field(
             if !degrees.is_finite() {
                 return Err(FieldError::NotAnAngle);
             }
-            if let ObjectKind::Furniture { rotation, .. } = &mut out.kind {
+            if let ObjectKind::Furniture { rotation, .. } | ObjectKind::Stairs { rotation, .. } =
+                &mut out.kind
+            {
                 let r = loma_core::model::normalize_degrees(degrees);
                 *rotation = if (r - 360.0).abs() < 1e-9 { 0.0 } else { r };
             }
+        }
+        Field::Steps | Field::TurnAfter => {
+            let text = input.trim();
+            let count = match text {
+                "" => None,
+                _ => Some(text.parse().map_err(|_| FieldError::NotACount)?),
+            };
+            if let ObjectKind::Stairs {
+                steps, turn_after, ..
+            } = &mut out.kind
+            {
+                *(if field == Field::Steps {
+                    steps
+                } else {
+                    turn_after
+                }) = count;
+            }
+            mend_stairs(&mut out.kind);
         }
         _ => {
             let value = parse_length(input, units).map_err(|_| FieldError::NotALength)?;
@@ -218,6 +284,7 @@ pub fn apply_field(
             if let Some(slot) = length_slot(&mut out.kind, field) {
                 *slot = value;
             }
+            mend_stairs(&mut out.kind);
             if let (Field::Length, ObjectKind::Wall { start, end, .. }) = (field, &mut out.kind) {
                 let v = *end - *start;
                 if v.hypot() < 1e-6 {

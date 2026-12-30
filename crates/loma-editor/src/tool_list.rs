@@ -33,6 +33,7 @@ pub enum ToolId {
     Window,
     Room,
     FillRoom,
+    Stairs,
     Furniture,
 }
 
@@ -240,6 +241,7 @@ fn house() -> Vec<ToolGroup> {
                     'F',
                     house_tool(H::FillRoom),
                 ),
+                entry(T::Stairs, EN.kind_stairs, 'S', house_tool(H::Stairs)),
                 ToolEntry {
                     id: T::Furniture,
                     label: EN.tool_furniture,
@@ -373,6 +375,7 @@ mod tests {
                     &[
                         ("Room", Some('R')),
                         ("Fill room", Some('F')),
+                        ("Stairs", Some('S')),
                         ("Furniture", None)
                     ],
                 ),

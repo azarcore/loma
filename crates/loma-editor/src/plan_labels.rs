@@ -273,6 +273,7 @@ fn plant_label(
 /// dimensions), and the outlines of areas, structures and rooms.
 fn on_plan(
     doc: &Document,
+    wells: &[Vec<Point>],
     visible: &[&Object],
     mm_per_px: f64,
 ) -> (Vec<Rect>, Vec<(usize, Outline)>) {
@@ -288,9 +289,9 @@ fn on_plan(
             | ObjectKind::Structure {
                 footprint: shape, ..
             } => surfaces.push((i, Outline::new(shape))),
-            ObjectKind::Room { shape, holes, .. } => {
+            ObjectKind::Room { shape, .. } => {
                 surfaces.push((i, Outline::new(shape)));
-                for (at, text, size) in room_texts(doc, &o.name, shape, holes) {
+                for (at, text, size) in room_texts(doc, o, wells) {
                     taken.push(text_box(at, &text, size));
                 }
             }
@@ -438,7 +439,7 @@ pub fn plan_labels(
         .iter()
         .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
         .collect();
-    let (mut taken, surfaces) = on_plan(doc, &visible, mm_per_px);
+    let (mut taken, surfaces) = on_plan(doc, &[], &visible, mm_per_px);
     taken.extend_from_slice(keep_clear);
     let mut kinds: Vec<((&str, PlantCategory), Vec<Plant>)> = Vec::new();
     let mut kind_of: HashMap<(&str, u8), usize> = HashMap::new();
@@ -493,9 +494,11 @@ pub fn plan_labels(
 /// The codes of a plant key on the plan. Every plant of `rows` is covered by
 /// one, on a plant of its group if there is room, so each can be looked up.
 /// Codes stay inside `frame`, the edges of the paper or picture.
-/// With `names`, areas and structures are named around them.
+/// With `names`, areas and structures are named around them. `wells` are where
+/// stairs come up from the floor below.
 pub fn code_labels(
     doc: &Document,
+    wells: &[Vec<Point>],
     rows: &[KeyRow],
     names: bool,
     mm_per_px: f64,
@@ -509,7 +512,7 @@ pub fn code_labels(
         .iter()
         .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
         .collect();
-    let (mut taken, surfaces) = on_plan(doc, &visible, mm_per_px);
+    let (mut taken, surfaces) = on_plan(doc, wells, &visible, mm_per_px);
     let by_id: HashMap<ObjectId, &Object> = visible.iter().map(|o| (o.id, *o)).collect();
     let kinds: Vec<Vec<Plant>> = rows
         .iter()
@@ -990,7 +993,7 @@ mod tests {
 
     fn codes(d: &Document, names: bool, mm: f64) -> Vec<PlanLabel> {
         let all = Rect::new(-1e6, -1e6, 1e6, 1e6);
-        code_labels(d, &crate::plant_key::key_rows(d), names, mm, all)
+        code_labels(d, &[], &crate::plant_key::key_rows(d), names, mm, all)
     }
 
     #[test]
@@ -1075,7 +1078,7 @@ mod tests {
         let d = doc(row("Lavender", 0.).chain(row("Hosta", 900.)).collect());
         let mm = at_scale(500.);
         let frame = Rect::new(-650., -650., 28_250., 1_550.);
-        let l = code_labels(&d, &crate::plant_key::key_rows(&d), false, mm, frame);
+        let l = code_labels(&d, &[], &crate::plant_key::key_rows(&d), false, mm, frame);
         assert_eq!(l.len(), 2);
         for label in &l {
             let r = space(label, mm);
