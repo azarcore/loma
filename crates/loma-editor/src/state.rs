@@ -1063,8 +1063,12 @@ impl EditorState {
     /// How far the drawing has to move, px, to bring what is selected out from
     /// under the panels, which leave the `free` part of the canvas (px). Only
     /// what they cover counts, not what the canvas itself cuts off. None when
-    /// it can stay.
+    /// it can stay, and while a tool goes on placing: the next one belongs where
+    /// the plan was.
     pub fn slide_to_selection(&self, free: Rect) -> Option<Vec2> {
+        if self.tool != ToolKind::Select {
+            return None;
+        }
         let canvas = self.viewport.area();
         let seen = {
             let view = self.view();
@@ -1801,6 +1805,15 @@ mod tests {
         assert_eq!(s.viewport.center.y, before.center.y);
         assert!(!revealed(&mut s, &[2]), "once is enough");
         assert!(!revealed(&mut s, &[1]), "in view already");
+    }
+
+    #[test]
+    fn the_view_stays_while_more_is_being_placed() {
+        let mut s = row();
+        s.set_tool(ToolKind::Plant(crate::catalog::builtin_plants()[0].clone()));
+        assert!(!revealed(&mut s, &[2]));
+        s.set_tool(ToolKind::Select);
+        assert!(revealed(&mut s, &[2]), "once the tool is put down");
     }
 
     #[test]

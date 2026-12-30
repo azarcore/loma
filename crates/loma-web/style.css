@@ -837,6 +837,11 @@ button:disabled {
   }
 }
 
+/* a double-click on the plan may still be going on under it */
+.plan-cell.pressed > :is(.inspector, .plant-card) {
+  pointer-events: none;
+}
+
 .plan-cell > .inspector > * {
   margin: 0;
 }

@@ -57,9 +57,32 @@ fn free_part(svg: &web_sys::Element) -> Rect {
     free_area(local(svg.get_bounding_client_rect()), &panels)
 }
 
-/// How long after a selection the plan may slide: longer than between the two
-/// clicks of a double-click, which must land on the same thing.
-const SETTLE: Duration = Duration::from_millis(350);
+/// How long after a press the plan may slide, and its panel take the pointer:
+/// longer than between the two clicks of a double-click, which must land on the
+/// same thing.
+const SETTLE: Duration = Duration::from_millis(550);
+
+/// A pointer this far from its last press isn't in a double-click there, px.
+const SAME_SPOT_PX: f64 = 6.0;
+
+/// The panels of what is selected.
+const OWN_PANELS: &str = ".plan-cell > :is(.inspector, .plant-card)";
+
+/// Whether this place in the window is on a panel of what is selected.
+fn over_a_panel(x: i32, y: i32) -> bool {
+    let panel = document().query_selector(OWN_PANELS).ok().flatten();
+    panel.is_some_and(|p| {
+        let r = p.get_bounding_client_rect();
+        Rect::new(r.left(), r.top(), r.right(), r.bottom()).contains((x as f64, y as f64))
+    })
+}
+
+/// Let presses go through the panels of what is selected, or not.
+fn see_through_panels(on: bool) {
+    if let Ok(Some(cell)) = document().query_selector(".plan-cell") {
+        let _ = cell.class_list().toggle_with_force("pressed", on);
+    }
+}
 
 /// Show the whole plan, beside or above the panels that are open.
 pub fn fit_plan(state: RwSignal<EditorState>) {
@@ -668,8 +691,14 @@ pub fn Canvas() -> impl IntoView {
     });
 
     // What is selected slides out from under its own panel, once the panel is
-    // there and the hand is off the plan.
-    let selected = Memo::new(move |_| state.with(|s| s.selection.clone()));
+    // there and the hand is off the plan. Care has another panel, and a tool
+    // that goes on placing keeps the plan where it is until it is put down.
+    let selected = Memo::new(move |_| {
+        state.with(|s| {
+            let placing = *s.tool() != ToolKind::Select;
+            (s.selection.clone(), placing, s.mode())
+        })
+    });
     let held = StoredValue::new(false);
     let to_reveal = StoredValue::new(None::<TimeoutHandle>);
     let reveal = move || {
@@ -693,16 +722,43 @@ pub fn Canvas() -> impl IntoView {
         }
         to_reveal.set_value(set_timeout_with_handle(reveal, SETTLE).ok());
     };
-    Effect::new(move |_| {
-        if !selected.with(Vec::is_empty) {
-            reveal_soon();
-        } else if let Some(waiting) = to_reveal.get_value() {
+    // Also for a view that was just moved by hand: it is where it should be.
+    let stay = move || {
+        if let Some(waiting) = to_reveal.get_value() {
             waiting.clear();
             to_reveal.set_value(None);
         }
+    };
+    Effect::new(move |_| {
+        if selected.with(|(ids, ..)| ids.is_empty()) {
+            stay();
+        } else {
+            reveal_soon();
+        }
     });
+    // Where the plan was last pressed, while the second click of a
+    // double-click may still come. The panel that the first one opened may be
+    // over it by then, and mustn't take it.
+    let pressed_at = StoredValue::new(None::<Point>);
+    let pressed_until = StoredValue::new(None::<TimeoutHandle>);
+    let press = move |at: Option<Point>| {
+        if let Some(waiting) = pressed_until.get_value() {
+            waiting.clear();
+            pressed_until.set_value(None);
+        }
+        if pressed_at.get_value().is_some() != at.is_some() {
+            see_through_panels(at.is_some());
+        }
+        pressed_at.set_value(at);
+    };
+    let elsewhere =
+        move |at: Point| (pressed_at.get_value()).is_some_and(|p| p.distance(at) > SAME_SPOT_PX);
     let let_go = move || {
         held.set_value(false);
+        if let Some(at) = pressed_at.get_value() {
+            press(Some(at));
+            pressed_until.set_value(set_timeout_with_handle(move || press(None), SETTLE).ok());
+        }
         if to_reveal.with_value(Option::is_some) {
             reveal_soon();
         }
@@ -712,6 +768,7 @@ pub fn Canvas() -> impl IntoView {
         e.prevent_default();
         let at = screen_point(e.client_x(), e.client_y());
         let factor = (-e.delta_y() * 0.0015).exp();
+        stay();
         state.update(|s| s.viewport.zoom_at(at, factor));
     };
     let on_down = move |e: ev::PointerEvent| {
@@ -730,8 +787,14 @@ pub fn Canvas() -> impl IntoView {
             return;
         }
         if let Some(el) = svg_ref.get_untracked() {
+            // a tap somewhere on the panel, right after the one that opened it
+            if elsewhere(at) && over_a_panel(e.client_x(), e.client_y()) {
+                press(None);
+                return;
+            }
             let _ = el.set_pointer_capture(e.pointer_id());
         }
+        press(Some(at));
         if garden.get_untracked() {
             // nothing moves in Garden mode: a press is a tap or the start of a
             // pan. A second finger while panning is ignored, so the plan
@@ -749,6 +812,9 @@ pub fn Canvas() -> impl IntoView {
     };
     let on_move = move |e: ev::PointerEvent| {
         let at = screen_point(e.client_x(), e.client_y());
+        if e.buttons() == 0 && elsewhere(at) {
+            press(None);
+        }
         if let Some(start) = tap_from.get_value()
             && start.distance(at) > GARDEN_TAP_PX
         {
@@ -756,6 +822,7 @@ pub fn Canvas() -> impl IntoView {
             pan_from.set(Some(start));
         }
         if let Some(from) = pan_from.get_untracked() {
+            stay();
             state.update(|s| s.viewport.pan_by(at - from));
             pan_from.set(Some(at));
             return;
