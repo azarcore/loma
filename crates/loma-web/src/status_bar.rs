@@ -200,7 +200,7 @@ pub fn StatusBar() -> impl IntoView {
                 <button class="status-btn" aria-label=move || format!("{}: {}", EN.units_label, units_name())
                     data-tip=EN.units_label on:click=other_units>{units_name}</button>
                 <button class="status-btn zoom" aria-label=move || format!("{} ({}%)", EN.fit, zoom.get())
-                    data-tip=EN.fit on:click=move |_| state.update(|s| s.fit_to_content())>
+                    data-tip=EN.fit on:click=move |_| crate::canvas::fit_plan(state)>
                     {move || format!("{}%", zoom.get())}
                 </button>
             </div>

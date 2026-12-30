@@ -119,6 +119,53 @@ function withBed(mm, name, id = ID) {
   return JSON.stringify({ ...file, id, objects: [...file.objects, bed] });
 }
 
+const PHONE = { width: 390, height: 844 };
+const onPhone = (context) =>
+  context.browser().newContext({ viewport: PHONE, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+/** Opens the 10 × 6 m garden that comes with Loma. */
+async function smallGarden(context) {
+  context.setDefaultTimeout(8000);
+  const page = await visit(context);
+  await page.getByRole("button", { name: "Start from a template" }).click();
+  await page.locator(".template-tile", { hasText: "Small back garden" }).click();
+  await until("the garden to open", async () => (await title(page)) === "Small back garden");
+  await sleep(300);
+  return page;
+}
+/** That garden's plot on the page, the plan's own box and what is in its middle (mm). */
+const plot = (page) =>
+  page.evaluate(() => {
+    const svg = document.querySelector("svg.plan");
+    const { left, top, right, bottom } = svg.getBoundingClientRect();
+    const m = svg.querySelector(".plan-content").getScreenCTM();
+    const zoom = m.a;
+    const at = { left: m.e, top: m.f, right: m.a * 10000 + m.e, bottom: m.d * 6000 + m.f };
+    const middle = { x: ((left + right) / 2 - m.e) / m.a, y: ((top + bottom) / 2 - m.f) / m.d };
+    return { at, plan: { left, top, right, bottom }, middle, zoom };
+  });
+const within = (a, b) => a.left >= b.left - 1 && a.top >= b.top - 1 && a.right <= b.right + 1 && a.bottom <= b.bottom + 1;
+const still = (a, b) => ["left", "top", "right", "bottom"].every((k) => Math.abs(a.at[k] - b.at[k]) < 1);
+const sized = async (page, width, height) => (await page.setViewportSize({ width, height }), await sleep(300), await plot(page));
+/** Click a point of the design (mm). */
+async function pick(page, x, y) {
+  const { at, zoom } = await plot(page);
+  await page.mouse.click(at.left + x * zoom, at.top + y * zoom);
+  await page.waitForSelector(".inspector");
+  await sleep(200);
+}
+/** Drag the plan by hand, with Space held. */
+async function pan(page, dx, dy) {
+  const { plan } = await plot(page);
+  const [x, y] = [(plan.left + plan.right) / 2, (plan.top + plan.bottom) / 2];
+  await page.keyboard.down(" ");
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + dx, y + dy, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up(" ");
+  await sleep(100);
+}
+
 const checks = {
   /** The Import button reads the file, and says so when it can't. */
   async import(context) {
@@ -560,6 +607,71 @@ const checks = {
     check("a phone's hint starts at Ground", /Ground/.test(seen) && !/pick the Plot tool/.test(seen), seen);
     await page.locator(".phone-bar").getByRole("button", { name: "Ground" }).click();
     await page.locator(".phone-sheet").getByRole("button", { name: "Plot" }).click();
+  },
+
+  /** Turning a phone or resizing the window never loses the plan; a panel or keyboard never moves it. */
+  async turning(context) {
+    const phone = await smallGarden(await onPhone(context));
+    const first = await plot(phone);
+    for (let i = 0; i < 3; i++) {
+      const turned = await sized(phone, 844, 390);
+      check("the whole garden shows on a turned phone", within(turned.at, turned.plan), turned);
+      const back = await sized(phone, 390, 844);
+      check("turning back gives the first view", still(first, back), [first.at, back.at]);
+    }
+    await pick(phone, 6800, 2700);
+    await phone.locator(".inspector input[type=text]").first().focus();
+    check("a keyboard doesn't move the plan", still(first, await sized(phone, 390, 500)), first.at);
+    await phone.evaluate(() => document.activeElement.blur());
+    check("nor while it slides away", still(first, await sized(phone, 390, 700)), first.at);
+    check("nor when it is gone", still(first, await sized(phone, 390, 844)), first.at);
+    const turned = await sized(phone, 844, 390);
+    check("and turning still fits after it", within(turned.at, turned.plan), turned);
+    await phone.context().close();
+
+    const page = await smallGarden(context);
+    const small = await sized(page, 390, 844);
+    check("the whole garden shows in a narrow window", within(small.at, small.plan), small);
+    const wide = await sized(page, 1360, 830);
+    check("and in a wide one", within(wide.at, wide.plan), wide);
+    await page.getByRole("button", { name: "Layers" }).click();
+    await sleep(200);
+    check("a panel doesn't move the plan", still(wide, await plot(page)), wide.at);
+    await page.getByRole("button", { name: "Layers" }).first().click();
+    await page.locator(".tool-panel").getByRole("button", { name: /Hide tools|Shrink/ }).first().click();
+    await sleep(200);
+    check("nor do the tools", still(wide, await plot(page)), wide.at);
+    await page.mouse.move(700, 400);
+    await page.mouse.wheel(0, -600);
+    await sleep(200);
+    const close = await plot(page);
+    check("zoomed in", close.zoom > wide.zoom * 2, close.zoom);
+    const after = await sized(page, 1300, 700);
+    const moved = Math.hypot(after.middle.x - close.middle.x, after.middle.y - close.middle.y) * close.zoom;
+    check("the same spot stays in the middle", moved < 1 && Math.abs(after.zoom / close.zoom - 1) < 1e-6, [close, after]);
+  },
+
+  /** Fit shows the whole plan beside a panel, or above a sheet. */
+  async fitting(context) {
+    const page = await smallGarden(context);
+    await page.setViewportSize({ width: 1500, height: 950 });
+    await sleep(300);
+    await pick(page, 6800, 2700);
+    await page.locator(".status-btn.zoom").click();
+    await sleep(200);
+    const panel = await page.locator(".inspector").boundingBox();
+    const beside = await plot(page);
+    check("all of it is left of the panel", within(beside.at, { ...beside.plan, right: panel.x }), [beside, panel]);
+
+    const phone = await smallGarden(await onPhone(context));
+    await pick(phone, 6800, 2700);
+    await phone.getByRole("button", { name: "More" }).click();
+    await phone.getByRole("menuitem", { name: "Fit" }).click();
+    await sleep(200);
+    const sheet = await phone.locator(".inspector").boundingBox();
+    const above = await plot(phone);
+    check("all of it is above the sheet", within(above.at, { ...above.plan, bottom: sheet.y }), [above, sheet]);
+    await phone.context().close();
   },
 };
 
