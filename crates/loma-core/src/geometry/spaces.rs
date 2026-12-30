@@ -147,33 +147,40 @@ impl Space {
     /// What is left of it without `cuts`, largest first: itself when none
     /// reaches it. Leftovers too small to be a space are dropped.
     pub fn without(&self, cuts: &[Vec<Point>]) -> Vec<Space> {
-        let cuts: Vec<Space> = cuts
-            .iter()
-            .filter(|c| c.len() > 2)
-            .map(|c| Space {
-                outer: c.clone(),
+        // one cut at a time: two side by side and a hair out of line can't
+        // confuse the tracing when it never sees both
+        let mut left = vec![self.clone()];
+        for cut in cuts.iter().filter(|c| c.len() > 2) {
+            let cut = Space {
+                outer: cut.clone(),
                 holes: Vec::new(),
-            })
-            .filter(|c| self.overlap(c) >= SMALLEST)
-            .collect();
-        if cuts.is_empty() {
+            };
+            left = left.iter().flat_map(|s| s.without_one(&cut)).collect();
+        }
+        left.sort_by(|a, b| b.area().total_cmp(&a.area()));
+        left
+    }
+
+    /// [`Space::without`] for a single cut.
+    fn without_one(&self, cut: &Space) -> Vec<Space> {
+        if self.overlap(cut) < SMALLEST {
             return vec![self.clone()];
         }
         // At exactly the distance where two points become one, rounding can
         // make one step of the tracing say yes and the next no, and whole
-        // spaces get lost. So the area is checked, and if it is off, the cuts
-        // are moved by less than can be seen.
-        let want = self.area_outside(&cuts);
-        let rings = || self.edges().chain(cuts.iter().flat_map(Space::edges));
-        let around: f64 = rings().map(|(a, b)| a.distance(b)).sum();
+        // spaces get lost. So the area is checked, and if it is off, the cut
+        // is moved by less than can be seen.
+        let want = self.area() - self.overlap(cut);
+        let rings = self.edges().chain(cut.edges());
+        let around: f64 = rings.map(|(a, b)| a.distance(b)).sum();
         let slack = SMALLEST + HAIR * around;
         let off = |left: &[Space]| (left.iter().map(Space::area).sum::<f64>() - want).abs();
-        let mut best = self.cut_by(&cuts, Vec2::ZERO);
+        let mut best = self.cut_by(cut, Vec2::ZERO);
         for by in NUDGES {
             if off(&best) <= slack {
                 break;
             }
-            let left = self.cut_by(&cuts, by);
+            let left = self.cut_by(cut, by);
             if off(&left) < off(&best) {
                 best = left;
             }
@@ -181,47 +188,13 @@ impl Space {
         best
     }
 
-    /// The area (mm²) that none of `cuts` covers.
-    fn area_outside(&self, cuts: &[Space]) -> f64 {
-        let all: Vec<_> = (self.edges())
-            .chain(cuts.iter().flat_map(Space::edges))
-            .collect();
-        let mut ys: Vec<f64> = all.iter().map(|e| e.0.y).collect();
-        for (i, a) in all.iter().enumerate() {
-            ys.extend(
-                all[i + 1..]
-                    .iter()
-                    .filter_map(|b| crossing(*a, *b))
-                    .map(|p| p.y),
-            );
-        }
-        ys.sort_by(f64::total_cmp);
-        let free = |y: f64| {
-            let mut covered: Vec<(f64, f64)> = cuts.iter().flat_map(|c| c.stretches(y)).collect();
-            covered.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let mut sum = 0.0;
-            for (mut from, to) in self.stretches(y) {
-                for &(a, b) in &covered {
-                    sum += (a.min(to) - from).max(0.0);
-                    from = from.max(b);
-                }
-                sum += (to - from).max(0.0);
-            }
-            sum
-        };
-        ys.windows(2)
-            .filter(|w| w[1] - w[0] > 1e-9)
-            .map(|w| free((w[0] + w[1]) / 2.0) * (w[1] - w[0]))
-            .sum()
-    }
-
-    /// What is left without `cuts`, moved `by`.
-    fn cut_by(&self, cuts: &[Space], by: Vec2) -> Vec<Space> {
+    /// What is left without `cut`, moved `by`.
+    fn cut_by(&self, cut: &Space, by: Vec2) -> Vec<Space> {
         // everything but what is left counts as wall
         let taken = self.holes.iter().filter(|h| h.len() > 2);
         let mut solids: Vec<Solid> = taken
             .cloned()
-            .chain((cuts.iter()).map(|c| c.outer.iter().map(|p| *p + by).collect()))
+            .chain([cut.outer.iter().map(|p| *p + by).collect()])
             .map(Solid::new)
             .collect();
         let edge = solids.len();

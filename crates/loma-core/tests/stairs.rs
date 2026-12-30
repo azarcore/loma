@@ -599,3 +599,45 @@ fn a_hair_from_the_edge_the_room_is_still_there() {
         assert!((got - 20.7).abs() < 0.02, "{off}: {got} side by side");
     }
 }
+
+/// Two stairs side by side, out of line by a tenth of a millimetre.
+#[test]
+fn two_stairwells_a_hair_out_of_line_are_both_cut() {
+    let r = Space {
+        outer: rect(0., 0., 6000., 6000.),
+        holes: Vec::new(),
+    };
+    for x in [0., 1000.] {
+        let left = r.without(&[
+            rect(x, 500., 900., 3000.),
+            rect(x + 900., 500.1, 900., 3000.),
+        ]);
+        assert!((whole(&left) - 30.6e6).abs() < 6e4, "{x}: {}", whole(&left));
+    }
+}
+
+/// Pairs of stairs side by side, touching or nearly, all over a room.
+#[test]
+fn stairwells_side_by_side_never_lose_the_floor() {
+    let r = Space {
+        outer: rect(0., 0., 6000., 6000.),
+        holes: Vec::new(),
+    };
+    for x in [0., 0.05, 0.1, 350., 1000., 4200.] {
+        for gap in [0., 0.05, 0.1, 0.11, 0.5] {
+            for out in [-0.15, -0.1, -0.05, 0., 0.05, 0.1, 0.15, 1.] {
+                let left = r.without(&[
+                    rect(x, 500., 900., 3000.),
+                    rect(x + 900. + gap, 500. + out, 900., 3000.),
+                ]);
+                let inside = 900. - (x + 1800. + gap - 6000.).max(0.);
+                let want = 36e6 - 900. * 3000. - inside * 3000.;
+                assert!(
+                    (whole(&left) - want).abs() < 6e4,
+                    "{x} {gap} {out}: {} of {want}",
+                    whole(&left)
+                );
+            }
+        }
+    }
+}

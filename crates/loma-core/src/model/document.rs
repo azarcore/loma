@@ -178,7 +178,7 @@ impl Document {
 
     /// Fix a document that came from outside (a file, storage): give it a
     /// layer if it has none, move objects on missing layers to the first
-    /// layer, drop openings whose wall is gone, and bring what is on a missing
+    /// layer, give objects that share an id their own, drop openings whose wall is gone, and bring what is on a missing
     /// floor down to the ground. Returns true when anything changed.
     pub fn repair(&mut self) -> bool {
         let mut changed = false;
@@ -203,6 +203,7 @@ impl Document {
                 changed = true;
             }
         }
+        changed |= self.repair_ids();
         // an opening whose wall is gone (hand-edited file) is dropped
         let before = self.objects.len();
         let walls: std::collections::HashSet<ObjectId> = self
@@ -230,6 +231,29 @@ impl Document {
             changed |= crate::geometry::mend_stairs(&mut object.kind);
         }
         self.repair_floors() || changed
+    }
+
+    /// The part of [`Document::repair`] about ids: objects that share one get
+    /// their own, or deleting one could never be undone. The first keeps it,
+    /// but a wall goes before anything else: openings know their wall by id.
+    fn repair_ids(&mut self) -> bool {
+        let mut keeper = std::collections::HashMap::new();
+        for (i, o) in self.objects.iter().enumerate() {
+            let wall = matches!(o.kind, super::ObjectKind::Wall { .. });
+            let kept = keeper.entry(o.id).or_insert((i, wall));
+            if wall && !kept.1 {
+                *kept = (i, wall);
+            }
+        }
+        if keeper.len() == self.objects.len() {
+            return false;
+        }
+        for (i, o) in self.objects.iter_mut().enumerate() {
+            if keeper[&o.id].0 != i {
+                o.id = ObjectId::new();
+            }
+        }
+        true
     }
 
     /// The part of [`Document::repair`] about floors.
