@@ -25,6 +25,10 @@ use crate::viewport::Viewport;
 const DRAG_THRESHOLD_PX: f64 = 3.0;
 /// The smallest area (mm across) fitting the view to the content shows.
 const MIN_FIT_MM: f64 = 10_000.0;
+/// The least a fit shows the other way, mm.
+const MIN_FIT_SIDE_MM: f64 = 1_000.0;
+/// Room left around a fitted plan, px.
+const FIT_MARGIN_PX: f64 = 40.0;
 /// Wall ends this close (mm) share a corner, as the joins see it.
 const SAME_CORNER_MM: f64 = 1.0;
 /// A wall following the wall it ends on is never left shorter than this (mm).
@@ -1006,23 +1010,35 @@ impl EditorState {
         }
     }
 
-    /// Zoom to show every visible object (or a 20 × 20 m area when empty).
-    pub fn fit_to_content(&mut self) {
+    /// The bounds of every visible object; None when there is nothing to see.
+    pub fn content_bounds(&self) -> Option<Rect> {
         let view = self.view();
         let doc = &*view;
-        let bounds = doc
-            .objects
+        doc.objects
             .iter()
             .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
             .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
             .map(|o| object_bounds_in(doc, o))
             .reduce(|a, b| a.union(b))
+    }
+
+    /// Zoom to show every visible object (or a 20 × 20 m area when empty).
+    pub fn fit_to_content(&mut self) {
+        self.fit_in(self.viewport.area());
+    }
+
+    /// The same, in the `free` part of the canvas (px).
+    pub fn fit_in(&mut self, free: Rect) {
+        let bounds = self
+            .content_bounds()
             .unwrap_or(Rect::new(0.0, 0.0, 20_000.0, 20_000.0));
-        drop(view);
-        // never closer than 10 m across, so a single pin or plant has ground around it
-        let grow = |size: f64| ((MIN_FIT_MM - size) / 2.0).max(0.0);
-        let bounds = bounds.inflate(grow(bounds.width()), grow(bounds.height()));
-        self.viewport.fit(bounds, 40.0);
+        // never closer than 10 m along the longer side, so a single pin or
+        // plant has ground around it; a straight line still has some height
+        let grow = ((MIN_FIT_MM - bounds.width().max(bounds.height())) / 2.0).max(0.0);
+        let bounds = bounds.inflate(grow, grow);
+        let flat = |size: f64| ((MIN_FIT_SIDE_MM - size) / 2.0).max(0.0);
+        let bounds = bounds.inflate(flat(bounds.width()), flat(bounds.height()));
+        self.viewport.fit_in(bounds, free, FIT_MARGIN_PX);
     }
 
     /// Whether smart guides apply: they follow "snap to objects", and Alt turns them off.
@@ -1475,6 +1491,41 @@ mod tests {
             ObjectKind::Plant { position, .. } => position,
             _ => panic!("not a plant"),
         }
+    }
+
+    /// A 10 × 6 m lawn, the size of the small back garden, fitted to a canvas.
+    fn small_garden(width: f64, height: f64) -> EditorState {
+        let lawn = ObjectKind::Area {
+            area_type: loma_core::model::AreaType::Lawn,
+            shape: loma_core::geometry::Shape::rect(Point::ZERO, 10_000., 6_000.),
+        };
+        EditorState::new(crate::test_util::doc_with(vec![lawn]), width, height)
+    }
+
+    #[test]
+    fn fit_uses_the_longer_side() {
+        let s = small_garden(1292., 870.);
+        assert!((s.viewport.scale - (1292. - 80.) / 10_000.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_lone_plant_has_ground_around_it() {
+        let mut s = state_with(vec![plant_at(3000., 2000., 500.)]);
+        s.fit_to_content();
+        // 10 m over the shorter side of the canvas, so more over the longer
+        assert!((s.viewport.scale - (500. - 80.) / 10_000.).abs() < 1e-9);
+        assert_eq!(s.viewport.center, Point::new(3000., 2000.));
+    }
+
+    #[test]
+    fn a_flat_line_still_fits() {
+        let mut s = state_with(vec![ObjectKind::Dimension {
+            from: Point::ZERO,
+            to: Point::new(12_000., 0.),
+            offset: 0.,
+        }]);
+        s.fit_to_content();
+        assert!((s.viewport.scale - (1000. - 80.) / 12_000.).abs() < 1e-9);
     }
 
     #[test]
