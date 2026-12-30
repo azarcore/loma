@@ -1014,16 +1014,18 @@ impl EditorState {
         }
     }
 
-    /// The bounds of every visible object; None when there is nothing to see.
+    /// The bounds of every visible object; on a floor with nothing on it yet,
+    /// of the other floors'. None when there is nothing to see.
     pub fn content_bounds(&self) -> Option<Rect> {
-        let view = self.view();
-        let doc = &*view;
-        doc.objects
-            .iter()
-            .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
-            .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
-            .map(|o| object_bounds_in(doc, o))
-            .reduce(|a, b| a.union(b))
+        let bounds = |doc: &Document| {
+            doc.objects
+                .iter()
+                .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
+                .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
+                .map(|o| object_bounds_in(doc, o))
+                .reduce(|a, b| a.union(b))
+        };
+        bounds(&self.view()).or_else(|| bounds(self.doc()))
     }
 
     /// Zoom to show every visible object (or a 20 × 20 m area when empty).
@@ -1675,6 +1677,27 @@ mod tests {
             (before.center, before.scale)
         );
         assert!(state_with(vec![]).plan_in_sight(), "nothing to lose");
+    }
+
+    #[test]
+    fn an_empty_floor_shows_where_the_house_is() {
+        let wall = |x0, y0, x1, y1| ObjectKind::Wall {
+            start: Point::new(x0, y0),
+            end: Point::new(x1, y1),
+            thickness: 300.,
+            height: 2500.,
+        };
+        let walls = vec![
+            wall(50_000., 0., 60_000., 0.),
+            wall(60_000., 0., 60_000., 8000.),
+        ];
+        let mut s = EditorState::new(crate::test_util::doc_with(walls), 1000., 500.);
+        s.set_part(crate::part::Part::House);
+        s.add_floor(1);
+        s.fit_to_content();
+        assert!((s.viewport.center.x - 55_000.).abs() < 500.);
+        s.viewport.pan_by(Vec2::new(5000., 0.));
+        assert!(!s.plan_in_sight());
     }
 
     #[test]

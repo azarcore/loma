@@ -673,6 +673,41 @@ const checks = {
     check("all of it is above the sheet", within(above.at, { ...above.plan, bottom: sheet.y }), [above, sheet]);
     await phone.context().close();
   },
+
+  /** A plan that is out of sight has a button that brings it back. */
+  async lost(context) {
+    const phone = await visit(await onPhone(context));
+    const button = (page) => page.getByRole("button", { name: "Show the plan" });
+    check("an empty design has nothing to show", (await button(phone).count()) === 0);
+    await phone.context().close();
+    for (const page of [await smallGarden(await onPhone(context)), await smallGarden(context)]) {
+      const small = page.viewportSize().width < 500;
+      check("a plan in sight needs no button", (await button(page).count()) === 0);
+      for (const [part, how] of [["House", 1], ["Garden", 1], ["Care", -1]]) {
+        await page.getByRole("button", { name: part, exact: true }).first().click();
+        await sleep(200);
+        await pan(page, how * 380, 0);
+        for (let i = 0; i < 3; i++) await pan(page, how * (small ? 180 : 500), 0);
+        const box = await button(page).boundingBox();
+        check(`${part}: big enough to tap`, box.height >= (small ? 44 : 32), box);
+        await button(page).click();
+        await sleep(200);
+        const seen = await plot(page);
+        check(`${part}: the whole plan is back`, within(seen.at, seen.plan), seen);
+        check(`${part}: and the button gone`, (await button(page).count()) === 0);
+      }
+    }
+    // a sheet or panel doesn't hide it
+    const page = await smallGarden(await onPhone(context));
+    await pan(page, 0, 300);
+    await pan(page, 0, 300);
+    await page.getByRole("button", { name: "List" }).click();
+    await sleep(200);
+    await button(page).click();
+    await sleep(200);
+    const [seen, sheet] = [await plot(page), await page.locator(".list-card").boundingBox()];
+    check("it shows above an open sheet", within(seen.at, { ...seen.plan, bottom: sheet.y }), [seen, sheet]);
+  },
 };
 
 /** A Hub with one valve and one sensor, that counts what it is asked. */

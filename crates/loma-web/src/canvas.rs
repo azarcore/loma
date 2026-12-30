@@ -569,6 +569,20 @@ fn handles_view(s: &EditorState) -> impl IntoView + use<> {
     Some(view! { <g class="handles">{views}</g> })
 }
 
+/// The way back when none of the plan is on the screen.
+#[component]
+pub fn ShowPlan() -> impl IntoView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    let lost = Memo::new(move |_| state.with(|s| !s.plan_in_sight()));
+    view! {
+        <Show when=move || lost.get()>
+            <button class="show-plan" on:click=move |_| fit_plan(state)>
+                {loma_editor::strings::EN.show_plan}
+            </button>
+        </Show>
+    }
+}
+
 #[component]
 pub fn Canvas() -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
