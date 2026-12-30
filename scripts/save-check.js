@@ -617,6 +617,267 @@ const checks = {
     await page.locator(".phone-sheet").getByRole("button", { name: "Plot" }).click();
   },
 
+  /** Garden, House and Care are one switch, and a design opens where it was left. */
+  async sections(context) {
+    const page = await smallGarden(context);
+    const names = () => page.locator(".top-bar .segmented button").allInnerTexts();
+    const on = (page) => page.locator(".top-bar .segmented [aria-pressed=true]").allInnerTexts();
+    const go = async (name) => (await page.locator(".top-bar").getByRole("button", { name, exact: true }).click(), await sleep(200));
+    const is = async (name, why) => {
+      const seen = await on(page);
+      check(why, seen.join() === name, seen);
+    };
+    const objects = async () => (await settled(page), (await stored(page))[0].objects);
+    check("one switch of three", (await names()).join() === "Garden,House,Care", await names());
+    await is("Garden", "a new design starts in Garden");
+
+    // from House to Care: nothing of the house stays picked or half drawn
+    await go("House");
+    await page.keyboard.press("w");
+    await page.mouse.click(500, 700);
+    await page.mouse.click(800, 700);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("v");
+    const walls = await objects();
+    await page.mouse.click(650, 700);
+    await page.waitForSelector(".inspector");
+    await page.keyboard.press("w");
+    await page.mouse.click(500, 600);
+    await page.mouse.move(700, 600);
+    await go("Care");
+    await is("Care", "House to Care in one press");
+    check("nothing is picked", (await page.locator(".inspector, .plant-card").count()) === 0);
+    check("there are no tools", (await page.locator(".tool-panel").count()) === 0);
+    await page.mouse.click(700, 600);
+    check("nothing is drawn", (await objects()) === walls, walls);
+    await go("House");
+    await is("House", "and back");
+
+    // reopened where it was left
+    const reload = async () => {
+      await page.reload();
+      await until("the design", async () => (await title(page)) === "Small back garden");
+      await sleep(300);
+    };
+    for (const name of ["House", "Care", "Garden"]) {
+      await go(name);
+      await reload();
+      await is(name, `${name} after a reload`);
+    }
+    // this design was in House, another one in Care
+    await go("House");
+    await page.evaluate(() => localStorage.setItem("loma-mode", "garden"));
+    await reload();
+    await is("House", "the design's own part wins");
+    // a reminder's link
+    await page.evaluate(() => localStorage.setItem("loma-mode", "design"));
+    await page.goto(base + "?week=1");
+    await until("the design", async () => (await title(page)) === "Small back garden");
+    await sleep(300);
+    await is("Care", "a reminder opens Care");
+    check("with This week", (await page.locator(".week-card").count()) > 0);
+
+    // a job that is due is shown from House too
+    const file = JSON.parse(design("Due"));
+    const plant = { type: "plant", position: { x: 9000, y: 9000 }, spread: 900, height: 900, symbol: "round", category: "shrub", catalog_id: null };
+    const id = "aaaaaaaa-3c67-4bed-978b-966ddd620ae6";
+    file.objects.push({ ...file.objects[0], id, name: "Rose", storey: undefined, kind: plant });
+    file.tasks = [{ id: "9716c3d4-3c67-4bed-978b-966ddd620ae6", job: "fed", product: null, target: { type: "plants", ids: [id] }, repeat: { type: "every", days: 30 }, months: null, first_due: "2026-01-01" }];
+    const due = await visit(await context.browser().newContext({ serviceWorkers: "block" }));
+    await drop(due, JSON.stringify(file));
+    await due.locator(".top-bar").getByRole("button", { name: "House", exact: true }).click();
+    await due.locator(".due-show").click();
+    await sleep(200);
+    check("Show goes from House to Care", (await on(due)).join() === "Care", await on(due));
+    check("and opens This week", (await due.locator(".week-card").count()) === 1);
+
+    // Care has no Plot tool to name
+    const empty = await visit(await context.browser().newContext({ serviceWorkers: "block" }));
+    await empty.locator(".top-bar").getByRole("button", { name: "Care", exact: true }).click();
+    const card = await empty.locator(".empty-card").innerText();
+    check("an empty plan in Care offers a template only", /template/.test(card) && !/Plot/.test(card), card);
+  },
+
+  /** The header keeps its height, its switch stays put, and nothing in it touches or sticks out. */
+  async header(context) {
+    const long = "Attic with the long name";
+    const file = JSON.parse(design("My garden"));
+    file.storeys[0].name = long;
+    const measure = (page) =>
+      page.evaluate(() => {
+        const at = (el) => el.getBoundingClientRect();
+        const bar = document.querySelector(".top-bar");
+        const box = at(bar);
+        const shown = [...bar.querySelectorAll("button")].filter((b) => at(b).width);
+        const name = (b) => b.getAttribute("aria-label") || b.innerText;
+        const out = shown.filter((b) => at(b).left < box.left || at(b).right > box.right || at(b).bottom > box.bottom).map(name);
+        const touching = shown.flatMap((a, i) =>
+          shown.slice(i + 1).filter((b) => at(a).left < at(b).right - 0.5 && at(b).left < at(a).right - 0.5 && at(a).top < at(b).bottom - 0.5 && at(b).top < at(a).bottom - 0.5).map((b) => `${name(a)} / ${name(b)}`),
+        );
+        const pressed = [...bar.querySelectorAll(".segmented button")].map((b) => at(b).left);
+        return { height: box.height, out, touching, pressed, scrolls: bar.scrollWidth > bar.clientWidth, names: shown.map(name) };
+      });
+    const go = async (page, name) => (await page.locator(".top-bar").getByRole("button", { name, exact: true }).click(), await sleep(80));
+    const everyWidth = async (page, widths, height, more = "") => {
+      for (const width of widths) {
+        await sized(page, width, 800);
+        let first;
+        for (const part of ["Garden", "House", "Care"]) {
+          await go(page, part);
+          const seen = await measure(page);
+          const where = `${width} px, ${part}${more}`;
+          check(`${where}: its height`, seen.height === height, seen.height);
+          check(`${where}: all inside`, !seen.out.length && !seen.scrolls, seen.out);
+          check(`${where}: nothing touches`, !seen.touching.length, seen.touching);
+          first ??= seen.pressed;
+          check(`${where}: the switch stands still`, seen.pressed.every((x, i) => Math.abs(x - first[i]) < 1), [first, seen.pressed]);
+        }
+      }
+    };
+    const phones = [320, 344, 360, 375, 390, 430];
+    const wide = [769, 820, 900, 1024, 1130, 1230, 1241, 1280, 1366, 1440, 1500, 1640, 1920];
+    const phone = await visit(await onPhone(context));
+    const page = await visit(context);
+    for (const p of [phone, page]) await drop(p, JSON.stringify(file));
+    await Promise.all([everyWidth(phone, phones, 93), everyWidth(page, wide, 48)]);
+
+    // Saving… and Saved take the same room
+    await sized(page, 1024, 800);
+    const [saved, saving] = await page.evaluate(() => {
+      const word = document.querySelector(".save-word");
+      const left = () => document.querySelector(".segmented").getBoundingClientRect().left;
+      const was = word.firstChild.data;
+      const seen = ["Saved", "Saving…"].map((w) => ((word.firstChild.data = w), left()));
+      word.firstChild.data = was;
+      return seen;
+    });
+    check("saving doesn't move the switch", Math.abs(saved - saving) < 1, [saved, saving]);
+
+    // the smallest phones have 3D in the menu, in House
+    for (const [width, inBar] of [[360, false], [390, true]]) {
+      await sized(phone, width, 800);
+      await go(phone, "House");
+      check(`${width} px: 3D in the bar`, (await measure(phone)).names.includes("3D view") === inBar, inBar);
+      await phone.getByRole("button", { name: "More" }).click();
+      const lines = await phone.locator(".more-menu [role^=menuitem]:visible").allInnerTexts();
+      check(`${width} px: or in the menu`, lines.filter((l) => /3D/.test(l)).length === (inBar ? 0 : 1), lines);
+      await phone.keyboard.press("Escape");
+    }
+
+    // long names
+    for (const p of [phone, page]) {
+      await go(p, "House");
+      await p.locator(".floor-btn").click();
+      await p.locator(".floor-menu").getByRole("button", { name: long }).click();
+      await rename(p, "A very long name for a design ".repeat(3).slice(0, 80));
+      await p.locator(".design-btn").click();
+    }
+    await Promise.all([everyWidth(phone, [320, 375, 390], 93, ", long names"), everyWidth(page, [769, 820, 1024, 1230, 1241, 1280], 48, ", long names")]);
+
+    // focus shows on every button
+    await sized(page, 1360, 830);
+    await go(page, "House");
+    await page.locator(".design-btn").focus();
+    const buttons = await page.locator(".top-bar button:enabled").count();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+    for (let i = 0; i < buttons; i++) {
+      const ring = await page.evaluate(() => {
+        const el = document.activeElement;
+        const s = getComputedStyle(el);
+        return [!!el.closest(".top-bar"), s.outlineStyle, s.outlineWidth, s.outlineColor].join();
+      });
+      check("a focus ring that shows on green", ring === "true,solid,2px,rgb(150, 225, 185)", ring);
+      await page.keyboard.press("Tab");
+    }
+
+    // what goes wrong with saving can be read
+    const broken = await visit(await context.browser().newContext({ serviceWorkers: "block" }), () => {
+      indexedDB.open = () => {
+        throw new Error("no storage");
+      };
+    });
+    await until("Not saved", async () => /Not saved/.test(await broken.locator(".save-status").innerText()));
+    const colour = await broken.locator(".save-status").evaluate((el) => getComputedStyle(el).color);
+    check("Not saved, in a red for green", colour === "rgb(255, 180, 169)", colour);
+    // and doesn't push the design's name out
+    for (const width of [900, 1024, 1240, 1280]) {
+      await sized(broken, width, 800);
+      const seen = await broken.locator(".design-btn").evaluate((b) => {
+        const [name, word] = [b.querySelector(".design-title-text"), b.querySelector(".save-word")];
+        const out = b.lastElementChild.getBoundingClientRect().right - b.getBoundingClientRect().right;
+        // even a hundredth of a pixel too little puts "…" in the name
+        const text = document.createRange();
+        text.selectNodeContents(name);
+        const cut = text.getBoundingClientRect().width - name.getBoundingClientRect().width;
+        return { name: name.innerText, cut, word: word.clientWidth, out };
+      });
+      check(`${width} px: the name is beside Not saved`, seen.cut <= 0 && seen.word >= 60 && seen.out <= 0, seen);
+    }
+  },
+
+  /** What can be typed in or chosen has an edge; what can only be read has none. */
+  async boxes(context) {
+    const page = await smallGarden(context);
+    const edge = "rgb(125, 135, 124)";
+    const look = (el) => el.evaluate((e) => ((e = getComputedStyle(e)), { shadow: e.boxShadow, fill: e.backgroundColor }));
+    const outlined = async (what, el, colour = edge) => {
+      const { shadow } = await look(el.first());
+      check(`${what} has an edge`, shadow.startsWith(colour) && /inset/.test(shadow), shadow);
+    };
+    const box = (name) => page.locator(".inspector .field", { hasText: name });
+    await pick(page, 6800, 2700);
+    await outlined("Spread", box("Spread"));
+    await outlined("Height", box("Height"));
+    const read = await look(page.locator(".inspector .stat").first());
+    check("In this plan has none", read.shadow === "none" && read.fill === "rgba(0, 0, 0, 0)", read);
+
+    // what can't be used looks wrong
+    const spread = box("Spread").locator("input");
+    await spread.fill("abc");
+    await spread.press("Enter");
+    check("and says why", (await box("Spread").locator(".error").innerText()).length > 0);
+    await outlined("a wrong size", box("Spread"), "rgb(179, 38, 30)");
+    await spread.press("Escape");
+    await spread.evaluate((e) => e.blur());
+    await outlined("Spread again", box("Spread"));
+
+    // a locked tree still takes a size, and looks like it
+    await page.locator(".inspector .lock input").check();
+    await sleep(200);
+    await box("Spread").locator("input").fill("5");
+    await box("Spread").locator("input").press("Enter");
+    await until("the new size", async () => /^5(\.0+)? m$/.test(await box("Spread").locator("input").inputValue()));
+    await page.locator(".inspector .lock input").focus();
+    await outlined("a locked tree's Spread", box("Spread"));
+
+    // a bed's sides
+    await page.keyboard.press("Escape");
+    await pick(page, 1250, 3900);
+    await outlined("a side's length", page.locator(".edge-cell input"));
+    await page.keyboard.press("Escape");
+    await pick(page, 3800, 2700);
+    const still = await look(page.locator(".edge-static").first());
+    check("a side that can't be set has none", still.shadow === "none", still);
+
+    await panel(page);
+    await outlined("the design's name", page.locator(".design-title"));
+    await page.locator(".design-btn").click();
+
+    // the house: a ceiling, and a room's floor
+    await page.locator(".top-bar").getByRole("button", { name: "House", exact: true }).click();
+    await page.locator(".floor-btn").click();
+    await page.getByRole("button", { name: /^Add a floor/ }).click();
+    await page.locator(".floor-btn").click();
+    for (const id of ["floor-name", "floor-ceiling"]) await outlined(id, page.locator(".floor-fields .field", { has: page.locator(`#${id}`) }));
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("r");
+    for (const [x, y] of [[720, 640], [900, 640], [900, 730], [720, 730]]) await page.mouse.click(x, y);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#field-floor");
+    await outlined("a room's floor", page.locator(".inspector .field", { has: page.locator("#field-floor") }));
+  },
+
   /** Turning a phone or resizing the window never loses the plan; a panel or keyboard never moves it. */
   async turning(context) {
     const phone = await smallGarden(await onPhone(context));

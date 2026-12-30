@@ -1,5 +1,5 @@
-//! Garden mode in the browser: the Design / Garden switch, today's date, and
-//! the health marks drawn on the plan.
+//! The Garden / House / Care switch, today's date, and the health marks Care
+//! draws on the plan.
 
 use leptos::prelude::*;
 use loma_core::date::Date;
@@ -7,7 +7,7 @@ use loma_core::geometry::Point;
 use loma_core::model::{Document, Health, ObjectKind};
 use loma_editor::calendar::{BADGE_PX, DOT_PX, badge_place, dot_place};
 use loma_editor::care::{GardenMark, garden_marks};
-use loma_editor::part::Part;
+use loma_editor::part::{Part, Section};
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::strings::EN;
 
@@ -72,21 +72,6 @@ pub fn set_mode(state: RwSignal<EditorState>, mode: Mode) {
             ui.week_open.set(false);
             ui.task_form.set(None);
         }
-    }
-}
-
-/// Design / Garden, at the start of the controls.
-#[component]
-pub fn ModeSwitch() -> impl IntoView {
-    let state = expect_context::<RwSignal<EditorState>>();
-    let mode = Memo::new(move |_| state.with(|s| s.mode()));
-    view! {
-        <div class="segmented mode-switch" role="group" aria-label=EN.mode_label>
-            <button aria-pressed=move || (mode.get() == Mode::Design).to_string()
-                on:click=move |_| set_mode(state, Mode::Design)>{EN.mode_design}</button>
-            <button aria-pressed=move || (mode.get() == Mode::Garden).to_string()
-                on:click=move |_| set_mode(state, Mode::Garden)>{EN.mode_garden}</button>
-        </div>
     }
 }
 
@@ -171,17 +156,37 @@ fn restore_part_from(
     });
 }
 
-/// Garden / House, first in the controls.
+/// Switch between Garden, House and Care.
+pub fn set_section(state: RwSignal<EditorState>, section: Section) {
+    match section {
+        Section::Garden => {
+            set_part(state, Part::Garden);
+            set_mode(state, Mode::Design);
+        }
+        Section::House => set_part(state, Part::House),
+        Section::Care => {
+            set_part(state, Part::Garden);
+            set_mode(state, Mode::Garden);
+        }
+    }
+}
+
+/// Garden / House / Care, in the top bar.
 #[component]
-pub fn PartSwitch() -> impl IntoView {
+pub fn SectionSwitch() -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
-    let part = Memo::new(move |_| state.with(|s| s.part()));
+    let current = Memo::new(move |_| state.with(|s| s.section()));
+    let button = move |section: Section, label: &'static str| {
+        view! {
+            <button aria-pressed=move || (current.get() == section).to_string()
+                on:click=move |_| set_section(state, section)>{label}</button>
+        }
+    };
     view! {
-        <div class="segmented part-switch" role="group" aria-label=EN.part_label>
-            <button aria-pressed=move || (part.get() == Part::Garden).to_string()
-                on:click=move |_| set_part(state, Part::Garden)>{EN.part_garden}</button>
-            <button aria-pressed=move || (part.get() == Part::House).to_string()
-                on:click=move |_| set_part(state, Part::House)>{EN.part_house}</button>
+        <div class="segmented section-switch" role="group" aria-label=EN.section_label>
+            {button(Section::Garden, EN.part_garden)}
+            {button(Section::House, EN.part_house)}
+            {button(Section::Care, EN.mode_garden)}
         </div>
     }
 }

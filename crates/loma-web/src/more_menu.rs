@@ -3,6 +3,7 @@
 use leptos::ev;
 use leptos::prelude::*;
 use loma_core::units::UnitSystem;
+use loma_editor::part::Part;
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::strings::EN;
 use wasm_bindgen::JsCast;
@@ -102,6 +103,12 @@ fn Menu() -> impl IntoView {
                 <Show when=move || !design()>
                     {item(EN.list_title, "menuitem", || None, move || list.set(true))}
                     {item(EN.view_3d, "menuitem", || None, move || crate::view3d::open_3d(view3d, state))}
+                </Show>
+                // very narrow phones have no room for it beside the floor
+                <Show when=move || state.with(|s| s.part() == Part::House)>
+                    <div class="tight-only" role="none">
+                        {item(EN.view_3d, "menuitem", || None, move || crate::view3d::open_3d(view3d, state))}
+                    </div>
                 </Show>
                 <Show when=design>
                     {item(EN.layers, "menuitem", || None, move || layers.set(true))}
