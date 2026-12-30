@@ -1,6 +1,7 @@
 //! Rules for keeping designs: when to autosave, how designs are listed,
 //! named, imported and exported. Pure logic; storage lives in the web crate.
 
+use loma_core::io::EmbeddedImage;
 use loma_core::model::{Document, ObjectKind};
 use loma_core::units::format_length;
 use uuid::Uuid;
@@ -213,6 +214,42 @@ pub fn prepare_import(mut doc: Document, existing_ids: &[Uuid], now_ms: i64) -> 
     doc
 }
 
+/// Give the pictures a file carries names of their own, in `doc` too, so they
+/// never replace another design's. Pictures the design doesn't use are left
+/// out; ones the file lacks keep their name (they may be here already).
+pub fn fresh_images(
+    doc: &mut Document,
+    images: Vec<EmbeddedImage>,
+    now_ms: i64,
+) -> Vec<EmbeddedImage> {
+    let background = doc.background.iter_mut().map(|b| (&mut b.image_ref, false));
+    let photos = doc.care.values_mut().flat_map(|c| &mut c.photos);
+    let mut used: Vec<(&mut String, bool)> = background
+        .chain(photos.map(|p| (&mut p.image_ref, true)))
+        .collect();
+    let mut out = Vec::new();
+    // of two entries with one name the last counts, as when both were stored
+    for mut image in images.into_iter().rev() {
+        let users = used.extract_if(.., |(r, _)| **r == image.image_ref);
+        let users: Vec<_> = users.collect();
+        let Some((_, photo)) = users.first() else {
+            continue;
+        };
+        let id = Uuid::new_v4();
+        image.image_ref = if *photo {
+            // the time tells the tidying of unused photos how old it is
+            format!("photo-{now_ms}-{id}")
+        } else {
+            format!("bg-{id}")
+        };
+        for (r, _) in users {
+            *r = image.image_ref.clone();
+        }
+        out.push(image);
+    }
+    out
+}
+
 /// File name for downloads, e.g. "back-garden.loma.json".
 pub fn export_file_name(name: &str, extension: &str) -> String {
     let mut slug = String::new();
@@ -235,6 +272,72 @@ mod tests {
     use loma_core::command::Command;
     use loma_core::geometry::{Point, Shape};
     use loma_core::model::{Object, ObjectKind};
+
+    fn traced(image_ref: &str) -> Document {
+        let mut d = Document::new("g", 0);
+        d.background = Some(loma_core::model::BackgroundImage {
+            image_ref: image_ref.into(),
+            mime: "image/png".into(),
+            width_px: 1,
+            height_px: 1,
+            origin: Point::ZERO,
+            mm_per_px: 1.0,
+            rotation: 0.0,
+            opacity: 1.0,
+            locked: false,
+        });
+        d
+    }
+
+    fn picture(image_ref: &str, byte: u8) -> EmbeddedImage {
+        EmbeddedImage {
+            image_ref: image_ref.into(),
+            mime: "image/png".into(),
+            bytes: vec![byte],
+        }
+    }
+
+    #[test]
+    fn imported_pictures_get_names_of_their_own() {
+        let mut a = traced("test-photo");
+        let mut b = traced("test-photo");
+        let red = fresh_images(&mut a, vec![picture("test-photo", 1)], 7);
+        let blue = fresh_images(&mut b, vec![picture("test-photo", 2)], 7);
+        for (doc, images, byte) in [(&a, &red, 1), (&b, &blue, 2)] {
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].bytes, [byte]);
+            assert_eq!(
+                doc.background.as_ref().unwrap().image_ref,
+                images[0].image_ref
+            );
+        }
+        assert_ne!(red[0].image_ref, blue[0].image_ref);
+        assert_ne!(red[0].image_ref, "test-photo");
+    }
+
+    #[test]
+    fn plant_photos_in_a_file_are_renamed_too() {
+        let mut d = Document::new("g", 0);
+        let photo = loma_core::model::Photo {
+            image_ref: "photo-1".into(),
+            date: loma_core::date::Date::parse("2026-05-01").unwrap(),
+            added_ms: 0,
+        };
+        let id = loma_core::model::ObjectId::new();
+        d.care.entry(id).or_default().photos.push(photo);
+        let kept = fresh_images(&mut d, vec![picture("photo-1", 1)], 7);
+        let now = &d.care[&id].photos[0].image_ref;
+        assert_eq!(&kept[0].image_ref, now);
+        // still a photo's name, with its time: that is how unused ones are tidied up
+        assert!(now.starts_with("photo-7-"));
+    }
+
+    #[test]
+    fn a_picture_the_file_lacks_keeps_its_name_and_unused_ones_are_left_out() {
+        let mut d = traced("bg-here");
+        assert!(fresh_images(&mut d, vec![picture("someone-elses", 1)], 7).is_empty());
+        assert_eq!(d.background.unwrap().image_ref, "bg-here");
+    }
 
     #[test]
     fn autosave_waits_for_quiet_and_idle() {

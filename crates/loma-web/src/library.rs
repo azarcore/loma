@@ -467,7 +467,8 @@ pub async fn import_text(
     let mut doc = loma_editor::library::prepare_import(doc, &[], now());
     // store any photos the file carries before opening the design
     if let Some(store) = lib.store.get_value() {
-        for image in io::extract_images(text) {
+        let images = io::extract_images(text);
+        for image in loma_editor::library::fresh_images(&mut doc, images, now()) {
             let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(image.bytes.as_slice()));
             let options = web_sys::BlobPropertyBag::new();
             options.set_type(&image.mime);
