@@ -1112,6 +1112,7 @@ button:disabled {
 
 .save-status::before {
   content: "";
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -1195,6 +1196,17 @@ button:disabled {
   .save-word {
     min-width: 48px;
   }
+
+  /* bad news is cut short before the design's name is */
+  .save-status {
+    flex: 0 1000000 auto;
+    min-width: 60px;
+  }
+
+  .save-status[data-status="unsaved"],
+  .save-status[data-status="unavailable"] {
+    min-width: 84px;
+  }
 }
 
 @container top-bar (max-width: 1120px) {
@@ -1206,6 +1218,11 @@ button:disabled {
 @container top-bar (max-width: 860px) {
   .design-btn {
     max-width: 170px;
+  }
+
+  .design-btn > .save-status {
+    flex: none;
+    min-width: 0;
   }
 
   .save-word {
@@ -4688,6 +4705,7 @@ ul.devices {
 
 @media (max-width: 768px) {
   .editor {
+    background-size: 100% calc(93px + env(safe-area-inset-top)); /* both rows */
     -webkit-tap-highlight-color: transparent;
   }
 

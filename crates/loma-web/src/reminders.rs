@@ -3,8 +3,9 @@
 //! "Remind me" switch.
 
 use leptos::prelude::*;
+use loma_editor::part::Section;
 use loma_editor::reminders::{DueItem, due_count, due_items, summary_count, to_ics};
-use loma_editor::state::{EditorState, Mode};
+use loma_editor::state::EditorState;
 use loma_editor::strings::EN;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -129,7 +130,7 @@ pub fn DueBanner() -> impl IntoView {
             <div class="card due-banner" role="status">
                 <span>{text}</span>
                 <button class="due-show" on:click=move |_| {
-                    crate::garden::set_mode(state, Mode::Garden);
+                    crate::garden::set_section(state, Section::Care);
                     ui.week_open.set(true);
                 }>{EN.show}</button>
                 <button class="icon-btn" aria-label=EN.close on:click=move |_| {

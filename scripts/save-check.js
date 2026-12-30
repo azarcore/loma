@@ -677,6 +677,20 @@ const checks = {
     await is("Care", "a reminder opens Care");
     check("with This week", (await page.locator(".week-card").count()) > 0);
 
+    // a job that is due is shown from House too
+    const file = JSON.parse(design("Due"));
+    const plant = { type: "plant", position: { x: 9000, y: 9000 }, spread: 900, height: 900, symbol: "round", category: "shrub", catalog_id: null };
+    const id = "aaaaaaaa-3c67-4bed-978b-966ddd620ae6";
+    file.objects.push({ ...file.objects[0], id, name: "Rose", storey: undefined, kind: plant });
+    file.tasks = [{ id: "9716c3d4-3c67-4bed-978b-966ddd620ae6", job: "fed", product: null, target: { type: "plants", ids: [id] }, repeat: { type: "every", days: 30 }, months: null, first_due: "2026-01-01" }];
+    const due = await visit(await context.browser().newContext({ serviceWorkers: "block" }));
+    await drop(due, JSON.stringify(file));
+    await due.locator(".top-bar").getByRole("button", { name: "House", exact: true }).click();
+    await due.locator(".due-show").click();
+    await sleep(200);
+    check("Show goes from House to Care", (await on(due)).join() === "Care", await on(due));
+    check("and opens This week", (await due.locator(".week-card").count()) === 1);
+
     // Care has no Plot tool to name
     const empty = await visit(await context.browser().newContext({ serviceWorkers: "block" }));
     await empty.locator(".top-bar").getByRole("button", { name: "Care", exact: true }).click();
@@ -786,6 +800,20 @@ const checks = {
     await until("Not saved", async () => /Not saved/.test(await broken.locator(".save-status").innerText()));
     const colour = await broken.locator(".save-status").evaluate((el) => getComputedStyle(el).color);
     check("Not saved, in a red for green", colour === "rgb(255, 180, 169)", colour);
+    // and doesn't push the design's name out
+    for (const width of [900, 1024, 1240, 1280]) {
+      await sized(broken, width, 800);
+      const seen = await broken.locator(".design-btn").evaluate((b) => {
+        const [name, word] = [b.querySelector(".design-title-text"), b.querySelector(".save-word")];
+        const out = b.lastElementChild.getBoundingClientRect().right - b.getBoundingClientRect().right;
+        // even a hundredth of a pixel too little puts "…" in the name
+        const text = document.createRange();
+        text.selectNodeContents(name);
+        const cut = text.getBoundingClientRect().width - name.getBoundingClientRect().width;
+        return { name: name.innerText, cut, word: word.clientWidth, out };
+      });
+      check(`${width} px: the name is beside Not saved`, seen.cut <= 0 && seen.word >= 60 && seen.out <= 0, seen);
+    }
   },
 
   /** What can be typed in or chosen has an edge; what can only be read has none. */
