@@ -338,7 +338,8 @@ pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
         let device = device.clone();
         Effect::new(move |_| {
             let span = span.get();
-            last_seen.track();
+            // read, not only tracked: a memo nobody reads never updates
+            let _ = last_seen.get();
             let kinds: Vec<String> = dev.with_untracked(|d| {
                 d.as_ref()
                     .map(|d| {
@@ -699,7 +700,8 @@ pub fn SwitchHistory(device: String) -> impl IntoView {
     // replies can come back out of order: only the newest request's is used
     let asked = StoredValue::new(0u64);
     Effect::new(move |_| {
-        changed.track();
+        // read, not only tracked: a memo nobody reads never updates
+        changed.with(|_| ());
         let device = device.clone();
         let n = asked.get_value() + 1;
         asked.set_value(n);

@@ -141,7 +141,8 @@ pub fn EmptyPlanPrompt() -> impl IntoView {
                 <div class="card empty-card">
                     <strong>{EN.empty_plan}</strong>
                     <button class="trace-primary" on:click=move |_| open.set(true)>{EN.start_from_template}</button>
-                    <span>{EN.or_draw_plot}</span>
+                    <span class="wide-only">{EN.or_draw_plot}</span>
+                    <span class="phone-only">{EN.or_draw_plot_phone}</span>
                 </div>
             </div>
         </Show>

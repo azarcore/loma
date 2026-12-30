@@ -1,4 +1,5 @@
-// Checks, in a real browser, that saving and importing never lose work.
+// Checks, in a real browser, that saving and importing never lose work, and a
+// few things that only show there (live device readings, the phone layout).
 // Needs Playwright (npm i -D playwright, or point PLAYWRIGHT at a copy) and a
 // built app:   trunk build --release && node scripts/save-check.js
 // Uses its own empty browser profiles, never yours.
@@ -441,7 +442,151 @@ const checks = {
     await saved(page);
     check("it answers within 3 s", Date.now() - start < 3000, Date.now() - start);
   },
+
+  /** Two files whose pictures share a name: each design keeps its own. */
+  async pictures(context) {
+    const page = await visit(context);
+    // 1 × 1 PNGs: red and blue
+    const png = {
+      red: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+      blue: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC",
+    };
+    const traced = (name, data) => {
+      const background = { image_ref: "test-photo", mime: "image/png", width_px: 1, height_px: 1, origin: { x: 0, y: 0 }, mm_per_px: 1000, rotation: 0, opacity: 1, locked: false };
+      return JSON.stringify({ ...JSON.parse(design(name)), background, images: [{ ref: "test-photo", mime: "image/png", data }] });
+    };
+    /** The stored picture of each design, by the design's name. */
+    const pictures = () =>
+      page.evaluate(
+        () =>
+          new Promise((res, rej) => {
+            const open = indexedDB.open("loma");
+            open.onerror = () => rej(open.error);
+            open.onsuccess = () => {
+              const tx = open.result.transaction(["designs", "images"]);
+              const all = tx.objectStore("designs").getAll();
+              const out = {};
+              all.onsuccess = () => {
+                for (const r of all.result) {
+                  const ref = JSON.parse(r.json).background?.image_ref;
+                  if (ref) tx.objectStore("images").get(ref).onsuccess = (e) => (out[r.name] = e.target.result);
+                }
+              };
+              tx.oncomplete = async () => {
+                open.result.close();
+                for (const [name, blob] of Object.entries(out)) {
+                  const bytes = blob ? new Uint8Array(await blob.arrayBuffer()) : [];
+                  out[name] = btoa(String.fromCharCode(...bytes));
+                }
+                res(out);
+              };
+            };
+          }),
+      );
+    await drop(page, traced("Red", png.red));
+    check("the first picture is stored", (await pictures()).Red === png.red, await pictures());
+    await drop(page, traced("Blue", png.blue));
+    await until("the second design", async () => (await stored(page)).length === 2);
+    const now = await pictures();
+    check("each keeps its own picture", now.Red === png.red && now["Blue (imported)"] === png.blue, now);
+    await until("the picture on the plan", async () => (await page.locator("svg.plan image").count()) === 1);
+  },
+
+  /** An open switch's history and an open sensor's chart follow the live news. */
+  async devices(context) {
+    const hub = await standInHub();
+    try {
+      await context.addInitScript((address) => localStorage.setItem("loma.hub", JSON.stringify({ address, key: "k" })), hub.address);
+      const page = await visit(context);
+      const file = JSON.parse(design("Sensors"));
+      const at = { v1: 2000, s1: 6000 };
+      file.objects = Object.entries(at).map(([device, x], i) => ({
+        ...file.objects[0],
+        id: `${i}ddddddd-3c67-4bed-978b-966ddd620ae6`,
+        name: device,
+        storey: undefined,
+        kind: { type: "sensor", device, position: { x, y: 2000 } },
+      }));
+      await drop(page, JSON.stringify(file));
+      await until("the live stream", () => hub.listening());
+      for (const [device, news, path] of [
+        ["v1", () => hub.send("switch", { device: "v1", state: "on", run_ends: Date.now() + 60000 + hub.count("") }), "/v1/switch-history"],
+        ["s1", () => hub.send("reading", { device: "s1", kind: "moisture", value: 40, at: Date.now() }), "/s1/history"],
+      ]) {
+        const [x, y] = await page.evaluate((x) => {
+          const m = document.querySelector("svg.plan .plan-content").getScreenCTM();
+          return [m.a * x + m.e, m.d * 2000 + m.f];
+        }, at[device]);
+        await page.mouse.click(x, y);
+        await until(`${device}'s first history`, () => hub.count(path) > 0);
+        await sleep(300);
+        for (let i = 0; i < 2; i++) {
+          const before = hub.count(path);
+          news();
+          await until(`${device}'s history again after news`, () => hub.count(path) > before, 2000);
+          await sleep(300);
+        }
+        const before = hub.count(path);
+        await sleep(700);
+        check(`${device}: no news, no more requests`, hub.count(path) === before, [before, hub.count(path)]);
+      }
+    } finally {
+      hub.close();
+    }
+  },
+
+  /** The empty plan names what is really on the screen: phones have no Plot button. */
+  async phone(context) {
+    const page = await visit(context);
+    const hint = () => page.locator(".empty-card").innerText();
+    check("a computer's hint names Plot", /pick the Plot tool/.test(await hint()), await hint());
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sleep(300);
+    const seen = await hint();
+    check("a phone's hint starts at Ground", /Ground/.test(seen) && !/pick the Plot tool/.test(seen), seen);
+    await page.locator(".phone-bar").getByRole("button", { name: "Ground" }).click();
+    await page.locator(".phone-sheet").getByRole("button", { name: "Plot" }).click();
+  },
 };
+
+/** A Hub with one valve and one sensor, that counts what it is asked. */
+function standInHub() {
+  const asked = [];
+  const streams = new Set();
+  const device = (id, more) => ({ id, name: id, model: "", brand: "demo", readings: [], state: "kept", last: [], switch: null, ...more });
+  const devices = [
+    device("v1", { switch: { kind: "valve", state: "off", minutes: 10, run_ends: null, changed: 1 } }),
+    device("s1", { readings: ["moisture"], last: [["moisture", 30, Date.now() - 60000]] }),
+  ];
+  const server = http.createServer((req, res) => {
+    const allow = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
+    if (req.method === "OPTIONS") return res.writeHead(204, allow).end();
+    const name = new URL(req.url, "http://x").pathname;
+    asked.push(name);
+    if (name === "/api/live") {
+      res.writeHead(200, { ...allow, "content-type": "text/event-stream" });
+      res.write(": hello\n\n");
+      streams.add(res);
+      return req.on("close", () => streams.delete(res));
+    }
+    const body =
+      name === "/api/devices" ? devices
+      : name === "/api/info" ? { name: "Loma Hub", version: "test", paired: true, features: ["switches"], remote: null }
+      : [];
+    res.writeHead(200, { ...allow, "content-type": "application/json" }).end(JSON.stringify(body));
+  });
+  return new Promise((r) =>
+    server.listen(0, "127.0.0.1", () =>
+      r({
+        address: `http://127.0.0.1:${server.address().port}`,
+        count: (end) => asked.filter((p) => p.endsWith(end)).length,
+        listening: () => streams.size > 0,
+        send: (event, data) => streams.forEach((s) => s.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)),
+        close: () => (server.closeAllConnections(), server.close()),
+      }),
+    ),
+  );
+}
 
 function serve() {
   const server = http.createServer((req, res) => {
