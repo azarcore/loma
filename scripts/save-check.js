@@ -1039,6 +1039,113 @@ const checks = {
     await care.context().close();
   },
 
+  /** Properties say everything they did, shortly: name, sizes first, Delete in reach. */
+  async panel(context) {
+    const arrange = ["Arrange", "Bring forward", "Bring to front", "Delete", "Duplicate", "Locked", "Name", "Send backward", "Send to back"];
+    const says = {
+      tree: [...arrange, "Height", "In this plan", "Spread"],
+      bed: [...arrange, "Area", "Edges", "Type"],
+      path: [...arrange, "Edges", "Length", "Width"],
+      stairs: [...arrange, "L-shaped", "Layer", "Rotation", "Step depth", "Steps", "Straight", "U-shaped", "Width"],
+    };
+    const page = await smallGarden(context);
+    await page.setViewportSize({ width: 1360, height: 830 });
+    await sleep(300);
+    const read = () =>
+      page.locator(".inspector").evaluate((el) =>
+        [...el.querySelectorAll("label, .stat-label, button, h3")].map((e) => (e.innerText.trim() || e.getAttribute("aria-label")).split("\n")[0]).sort(),
+      );
+    const all = async (name) => {
+      const [now, want] = [await read(), [...says[name]].sort()];
+      check(`${name}: nothing is lost`, JSON.stringify(now) === JSON.stringify(want), now);
+      const [panel, title] = [await page.locator(".inspector").boundingBox(), await page.locator(".hero").boundingBox()];
+      check(`${name}: a small picture`, title.width === 36 && title.height === 36, title);
+      const action = await page.locator(".selection-actions").boundingBox();
+      check(`${name}: Delete is last`, action.y + action.height <= panel.y + panel.height + 1);
+      return panel;
+    };
+    const kind = async () => ((await page.locator(".subtitle").count()) ? page.locator(".subtitle").innerText() : "");
+    await pick(page, 6800, 2700);
+    const panel = await all("tree");
+    const last = await page.locator(".tiles .field").last().boundingBox();
+    check("the sizes are at the top", last.y + last.height <= panel.y + 130, last);
+    check("a plant's kind", (await kind()) === "Plant · Fruit trees", await kind());
+    await sleep(500);
+    await pick(page, 1250, 3900);
+    await all("bed");
+    check("a bed called Bed says so once", (await kind()) === "");
+    await page.locator(".name-row input").fill("Herbs");
+    await page.keyboard.press("Enter");
+    await sleep(200);
+    check("a bed with a name says what it is", (await kind()) === "Bed", await kind());
+    await pick(page, 6500, 4800);
+    await all("path");
+    await page.getByRole("button", { name: "House", exact: true }).first().click();
+    await page.keyboard.press("s");
+    await page.mouse.click(700, 500);
+    await sleep(300);
+    await all("stairs");
+
+    for (const size of PHONES) {
+      const phone = await smallGarden(await onPhone(context, size));
+      await pick(phone, 1250, 3900);
+      await phone.getByRole("button", { name: "House", exact: true }).first().click();
+      await phone.locator(".phone-tools").getByRole("button", { name: "Rooms" }).click();
+      await phone.getByRole("button", { name: /^Stairs/ }).first().click();
+      await phone.mouse.click(size.width / 2, 200);
+      await phone.waitForSelector(".inspector");
+      await sleep(200);
+      const [sheet, bin] = [await phone.locator(".inspector").boundingBox(), await phone.getByRole("button", { name: "Delete" }).boundingBox()];
+      check(`Delete is in reach at ${size.width}`, bin.height >= 44 && bin.y > sheet.y && bin.y + bin.height <= sheet.y + sheet.height, [sheet, bin]);
+      for (const field of await phone.locator(".inspector .tiles input").all()) {
+        await field.focus();
+        await sleep(50);
+        const f = await field.boundingBox();
+        check("a field being typed in isn't behind it", f.y >= sheet.y && f.y + f.height <= bin.y, [f, bin]);
+      }
+      await phone.context().close();
+    }
+  },
+
+  /** On a wide screen properties have a place of their own, like Layers and Print. */
+  async docked(context) {
+    const page = await smallGarden(context);
+    const box = (name) => page.locator(name).first().boundingBox();
+    for (const [width, height, docks] of [[1280, 720, true], [1920, 1080, true], [1279, 720, false], [1024, 768, false]]) {
+      await page.keyboard.press("Escape");
+      const before = await sized(page, width, height);
+      const compass = await box(".compass-wrap");
+      await pick(page, 1250, 3900);
+      await sleep(500);
+      const [after, panel, now] = [await plot(page), await box(".inspector"), await box(".compass-wrap")];
+      const at = `at ${width}`;
+      check(`the plan stays ${at}`, still(before, after) && JSON.stringify(before.plan) === JSON.stringify(after.plan), [before, after]);
+      check(`288 px at the right ${at}`, panel.width === 288 && panel.x + 288 === after.plan.right && panel.y === after.plan.top, panel);
+      const bottom = panel.y + panel.height;
+      if (docks) {
+        check(`it is as high as the plan ${at}`, Math.abs(bottom - after.plan.bottom) < 1, [panel, after.plan]);
+        check(`the compass stands beside it ${at}`, now.x + now.width <= panel.x, [now, panel]);
+      } else {
+        check(`it ends above the compass ${at}`, bottom <= now.y, [now, panel]);
+        check(`which stays ${at}`, now.x === compass.x, [now, compass]);
+      }
+    }
+    await sized(page, 1360, 830);
+    for (const [name, card] of [["Layers", ".layers-card"], ["Garden list", ".list-card"], ["Print", ".print-card"]]) {
+      const button = page.locator(".top-bar").getByRole("button", { name, exact: true });
+      await button.click();
+      await sleep(200);
+      const [over, under, compass] = [await box(card), await box(".inspector"), await box(".compass-wrap")];
+      const covers = over.x <= under.x && over.y <= under.y && over.y + over.height >= under.y + under.height - 1;
+      check(`${name} covers the properties`, covers && compass.x + compass.width <= over.x, [over, under, compass]);
+      const top = await page.evaluate(([x, y]) => document.elementFromPoint(x, y).closest(".card").className, [under.x + 100, under.y + 30]);
+      check(`${name} is on top`, top.includes(card.slice(1)), top);
+      await button.click();
+      await sleep(200);
+      check(`properties are back after ${name}`, (await page.locator(card).count()) === 0 && (await page.locator(".inspector").isVisible()));
+    }
+  },
+
   /** A plan that is out of sight has a button that brings it back. */
   async lost(context) {
     const phone = await visit(await onPhone(context));

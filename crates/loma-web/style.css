@@ -757,6 +757,13 @@ button:disabled {
   --left-edge: 360px;
 }
 
+/* wide enough for properties to have a place of their own */
+@media (min-width: 1280px) {
+  .plan-cell:has(> .inspector) {
+    --right-edge: 288px;
+  }
+}
+
 .plan-cell:has(> .layers-card, > .print-card, > .trace-card) {
   --right-edge: 288px;
 }
@@ -810,13 +817,32 @@ button:disabled {
   z-index: 3;
 }
 
-/* the selected thing's panel ends above the compass, which so stays put */
+/* on a smaller screen the selected thing's panel ends above the compass, which
+   so stays put */
 .plan-cell > .inspector {
   bottom: auto;
   z-index: 3;
   width: 288px;
   max-height: calc(100% - 68px);
+  padding-bottom: 0;
   border-bottom: 1px solid var(--line);
+  scroll-padding: 12px 0 64px;
+}
+
+@media (min-width: 1280px) {
+  .plan-cell > .inspector {
+    bottom: 0;
+    max-height: none;
+    border-bottom: 0;
+  }
+}
+
+.plan-cell > .inspector > * {
+  margin: 0;
+}
+
+.plan-cell > .inspector > * + * {
+  margin-top: 12px;
 }
 
 .plan-cell > .picker,
@@ -1675,6 +1701,7 @@ button:disabled {
     min-height: 44px;
   }
 
+  .inspector .selection-actions button,
   .size-box input {
     height: 44px;
   }
@@ -1699,7 +1726,15 @@ button:disabled {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
-  margin: 0 0 12px;
+}
+
+/* in reach while the rest of the panel scrolls */
+.inspector > .selection-actions {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 0 12px;
+  border-top: 1px solid var(--line);
+  background: var(--card);
 }
 
 .selection-actions button {
@@ -2222,76 +2257,40 @@ line.obj.dimension {
 }
 
 /* ---------- inspector (right card) ---------- */
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-title > div:last-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* what it is, as in the tool list; a plant as it is on the plan */
 .hero {
-  height: 132px;
-  border-radius: 4px;
-  margin-bottom: 12px;
+  flex: none;
   display: grid;
   place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 4px;
+  background: var(--tile);
   overflow: hidden;
 }
 
-/* what the thing looks like on the plan */
 .hero-plant {
   background: var(--g-lawn);
 }
 
 .hero-plant .swatch {
-  width: 104px;
-  height: 104px;
+  width: 32px;
+  height: 32px;
 }
 
-.sample-lawn {
-  background: var(--g-lawn);
-}
-
-.sample-bed {
-  background: radial-gradient(circle at 20% 30%, var(--g-soil-dot) 0 1px, transparent 1.5px) 0 0 / 31px 27px,
-    radial-gradient(circle at 70% 60%, var(--g-soil-dot) 0 1px, transparent 1.5px) 0 0 / 37px 33px, var(--g-soil);
-}
-
-.sample-paving {
-  background: repeating-linear-gradient(0deg, transparent 0 43px, var(--g-joint) 43px 44px),
-    repeating-linear-gradient(90deg, transparent 0 65px, var(--g-joint) 65px 66px), var(--g-paving);
-}
-
-.sample-gravel {
-  background: radial-gradient(circle, var(--g-gravel-dot) 0 1.5px, transparent 2px) 0 0 / 19px 17px,
-    radial-gradient(circle, var(--g-gravel-dot) 0 1.5px, transparent 2px) 7px 6px / 23px 21px, var(--g-gravel);
-}
-
-.sample-water {
-  background: var(--g-water);
-  box-shadow: inset 0 0 0 9px var(--g-water), inset 0 0 0 10px var(--g-water-line);
-}
-
-.sample-structure {
-  background: repeating-linear-gradient(0deg, transparent 0 21px, var(--g-joint) 21px 22px), var(--g-shed);
-}
-
-.sample-path {
-  background: linear-gradient(var(--g-path), var(--g-path)) center / 100% 44% no-repeat, var(--g-lawn);
-}
-
-.sample-hedge {
-  background: linear-gradient(var(--p-shrub), var(--p-shrub)) center / 100% 40% no-repeat, var(--g-lawn);
-}
-
-.sample-fence {
-  background: repeating-linear-gradient(90deg, var(--plan-ink) 0 6px, transparent 6px 44px) center / 100% 6px no-repeat,
-    linear-gradient(var(--plan-ink), var(--plan-ink)) center / 100% 1px no-repeat, var(--g-lawn);
-}
-
-.sample-wall {
-  background: linear-gradient(var(--sample-wall), var(--sample-wall)) center / 100% 22% no-repeat, var(--g-lawn);
-  --sample-wall: color-mix(in srgb, var(--house-ink) 60%, var(--plot));
-}
-
-.sample-plot,
-.sample-area,
-.sample-label,
-.sample-dimension {
-  background: var(--tile);
+.hero-sensor {
+  background: radial-gradient(circle, var(--accent) 0 7px, transparent 8px), var(--tile);
 }
 
 .name-row .field {
@@ -2305,11 +2304,10 @@ line.obj.dimension {
 .name-row input[type="text"] {
   width: 100%;
   font: 650 15px var(--font);
-  padding: 4px 6px;
-  margin: 0 -2px;
+  padding: 1px 4px;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: 4px;
   color: var(--text);
 }
 
@@ -2318,7 +2316,7 @@ line.obj.dimension {
 }
 
 .subtitle {
-  margin: 0 4px 12px;
+  margin: 0 5px;
   color: var(--muted);
   font-size: 13px;
 }
@@ -4025,26 +4023,6 @@ svg.plan-key {
   stroke-width: 1px;
 }
 
-.sample-house-wall {
-  background: var(--house-ink);
-}
-
-.sample-room {
-  background: repeating-linear-gradient(90deg, #e2cba8 0 38px, #d3b993 38px 40px);
-}
-
-.sample-opening {
-  background: linear-gradient(#3a3c38, #3a3c38) center / 100% 30% no-repeat, var(--tile);
-}
-
-.sample-furniture {
-  background: #faf8f2;
-}
-
-.sample-stairs {
-  background: repeating-linear-gradient(90deg, #faf8f2 0 26px, #60625c 26px 27px);
-}
-
 .stairs-shape {
   display: grid;
   gap: 8px;
@@ -4355,10 +4333,6 @@ ul.devices {
   fill: none;
   stroke: var(--accent);
   stroke-width: 2px;
-}
-
-.sample-sensor {
-  background: radial-gradient(circle, var(--accent) 0 10px, transparent 11px), var(--tile);
 }
 
 /* switches: valves, plugs and lights */
@@ -4981,10 +4955,6 @@ ul.devices {
     left: 8px;
     transform: none;
     max-width: calc(100% - 84px);
-  }
-
-  .hero {
-    height: 80px;
   }
 
   /* the compass, and its box as a sheet of its own */

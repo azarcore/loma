@@ -3,8 +3,8 @@
 use leptos::prelude::*;
 use loma_core::geometry::SegmentKind;
 use loma_core::model::{
-    AreaType, Document, DoorStyle, FloorFinish, Object, ObjectId, ObjectKind, OpeningKind,
-    StairStyle, TurnSide,
+    AreaType, Document, DoorStyle, FloorFinish, LinearKind, Object, ObjectId, ObjectKind,
+    OpeningKind, StairStyle, TurnSide,
 };
 use loma_core::units::UnitSystem;
 use loma_editor::inspector::{
@@ -13,13 +13,13 @@ use loma_editor::inspector::{
     room_open, with_door_style, with_floor,
 };
 use loma_editor::layers::{Align, ZOrder};
-use loma_editor::render::style_class;
 use loma_editor::stairs::{Facts, facts};
 use loma_editor::state::EditorState;
 use loma_editor::strings::{EN, category_label, door_style_label, floor_label, kind_label};
+use loma_editor::tool_list::ToolId;
 
 use crate::app::now;
-use crate::icons::{Icon, icon};
+use crate::icons::{Icon, icon, tool_icon};
 use crate::plan_art::plant_swatch;
 
 fn field_label(f: Field) -> &'static str {
@@ -436,7 +436,41 @@ fn Arrange(count: usize) -> impl IntoView {
     }
 }
 
-/// Big illustration at the top of the card: the plant symbol, or a sample of the material.
+/// The tool that draws this kind of thing; its picture stands for it.
+fn drawn_with(kind: &ObjectKind) -> Option<ToolId> {
+    Some(match kind {
+        ObjectKind::PlotBoundary { .. } => ToolId::Plot,
+        ObjectKind::Area { area_type, .. } => match area_type {
+            AreaType::Bed => ToolId::Bed,
+            AreaType::Lawn => ToolId::Lawn,
+            AreaType::Paving => ToolId::Paving,
+            AreaType::Gravel => ToolId::Gravel,
+            AreaType::Water => ToolId::Water,
+            AreaType::Other => return None,
+        },
+        ObjectKind::Path { .. } => ToolId::Path,
+        ObjectKind::Linear { kind, .. } => match kind {
+            LinearKind::Fence => ToolId::Fence,
+            LinearKind::Wall => ToolId::Wall,
+            LinearKind::Hedge => ToolId::Hedge,
+        },
+        ObjectKind::Structure { .. } => ToolId::Structure,
+        ObjectKind::Plant { .. } => ToolId::Plant,
+        ObjectKind::Label { .. } => ToolId::Text,
+        ObjectKind::Dimension { .. } => ToolId::Dimension,
+        ObjectKind::Wall { .. } => ToolId::HouseWall,
+        ObjectKind::Opening { kind, .. } => match kind {
+            OpeningKind::Door { .. } => ToolId::Door,
+            OpeningKind::Window { .. } => ToolId::Window,
+        },
+        ObjectKind::Room { .. } => ToolId::Room,
+        ObjectKind::Furniture { .. } => ToolId::Furniture,
+        ObjectKind::Stairs { .. } => ToolId::Stairs,
+        ObjectKind::Sensor { .. } => return None,
+    })
+}
+
+/// Small picture beside the name: the plant itself, or what it is drawn with.
 fn hero(object: &Object) -> AnyView {
     match &object.kind {
         ObjectKind::Plant {
@@ -449,10 +483,8 @@ fn hero(object: &Object) -> AnyView {
             view! { <div class="hero hero-plant">{plant_swatch(*symbol, *category, flower)}</div> }
                 .into_any()
         }
-        kind => {
-            let class = format!("hero hero-sample sample-{}", style_class(kind));
-            view! { <div class=class></div> }.into_any()
-        }
+        ObjectKind::Sensor { .. } => view! { <div class="hero hero-sensor"></div> }.into_any(),
+        kind => view! { <div class="hero">{drawn_with(kind).map(tool_icon)}</div> }.into_any(),
     }
 }
 
@@ -493,6 +525,8 @@ fn ObjectPanel(object: Object, units: UnitSystem, about: About) -> impl IntoView
         .iter()
         .find(|f| **f == Field::Name)
         .map(|f| view! { <FieldInput object=object.clone() field=*f units=units hint=None /> });
+    // a thing still called after its kind says so once
+    let subtitle = (name_field.is_none() || object.name != subtitle).then_some(subtitle);
     let tiles = fields
         .into_iter()
         .filter(|f| *f != Field::Name)
@@ -559,14 +593,19 @@ fn ObjectPanel(object: Object, units: UnitSystem, about: About) -> impl IntoView
     let locked = object.locked;
     let obj = object.clone();
     view! {
-        {hero(&object)}
-        <div class="name-row">{name_field}</div>
-        <p class="subtitle">{subtitle}</p>
-        <SelectionActions />
+        <header class="panel-title">
+            {hero(&object)}
+            <div>
+                <div class="name-row">{name_field}</div>
+                {subtitle.map(|t| view! { <p class="subtitle">{t}</p> })}
+            </div>
+        </header>
         <div class="tiles">{tiles}{stats}{area_select}</div>
         {house}
         {stairs}
         {steep}
+        {edges}
+        <Arrange count=1 />
         <label class="lock">
             <input type="checkbox" checked=locked on:change=move |e| {
                 let mut after = obj.clone();
@@ -575,8 +614,7 @@ fn ObjectPanel(object: Object, units: UnitSystem, about: About) -> impl IntoView
             } />
             {EN.field_locked}
         </label>
-        {edges}
-        <Arrange count=1 />
+        <SelectionActions />
     }
 }
 
@@ -701,9 +739,9 @@ pub fn Inspector() -> impl IntoView {
         (n, _) => Some(view! {
             <aside class="card inspector small">
                 <p class="multi-count">{format!("{n} {}", EN.n_selected)}</p>
-                <SelectionActions />
                 <SharedWalls />
                 <Arrange count=n />
+                <SelectionActions />
             </aside>
         }.into_any()),
     }
