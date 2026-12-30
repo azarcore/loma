@@ -208,7 +208,7 @@ button:disabled {
   gap: 3px;
   padding: 8px 10px;
   border-radius: 4px;
-  background: var(--tile);
+  box-shadow: inset 0 0 0 1px var(--field);
 }
 
 .design-title label {
@@ -2297,7 +2297,7 @@ line.obj.dimension {
 }
 
 .name-row input[type="text"]:hover {
-  border-color: var(--line);
+  border-color: var(--field);
 }
 
 .subtitle {
@@ -2320,7 +2320,12 @@ line.obj.dimension {
   margin: 0;
   padding: 8px 10px;
   border-radius: 4px;
-  background: var(--tile);
+}
+
+/* what can be typed in or chosen has an edge */
+.tiles .field {
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--field);
 }
 
 .tiles .field.wide {
@@ -2353,6 +2358,10 @@ line.obj.dimension {
 .tiles .field:focus-within,
 .name-row .field:focus-within input {
   box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.tiles .field:has(.invalid) {
+  box-shadow: inset 0 0 0 1.5px var(--error);
 }
 
 .stat-value {
@@ -2475,13 +2484,15 @@ line.obj.dimension {
   padding: 6px 8px;
   border-radius: 4px;
   border: 0;
-  background: var(--tile);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--field);
   color: var(--text);
   font: 600 13px var(--font);
   font-variant-numeric: tabular-nums;
 }
 
 .edge-static {
+  box-shadow: none;
   color: var(--muted);
 }
 
@@ -2496,6 +2507,7 @@ line.obj.dimension {
 }
 
 .edge-cell input.invalid {
+  box-shadow: inset 0 0 0 1px var(--error);
   color: var(--error);
 }
 

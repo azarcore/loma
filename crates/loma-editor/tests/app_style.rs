@@ -230,6 +230,15 @@ fn rule(css: &str, selector: &str) -> Option<String> {
 }
 
 #[test]
+fn only_what_can_be_changed_is_boxed() {
+    let css = screen_rules();
+    let field = rule(&css, ".tiles .field").expect("a rule for a box");
+    assert!(field.contains("var(--field)"), "{field}");
+    let stat = rule(&css, ".stat").expect("a rule for a value to read");
+    assert!(!stat.contains("background"), "{stat}");
+}
+
+#[test]
 fn a_copy_of_the_plan_keeps_the_size_written_on_it() {
     let css = screen_rules();
     let sets = |body: &str, name: &str| {

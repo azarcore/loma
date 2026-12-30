@@ -788,6 +788,68 @@ const checks = {
     check("Not saved, in a red for green", colour === "rgb(255, 180, 169)", colour);
   },
 
+  /** What can be typed in or chosen has an edge; what can only be read has none. */
+  async boxes(context) {
+    const page = await smallGarden(context);
+    const edge = "rgb(125, 135, 124)";
+    const look = (el) => el.evaluate((e) => ((e = getComputedStyle(e)), { shadow: e.boxShadow, fill: e.backgroundColor }));
+    const outlined = async (what, el, colour = edge) => {
+      const { shadow } = await look(el.first());
+      check(`${what} has an edge`, shadow.startsWith(colour) && /inset/.test(shadow), shadow);
+    };
+    const box = (name) => page.locator(".inspector .field", { hasText: name });
+    await pick(page, 6800, 2700);
+    await outlined("Spread", box("Spread"));
+    await outlined("Height", box("Height"));
+    const read = await look(page.locator(".inspector .stat").first());
+    check("In this plan has none", read.shadow === "none" && read.fill === "rgba(0, 0, 0, 0)", read);
+
+    // what can't be used looks wrong
+    const spread = box("Spread").locator("input");
+    await spread.fill("abc");
+    await spread.press("Enter");
+    check("and says why", (await box("Spread").locator(".error").innerText()).length > 0);
+    await outlined("a wrong size", box("Spread"), "rgb(179, 38, 30)");
+    await spread.press("Escape");
+    await spread.evaluate((e) => e.blur());
+    await outlined("Spread again", box("Spread"));
+
+    // a locked tree still takes a size, and looks like it
+    await page.locator(".inspector .lock input").check();
+    await sleep(200);
+    await box("Spread").locator("input").fill("5");
+    await box("Spread").locator("input").press("Enter");
+    await until("the new size", async () => /^5(\.0+)? m$/.test(await box("Spread").locator("input").inputValue()));
+    await page.locator(".inspector .lock input").focus();
+    await outlined("a locked tree's Spread", box("Spread"));
+
+    // a bed's sides
+    await page.keyboard.press("Escape");
+    await pick(page, 1250, 3900);
+    await outlined("a side's length", page.locator(".edge-cell input"));
+    await page.keyboard.press("Escape");
+    await pick(page, 3800, 2700);
+    const still = await look(page.locator(".edge-static").first());
+    check("a side that can't be set has none", still.shadow === "none", still);
+
+    await panel(page);
+    await outlined("the design's name", page.locator(".design-title"));
+    await page.locator(".design-btn").click();
+
+    // the house: a ceiling, and a room's floor
+    await page.locator(".top-bar").getByRole("button", { name: "House", exact: true }).click();
+    await page.locator(".floor-btn").click();
+    await page.getByRole("button", { name: /^Add a floor/ }).click();
+    await page.locator(".floor-btn").click();
+    for (const id of ["floor-name", "floor-ceiling"]) await outlined(id, page.locator(".floor-fields .field", { has: page.locator(`#${id}`) }));
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("r");
+    for (const [x, y] of [[720, 640], [900, 640], [900, 730], [720, 730]]) await page.mouse.click(x, y);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#field-floor");
+    await outlined("a room's floor", page.locator(".inspector .field", { has: page.locator("#field-floor") }));
+  },
+
   /** Turning a phone or resizing the window never loses the plan; a panel or keyboard never moves it. */
   async turning(context) {
     const phone = await smallGarden(await onPhone(context));
