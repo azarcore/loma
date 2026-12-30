@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 
 use crate::pairing::{CODE_LIFE_MS, key_hash, new_code, new_key};
@@ -312,7 +312,7 @@ CREATE TABLE IF NOT EXISTS switch_events (
     device TEXT NOT NULL, at INTEGER NOT NULL, is_on INTEGER NOT NULL, who TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS switch_events_by_time ON switch_events (device, at);
 CREATE TABLE IF NOT EXISTS rules (
-    id INTEGER PRIMARY KEY, body TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
+    id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
     paused_reason TEXT);
 CREATE TABLE IF NOT EXISTS rule_state (
     rule INTEGER PRIMARY KEY, last_fired INTEGER, strikes INTEGER NOT NULL DEFAULT 0,
@@ -321,8 +321,56 @@ CREATE TABLE IF NOT EXISTS rule_events (
     rule INTEGER NOT NULL, at INTEGER NOT NULL, outcome TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS rule_events_by_time ON rule_events (rule, at);
 CREATE TABLE IF NOT EXISTS keys (
-    id INTEGER PRIMARY KEY, hash BLOB NOT NULL UNIQUE, label TEXT NOT NULL, created INTEGER NOT NULL);
+    id INTEGER PRIMARY KEY AUTOINCREMENT, hash BLOB NOT NULL UNIQUE, label TEXT NOT NULL, created INTEGER NOT NULL);
 ";
+
+/// Hub 0.3.0 and older gave a removed pairing's or automation's number to the
+/// next one, which then took over its history. Rebuild those two tables so
+/// numbers are never used twice, starting past every number in the history.
+fn retire_numbers(c: &mut Connection) -> rusqlite::Result<()> {
+    let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    for (table, used) in [
+        (
+            "keys",
+            "SELECT MAX(CAST(substr(who, 5) AS INTEGER)) FROM switch_events WHERE who LIKE 'key:%'",
+        ),
+        (
+            "rules",
+            "SELECT MAX(n) FROM (SELECT MAX(rule) AS n FROM rule_events
+             UNION ALL SELECT MAX(rule) FROM rule_state)",
+        ),
+    ] {
+        let made: String = tx.query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            [table],
+            |r| r.get(0),
+        )?;
+        if made.contains("AUTOINCREMENT") {
+            continue;
+        }
+        tx.execute_batch(&format!("ALTER TABLE {table} RENAME TO old_{table};"))?;
+        tx.execute_batch(SCHEMA)?;
+        let columns = match table {
+            "keys" => "id, hash, label, created",
+            _ => "id, body, paused, paused_reason",
+        };
+        tx.execute_batch(&format!(
+            "INSERT INTO {table} ({columns}) SELECT {columns} FROM old_{table};
+             DROP TABLE old_{table};"
+        ))?;
+        let highest: i64 = tx.query_row(
+            &format!("SELECT MAX(IFNULL((SELECT MAX(id) FROM {table}), 0), IFNULL(({used}), 0))"),
+            [],
+            |r| r.get(0),
+        )?;
+        tx.execute("DELETE FROM sqlite_sequence WHERE name = ?1", [table])?;
+        tx.execute(
+            "INSERT INTO sqlite_sequence (name, seq) VALUES (?1, ?2)",
+            params![table, highest],
+        )?;
+    }
+    tx.commit()
+}
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
@@ -333,9 +381,10 @@ impl Store {
         Store::with(Connection::open_in_memory()?)
     }
 
-    fn with(c: Connection) -> Result<Store> {
+    fn with(mut c: Connection) -> Result<Store> {
         c.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")?;
         c.execute_batch(SCHEMA)?;
+        retire_numbers(&mut c)?;
         Ok(Store { db: Mutex::new(c) })
     }
 

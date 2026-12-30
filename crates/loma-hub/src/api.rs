@@ -14,6 +14,7 @@ use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
+use tokio::sync::broadcast::error::RecvError;
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::mqtt::{Live, LiveEvent};
@@ -518,10 +519,11 @@ async fn live(
     headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
+    // listen first, so a removal right after the check isn't missed
+    let rx = s.live.subscribe();
     let Some(id) = key_id(&s, &headers, q.get("key").map(String::as_str)) else {
         return unauthorized();
     };
-    let rx = s.live.subscribe();
     let store = s.store.clone();
     let stream = futures::stream::unfold((rx, store), move |(mut rx, store)| async move {
         loop {
@@ -563,17 +565,13 @@ async fn live(
                     let e = Event::default().event("no_answer").data(data.to_string());
                     return Some((Ok::<_, Infallible>(e), (rx, store)));
                 }
-                Ok(LiveEvent::KeysChanged) => {
-                    let still = store
-                        .keys()
-                        .map(|k| k.iter().any(|k| k.0 == id))
-                        .unwrap_or(false);
-                    if !still {
+                // when it fell behind, a removal may be among what it missed
+                Ok(LiveEvent::KeysChanged) | Err(RecvError::Lagged(_)) => {
+                    if !matches!(store.key_label(id), Ok(Some(_))) {
                         return None;
                     }
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(_) => return None,
+                Err(RecvError::Closed) => return None,
             }
         }
     });
