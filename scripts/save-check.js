@@ -509,27 +509,41 @@ const checks = {
       }));
       await drop(page, JSON.stringify(file));
       await until("the live stream", () => hub.listening());
-      for (const [device, news, path] of [
-        ["v1", () => hub.send("switch", { device: "v1", state: "on", run_ends: Date.now() + 60000 + hub.count("") }), "/v1/switch-history"],
-        ["s1", () => hub.send("reading", { device: "s1", kind: "moisture", value: 40, at: Date.now() }), "/s1/history"],
-      ]) {
+      const open = async (device) => {
         const [x, y] = await page.evaluate((x) => {
           const m = document.querySelector("svg.plan .plan-content").getScreenCTM();
           return [m.a * x + m.e, m.d * 2000 + m.f];
         }, at[device]);
         await page.mouse.click(x, y);
+      };
+      /** After news it asks again; without news it doesn't. */
+      const follows = async (device, path, news) => {
         await until(`${device}'s first history`, () => hub.count(path) > 0);
         await sleep(300);
         for (let i = 0; i < 2; i++) {
           const before = hub.count(path);
           news();
-          await until(`${device}'s history again after news`, () => hub.count(path) > before, 2000);
+          await until(`${device}'s history again after news`, () => hub.count(path) > before, 5000);
           await sleep(300);
         }
         const before = hub.count(path);
-        await sleep(700);
+        await sleep(3500);
         check(`${device}: no news, no more requests`, hub.count(path) === before, [before, hub.count(path)]);
-      }
+      };
+      const reading = () => hub.send("reading", { device: "s1", kind: "moisture", value: 40, at: Date.now() });
+      await open("v1");
+      await follows("v1", "/v1/switch-history", () => hub.send("switch", { device: "v1", state: "on", run_ends: Date.now() + 60000 }));
+      // readings that come faster than the Hub's answers: still drawn, and not asked for each time
+      const often = setInterval(reading, 100);
+      hub.slow = 400;
+      await open("s1");
+      await until("the chart, with news pouring in", async () => (await page.locator(".sensor-chart path").count()) > 0, 4000);
+      await sleep(2000);
+      check("few requests", hub.count("/s1/history") <= 3, hub.count("/s1/history"));
+      clearInterval(often);
+      hub.slow = 0;
+      await sleep(4000); // the last of that news is asked for
+      await follows("s1", "/s1/history", reading);
     } finally {
       hub.close();
     }
@@ -572,18 +586,22 @@ function standInHub() {
     const body =
       name === "/api/devices" ? devices
       : name === "/api/info" ? { name: "Loma Hub", version: "test", paired: true, features: ["switches"], remote: null }
+      : name.endsWith("/history") ? [[Date.now() - 7200000, 30], [Date.now() - 3600000, 35]]
       : [];
-    res.writeHead(200, { ...allow, "content-type": "application/json" }).end(JSON.stringify(body));
+    const answer = () => res.writeHead(200, { ...allow, "content-type": "application/json" }).end(JSON.stringify(body));
+    if (name.endsWith("/history")) setTimeout(answer, hub.slow);
+    else answer();
   });
+  const hub = { slow: 0 };
   return new Promise((r) =>
     server.listen(0, "127.0.0.1", () =>
-      r({
+      r(Object.assign(hub, {
         address: `http://127.0.0.1:${server.address().port}`,
         count: (end) => asked.filter((p) => p.endsWith(end)).length,
         listening: () => streams.size > 0,
         send: (event, data) => streams.forEach((s) => s.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)),
         close: () => (server.closeAllConnections(), server.close()),
-      }),
+      })),
     ),
   );
 }

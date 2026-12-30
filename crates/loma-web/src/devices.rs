@@ -282,6 +282,9 @@ pub fn DevicesCard() -> impl IntoView {
     }
 }
 
+/// The least time between two requests for the same chart.
+const CHART_REST_MS: i32 = 3_000;
+
 /// Hours shown in the chart.
 #[derive(Clone, Copy, PartialEq)]
 enum Span {
@@ -332,46 +335,71 @@ pub fn SensorPanel(object: loma_core::model::Object) -> impl IntoView {
     let span = RwSignal::new(Span::Day);
     // (reading, points) for the chart
     let series = RwSignal::new(Vec::<(String, Vec<(i64, f64)>)>::new());
+    // which request may draw; one at a time, and what came in meanwhile
     let chart_asked = StoredValue::new(0u64);
+    let chart_busy = StoredValue::new(false);
+    let chart_again = StoredValue::new(false);
     let last_seen = Memo::new(move |_| dev.with(|d| d.as_ref().and_then(DeviceView::last_at)));
     {
         let device = device.clone();
-        Effect::new(move |_| {
+        Effect::new(move |before: Option<Span>| {
             let span = span.get();
             // read, not only tracked: a memo nobody reads never updates
             let _ = last_seen.get();
-            let kinds: Vec<String> = dev.with_untracked(|d| {
-                d.as_ref()
-                    .map(|d| {
-                        d.readings
-                            .iter()
-                            .filter(|k| *k != "battery")
-                            .cloned()
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            });
+            // Readings can come faster than answers: the request under way
+            // finishes and is drawn, then one more asks for what's new.
+            if before == Some(span) && chart_busy.get_value() {
+                chart_again.set_value(true);
+                return span;
+            }
             let device = device.clone();
             let n = chart_asked.get_value() + 1;
             chart_asked.set_value(n);
+            chart_busy.set_value(true);
             leptos::task::spawn_local(async move {
-                let to = now_ms();
-                let from = to
-                    - if span == Span::Day {
-                        86_400_000
-                    } else {
-                        7 * 86_400_000
-                    };
-                let mut out = Vec::new();
-                for k in kinds {
-                    let pts = hub.history(&device, &k, from, to).await;
-                    out.push((k, pts));
-                }
-                // only the newest request's reply is drawn
-                if chart_asked.try_get_value() == Some(n) {
+                loop {
+                    chart_again.try_update_value(|a| *a = false);
+                    let kinds: Vec<String> = dev
+                        .try_with_untracked(|d| {
+                            d.as_ref()
+                                .map(|d| {
+                                    let shown = d.readings.iter().filter(|k| *k != "battery");
+                                    shown.cloned().collect()
+                                })
+                                .unwrap_or_default()
+                        })
+                        .unwrap_or_default();
+                    let nothing = kinds.is_empty();
+                    let to = now_ms();
+                    let from = to
+                        - if span == Span::Day {
+                            86_400_000
+                        } else {
+                            7 * 86_400_000
+                        };
+                    let mut out = Vec::new();
+                    for k in kinds {
+                        let pts = hub.history(&device, &k, from, to).await;
+                        out.push((k, pts));
+                    }
+                    // another span was chosen, or the panel is gone
+                    if chart_asked.try_get_value() != Some(n) {
+                        return;
+                    }
                     series.set(out);
+                    if !nothing {
+                        crate::sunmap::sleep(CHART_REST_MS).await;
+                    }
+                    if chart_asked.try_get_value() != Some(n) {
+                        return;
+                    }
+                    if chart_again.try_get_value() != Some(true) {
+                        chart_busy.set_value(false);
+                        return;
+                    }
                 }
             });
+            span
         });
     }
     let shows = {
