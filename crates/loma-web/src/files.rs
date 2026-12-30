@@ -67,10 +67,11 @@ pub fn download(file_name: &str, mime: &str, content: Download) {
     }
 }
 
-/// Ask the person to choose a file; resolves to its text, or `None` if cancelled.
-pub async fn pick_file(accept: &str) -> Option<String> {
-    let doc = document()?;
-    let input: HtmlInputElement = doc.create_element("input").ok()?.unchecked_into();
+/// Ask the person to choose a file; resolves to its text (None if they chose
+/// none), or an error if it couldn't be read.
+pub async fn pick_file(accept: &str) -> Result<Option<String>, JsValue> {
+    let doc = document().ok_or(JsValue::NULL)?;
+    let input: HtmlInputElement = doc.create_element("input")?.unchecked_into();
     input.set_type("file");
     input.set_accept(accept);
     let chosen = Promise::new(&mut |resolve, _reject| {
@@ -79,7 +80,7 @@ pub async fn pick_file(accept: &str) -> Option<String> {
             let file = target.files().and_then(|f| f.get(0));
             match file {
                 Some(f) => {
-                    let _ = resolve.call1(&JsValue::NULL, &f.text());
+                    let _ = resolve.call1(&JsValue::NULL, &f);
                 }
                 None => {
                     let _ = resolve.call1(&JsValue::NULL, &JsValue::NULL);
@@ -89,14 +90,12 @@ pub async fn pick_file(accept: &str) -> Option<String> {
         input.set_onchange(Some(on_change.unchecked_ref()));
     });
     input.click();
-    let text_promise = JsFuture::from(chosen).await.ok()?;
-    if text_promise.is_null() {
-        return None;
+    let file = JsFuture::from(chosen).await?;
+    if file.is_null() {
+        return Ok(None);
     }
-    let text = JsFuture::from(text_promise.dyn_into::<Promise>().ok()?)
-        .await
-        .ok()?;
-    text.as_string()
+    let text = JsFuture::from(file.dyn_into::<Blob>()?.text()).await?;
+    Ok(text.as_string())
 }
 
 /// All CSS rules the page can read (cross-origin sheets such as web fonts are skipped).

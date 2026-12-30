@@ -414,6 +414,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p loma-web --target wasm32-unknown-unknown -- -D warnings
 ```
 
+If you touch saving, opening or importing, also run the browser checks (they need [Playwright](https://playwright.dev)
+and use an empty profile of their own):
+
+```bash
+cd crates/loma-web && trunk build --release && cd ../..
+node scripts/save-check.js
+```
+
 New behaviour should come with a test in the crate that owns it — usually `loma-core` or `loma-editor`, where the
 logic lives. All user-facing text is in `crates/loma-editor/src/strings.rs`.
 

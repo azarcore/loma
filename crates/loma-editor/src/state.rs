@@ -371,6 +371,13 @@ impl EditorState {
         self.fit_to_content();
     }
 
+    /// Go on working on a copy of the open design, named after it. What is
+    /// selected, half drawn or in the history stays as it is.
+    pub fn become_copy(&mut self, id: uuid::Uuid) {
+        let name = format!("{}{}", self.doc().name, crate::strings::EN.copy_suffix);
+        self.editor.become_copy(id, name);
+    }
+
     pub fn undo(&mut self, now_ms: i64) -> bool {
         // "Undo brings it back" is said and done
         self.notice = None;
@@ -1728,6 +1735,21 @@ mod tests {
         }));
         click(&mut s, Point::new(0., 0.), NO);
         assert!(s.is_busy());
+    }
+
+    #[test]
+    fn a_copy_keeps_the_work_and_the_history() {
+        let mut s = EditorState::new(Document::new("Back", 0), 1000.0, 700.0);
+        s.rename("Front", 1);
+        let (old, changes) = (s.doc().id, s.change_count());
+        let id = uuid::Uuid::new_v4();
+        s.become_copy(id);
+        assert_ne!(s.doc().id, old);
+        assert_eq!(s.doc().id, id);
+        assert_eq!(s.doc().name, "Front (copy)");
+        assert_eq!(s.change_count(), changes);
+        assert!(s.undo(2));
+        assert_eq!(s.doc().id, id);
     }
 
     #[test]
