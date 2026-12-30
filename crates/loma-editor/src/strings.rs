@@ -137,6 +137,8 @@ pub struct Strings {
     pub widen_tools: &'static str,
     pub hide_tools: &'static str,
     pub show_tools: &'static str,
+    /// The button that brings a plan back that is off the screen.
+    pub show_plan: &'static str,
     pub names_short: &'static str,
     pub grid_short: &'static str,
     pub objects_short: &'static str,
@@ -855,6 +857,7 @@ pub static EN: Strings = Strings {
     widen_tools: "Show tool names",
     hide_tools: "Hide tools",
     show_tools: "Show tools",
+    show_plan: "Show the plan",
     names_short: "Names",
     grid_short: "Grid",
     objects_short: "Objects",

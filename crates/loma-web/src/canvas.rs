@@ -1,11 +1,13 @@
 //! The SVG plan view: events, viewport, and the overlays (scale bar, readout).
 
+use kurbo::{Rect, Vec2};
 use leptos::ev;
 use leptos::prelude::*;
 use loma_core::geometry::Point;
 use loma_core::units::format_length;
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::tools::{Input, Modifiers, ToolKind};
+use loma_editor::viewport::free_area;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -27,6 +29,86 @@ fn commit_focused_field() {
     };
     if matches!(el.tag_name().as_str(), "INPUT" | "SELECT" | "TEXTAREA") {
         let _ = el.blur();
+    }
+}
+
+/// The panels that cover part of the plan. The compass, the reminder and the
+/// sun map are small enough to look past.
+const PANELS: &str = ".plan-cell > .card:not(.compass-wrap, .due-banner, .sun-map-card)";
+
+/// The part of the plan's canvas `svg` that no panel covers, px from its corner.
+fn free_part(svg: &web_sys::Element) -> Rect {
+    let canvas = svg.get_bounding_client_rect();
+    let local = |r: web_sys::DomRect| {
+        Rect::new(r.left(), r.top(), r.right(), r.bottom()) - Vec2::new(canvas.left(), canvas.top())
+    };
+    let panels: Vec<Rect> = document()
+        .query_selector_all(PANELS)
+        .map(|found| {
+            (0..found.length())
+                .filter_map(|i| found.get(i)?.dyn_into::<web_sys::Element>().ok())
+                .map(|el| local(el.get_bounding_client_rect()))
+                .collect()
+        })
+        .unwrap_or_default();
+    free_area(local(svg.get_bounding_client_rect()), &panels)
+}
+
+/// Show the whole plan, beside or above the panels that are open.
+pub fn fit_plan(state: RwSignal<EditorState>) {
+    let svg = document().query_selector("svg.plan").ok().flatten();
+    state.update(|s| match &svg {
+        Some(svg) => s.fit_in(free_part(svg)),
+        None => s.fit_to_content(),
+    });
+}
+
+/// Whether a field is being typed in on a touch screen, whose keyboard may
+/// then take part of the window.
+fn typing_by_touch() -> bool {
+    let touch = window()
+        .match_media("(pointer: coarse)")
+        .ok()
+        .flatten()
+        .is_some_and(|m| m.matches());
+    touch
+        && document()
+            .active_element()
+            .is_some_and(|el| matches!(el.tag_name().as_str(), "INPUT" | "TEXTAREA"))
+}
+
+/// The window's size at the last look, to tell a new window size from a panel
+/// opening or a touch keyboard coming and going.
+#[derive(Clone, Copy, Default)]
+struct Window {
+    size: Option<(f64, f64)>,
+    /// How high the window was before a keyboard took part of it.
+    without_keyboard: Option<f64>,
+}
+
+impl Window {
+    /// Take in the window's size now. True when the window itself changed.
+    fn changed(&mut self, width: f64, height: f64, typing: bool) -> bool {
+        let Some((old_width, old_height)) = self.size.replace((width, height)) else {
+            return false;
+        };
+        if (width, height) == (old_width, old_height) {
+            return false;
+        }
+        if width != old_width {
+            self.without_keyboard = None;
+            return true;
+        }
+        if typing && height < old_height {
+            self.without_keyboard.get_or_insert(old_height);
+        }
+        let Some(full) = self.without_keyboard else {
+            return true;
+        };
+        if height >= full {
+            self.without_keyboard = None;
+        }
+        false
     }
 }
 
@@ -487,6 +569,20 @@ fn handles_view(s: &EditorState) -> impl IntoView + use<> {
     Some(view! { <g class="handles">{views}</g> })
 }
 
+/// The way back when none of the plan is on the screen.
+#[component]
+pub fn ShowPlan() -> impl IntoView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    let lost = Memo::new(move |_| state.with(|s| !s.plan_in_sight()));
+    view! {
+        <Show when=move || lost.get()>
+            <button class="show-plan" on:click=move |_| fit_plan(state)>
+                {loma_editor::strings::EN.show_plan}
+            </button>
+        </Show>
+    }
+}
+
 #[component]
 pub fn Canvas() -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
@@ -504,15 +600,29 @@ pub fn Canvas() -> impl IntoView {
     // the plant picker opening, ...).
     // Page position of the canvas's top-left corner at the last measurement.
     let last_origin = StoredValue::new(None::<Point>);
+    let last_window = StoredValue::new(Window::default());
     let measure = move || {
         let Some(el) = svg_ref.get_untracked() else {
             return;
         };
         let r = el.get_bounding_client_rect();
         let origin = Point::new(r.left(), r.top());
+        let px = |v: Result<wasm_bindgen::JsValue, _>| v.ok().and_then(|v| v.as_f64());
+        let resized = match (px(window().inner_width()), px(window().inner_height())) {
+            (Some(w), Some(h)) => {
+                let mut last = last_window.get_value();
+                let resized = last.changed(w, h, typing_by_touch());
+                last_window.set_value(last);
+                resized
+            }
+            _ => false,
+        };
         let changed = state
             .with_untracked(|s| s.viewport.width != r.width() || s.viewport.height != r.height());
-        if changed {
+        if changed && resized {
+            let free = free_part(&el);
+            state.update(|s| s.window_resized(r.width(), r.height(), free));
+        } else if changed {
             state.update(|s| {
                 // Keep the drawing still on the page while the canvas moves/resizes.
                 let old = last_origin.get_value().unwrap_or(origin);
@@ -837,5 +947,29 @@ pub fn Canvas() -> impl IntoView {
             </g>
         </svg>
         <Compass />
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Window;
+
+    #[test]
+    fn tells_a_resized_window_from_a_panel_or_a_keyboard() {
+        let mut w = Window::default();
+        assert!(!w.changed(390., 844., false), "the first look");
+        assert!(!w.changed(390., 844., false), "a panel");
+        assert!(w.changed(844., 390., false), "turned");
+        assert!(w.changed(390., 844., false), "and back");
+        assert!(w.changed(390., 800., false), "shorter");
+        // a keyboard slides in and, after its field is left, away again
+        assert!(!w.changed(390., 700., true));
+        assert!(!w.changed(390., 500., true));
+        assert!(!w.changed(390., 650., false));
+        assert!(!w.changed(390., 800., false));
+        assert!(w.changed(390., 700., false), "an ordinary change again");
+        // turned while typing
+        assert!(!w.changed(390., 500., true));
+        assert!(w.changed(844., 200., true));
     }
 }

@@ -107,7 +107,7 @@ fn Menu() -> impl IntoView {
                     {item(EN.layers, "menuitem", || None, move || layers.set(true))}
                 </Show>
                 {item(EN.print, "menuitem", || None, move || print.set(true))}
-                {item(EN.fit, "menuitem", || None, move || state.update(|s| s.fit_to_content()))}
+                {item(EN.fit, "menuitem", || None, move || crate::canvas::fit_plan(state))}
                 <hr />
                 {item(EN.sun_map, "menuitemcheckbox", move || Some(sun.on.get()),
                     move || crate::sunmap::toggle(sun, state, compass))}

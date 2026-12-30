@@ -912,6 +912,26 @@ button:disabled {
   background: var(--tile);
 }
 
+/* the way back when the plan is out of sight, clear of any panel */
+.show-plan {
+  position: absolute;
+  z-index: 1;
+  bottom: 24px;
+  left: calc((100% + var(--left-edge) - var(--right-edge)) / 2);
+  transform: translateX(-50%);
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--card);
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.show-plan:hover {
+  background: var(--tile);
+}
+
 /* ---------- small parts the bars share ---------- */
 
 .icon {
@@ -1574,6 +1594,7 @@ button:disabled {
     height: 44px;
   }
 
+  .show-plan,
   .tool-row {
     height: 44px;
   }
@@ -4836,6 +4857,10 @@ ul.devices {
   /* nothing below them in Care: keep clear of the screen's own bar */
   .editor:not(:has(> .phone-tools)) .plan-cell > .card:not(.compass-wrap, .due-banner) {
     padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  }
+
+  .plan-cell:has(> .card:not(.compass-wrap, .due-banner)) > .show-plan {
+    bottom: calc(min(50vh, 100%) + 16px);
   }
 
   .plan-cell > .due-banner {

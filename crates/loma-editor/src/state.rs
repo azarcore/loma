@@ -23,8 +23,12 @@ use crate::viewport::Viewport;
 
 /// Pointer travel (px) below which a press counts as a click.
 const DRAG_THRESHOLD_PX: f64 = 3.0;
-/// The smallest area (mm across) fitting the view to the content shows.
+/// The least (mm) fitting the view to the content shows along its longer side.
 const MIN_FIT_MM: f64 = 10_000.0;
+/// The least a fit shows the other way, mm.
+const MIN_FIT_SIDE_MM: f64 = 1_000.0;
+/// Room left around a fitted plan, px.
+const FIT_MARGIN_PX: f64 = 40.0;
 /// Wall ends this close (mm) share a corner, as the joins see it.
 const SAME_CORNER_MM: f64 = 1.0;
 /// A wall following the wall it ends on is never left shorter than this (mm).
@@ -161,6 +165,9 @@ pub struct EditorState {
     pub(crate) part: crate::part::Part,
     /// The floor last worked on in House; see `floor()`.
     pub(crate) floor: Option<loma_core::model::StoreyId>,
+    /// The view the last fit gave. While the view is still that one, a new
+    /// window size fits again instead of keeping its middle.
+    fitted: Option<Viewport>,
 }
 
 impl EditorState {
@@ -188,6 +195,7 @@ impl EditorState {
             notice: None,
             part: crate::part::Part::Garden,
             floor: None,
+            fitted: None,
         };
         s.fit_to_content();
         s
@@ -1006,23 +1014,99 @@ impl EditorState {
         }
     }
 
+    /// The bounds of each visible object; on a floor with nothing on it yet,
+    /// of the other floors'.
+    fn visible_bounds(&self) -> Vec<Rect> {
+        let bounds = |doc: &Document| -> Vec<Rect> {
+            doc.objects
+                .iter()
+                .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
+                .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
+                .map(|o| object_bounds_in(doc, o))
+                .collect()
+        };
+        let here = bounds(&self.view());
+        if here.is_empty() {
+            bounds(self.doc())
+        } else {
+            here
+        }
+    }
+
+    /// The bounds of everything visible. None when there is nothing to see.
+    pub fn content_bounds(&self) -> Option<Rect> {
+        self.visible_bounds().into_iter().reduce(|a, b| a.union(b))
+    }
+
     /// Zoom to show every visible object (or a 20 × 20 m area when empty).
     pub fn fit_to_content(&mut self) {
-        let view = self.view();
-        let doc = &*view;
-        let bounds = doc
-            .objects
-            .iter()
-            .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
-            .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
-            .map(|o| object_bounds_in(doc, o))
-            .reduce(|a, b| a.union(b))
+        self.fit_in(self.viewport.area());
+    }
+
+    /// The same, in the `free` part of the canvas (px).
+    pub fn fit_in(&mut self, free: Rect) {
+        let bounds = self
+            .content_bounds()
             .unwrap_or(Rect::new(0.0, 0.0, 20_000.0, 20_000.0));
-        drop(view);
-        // never closer than 10 m across, so a single pin or plant has ground around it
-        let grow = |size: f64| ((MIN_FIT_MM - size) / 2.0).max(0.0);
-        let bounds = bounds.inflate(grow(bounds.width()), grow(bounds.height()));
-        self.viewport.fit(bounds, 40.0);
+        // never closer than 10 m along the longer side, so a single pin or
+        // plant has ground around it; a straight line still has some height
+        let grow = ((MIN_FIT_MM - bounds.width().max(bounds.height())) / 2.0).max(0.0);
+        let bounds = bounds.inflate(grow, grow);
+        let flat = |size: f64| ((MIN_FIT_SIDE_MM - size) / 2.0).max(0.0);
+        let bounds = bounds.inflate(flat(bounds.width()), flat(bounds.height()));
+        self.viewport.fit_in(bounds, free, FIT_MARGIN_PX);
+        self.fitted = Some(self.viewport);
+    }
+
+    /// Whether anything of the plan is on the canvas. An empty design has
+    /// nothing to lose.
+    pub fn plan_in_sight(&self) -> bool {
+        let (bounds, area) = (self.visible_bounds(), self.viewport.area());
+        bounds.is_empty() || bounds.iter().any(|b| self.on_canvas(*b).overlaps(area))
+    }
+
+    /// Where `world` is on the canvas, px.
+    fn on_canvas(&self, world: Rect) -> Rect {
+        let at = |x, y| self.viewport.world_to_screen(Point::new(x, y));
+        Rect::from_points(at(world.x0, world.y0), at(world.x1, world.y1))
+    }
+
+    /// The window has a new size or was turned, and the canvas is now
+    /// `width` × `height` px with `free` not under panels. A fitted plan is
+    /// fitted again, and so is one this would cut off or lose. Any other view
+    /// keeps its middle and zoom.
+    pub fn window_resized(&mut self, width: f64, height: f64, free: Rect) {
+        let sized = |v: f64| v.is_finite() && v > 0.0;
+        if !sized(width) || !sized(height) {
+            return;
+        }
+        let bounds = self.content_bounds();
+        // all of it on the canvas, and some of it
+        let seen = |s: &Self| {
+            // a pixel is rounding, not a cut
+            let canvas = s.viewport.area().inflate(1.0, 1.0);
+            let all = bounds.is_none_or(|b| canvas.contains_rect(s.on_canvas(b)));
+            (all, s.plan_in_sight())
+        };
+        let fitted = self.is_fitted();
+        let before = seen(self);
+        self.viewport.resize(width, height);
+        let after = seen(self);
+        if fitted || (before.0 && !after.0) || (before.1 && !after.1) {
+            self.fit_in(free);
+        }
+    }
+
+    /// Whether the view is still what the last fit gave. Holding the drawing
+    /// still while a panel or keyboard comes and goes leaves a little rounding.
+    fn is_fitted(&self) -> bool {
+        let now = self.viewport;
+        self.fitted.is_some_and(|f| {
+            (now.center - f.center).hypot() * f.scale < 0.5
+                && (now.scale / f.scale - 1.0).abs() < 1e-6
+                && (now.width - f.width).abs() < 0.5
+                && (now.height - f.height).abs() < 0.5
+        })
     }
 
     /// Whether smart guides apply: they follow "snap to objects", and Alt turns them off.
@@ -1475,6 +1559,189 @@ mod tests {
             ObjectKind::Plant { position, .. } => position,
             _ => panic!("not a plant"),
         }
+    }
+
+    /// A 10 × 6 m lawn, the size of the small back garden, fitted to a canvas.
+    fn small_garden(width: f64, height: f64) -> EditorState {
+        let lawn = ObjectKind::Area {
+            area_type: loma_core::model::AreaType::Lawn,
+            shape: loma_core::geometry::Shape::rect(Point::ZERO, 10_000., 6_000.),
+        };
+        EditorState::new(crate::test_util::doc_with(vec![lawn]), width, height)
+    }
+
+    #[test]
+    fn fit_uses_the_longer_side() {
+        let s = small_garden(1292., 870.);
+        assert!((s.viewport.scale - (1292. - 80.) / 10_000.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_lone_plant_has_ground_around_it() {
+        let mut s = state_with(vec![plant_at(3000., 2000., 500.)]);
+        s.fit_to_content();
+        // 10 m over the shorter side of the canvas, so more over the longer
+        assert!((s.viewport.scale - (500. - 80.) / 10_000.).abs() < 1e-9);
+        assert_eq!(s.viewport.center, Point::new(3000., 2000.));
+    }
+
+    #[test]
+    fn a_flat_line_still_fits() {
+        let mut s = state_with(vec![ObjectKind::Dimension {
+            from: Point::ZERO,
+            to: Point::new(12_000., 0.),
+            offset: 0.,
+        }]);
+        s.fit_to_content();
+        assert!((s.viewport.scale - (1000. - 80.) / 12_000.).abs() < 1e-9);
+    }
+
+    /// Whether the whole of `small_garden` is on the canvas.
+    fn all_on_screen(s: &EditorState) -> bool {
+        let area = s.viewport.area().inflate(1.0, 1.0);
+        [Point::ZERO, Point::new(10_000., 6_000.)]
+            .iter()
+            .all(|p| area.contains(s.viewport.world_to_screen(*p)))
+    }
+
+    /// The window becomes this big, with no panels over the plan.
+    fn resize(s: &mut EditorState, width: f64, height: f64) {
+        s.window_resized(width, height, Rect::new(0., 0., width, height));
+    }
+
+    #[test]
+    fn turning_a_phone_and_back_gives_the_first_view() {
+        let mut s = small_garden(390., 694.);
+        let first = s.viewport;
+        for _ in 0..5 {
+            resize(&mut s, 787., 310.);
+            assert!(all_on_screen(&s));
+            assert!(s.viewport.scale > 0.03, "fitted, not just kept");
+            resize(&mut s, 390., 694.);
+            assert!(all_on_screen(&s));
+        }
+        assert_eq!(s.viewport, first);
+    }
+
+    #[test]
+    fn a_fitted_view_is_fitted_beside_a_panel() {
+        let mut s = small_garden(390., 694.);
+        s.window_resized(787., 310., Rect::new(0., 0., 499., 310.));
+        let right = s.viewport.world_to_screen(Point::new(10_000., 0.)).x;
+        assert!(right <= 499., "{right}");
+    }
+
+    #[test]
+    fn holding_the_drawing_still_keeps_a_view_fitted() {
+        // a panel or the phone's keyboard came and went, and left rounding
+        let mut s = small_garden(390., 694.);
+        s.viewport.center += Vec2::new(1e-9, -1e-9);
+        resize(&mut s, 787., 310.);
+        assert!(s.viewport.scale > 0.03, "fitted, not just kept");
+    }
+
+    #[test]
+    fn a_chosen_view_keeps_its_middle_and_zoom() {
+        let mut s = small_garden(1152., 750.);
+        let at = s.viewport.world_to_screen(Point::new(2000., 1000.));
+        s.viewport.zoom_at(at, 3.0);
+        let before = s.viewport;
+        resize(&mut s, 900., 600.);
+        assert_eq!(
+            (s.viewport.center, s.viewport.scale),
+            (before.center, before.scale)
+        );
+        assert_eq!((s.viewport.width, s.viewport.height), (900., 600.));
+    }
+
+    #[test]
+    fn a_whole_plan_that_no_longer_fits_is_fitted() {
+        let mut s = small_garden(1152., 750.);
+        s.viewport.pan_by(Vec2::new(5., 0.));
+        assert!(all_on_screen(&s));
+        resize(&mut s, 390., 694.);
+        assert!(all_on_screen(&s));
+    }
+
+    #[test]
+    fn a_plan_pushed_out_by_the_resize_comes_back() {
+        let mut s = small_garden(1152., 750.);
+        // only its left 100 px are still on the canvas, at the right edge
+        let left = s.viewport.world_to_screen(Point::ZERO).x;
+        s.viewport.pan_by(Vec2::new(1052. - left, 0.));
+        assert!(s.plan_in_sight() && !all_on_screen(&s));
+        resize(&mut s, 600., 750.);
+        assert!(s.plan_in_sight() && all_on_screen(&s));
+    }
+
+    #[test]
+    fn a_plan_already_out_of_sight_is_left_alone() {
+        let mut s = small_garden(1152., 750.);
+        s.viewport.pan_by(Vec2::new(5000., 0.));
+        assert!(!s.plan_in_sight());
+        let before = s.viewport;
+        resize(&mut s, 900., 600.);
+        assert_eq!(
+            (s.viewport.center, s.viewport.scale),
+            (before.center, before.scale)
+        );
+        assert!(state_with(vec![]).plan_in_sight(), "nothing to lose");
+    }
+
+    #[test]
+    fn an_empty_floor_shows_where_the_house_is() {
+        let wall = |x0, y0, x1, y1| ObjectKind::Wall {
+            start: Point::new(x0, y0),
+            end: Point::new(x1, y1),
+            thickness: 300.,
+            height: 2500.,
+        };
+        let walls = vec![
+            wall(50_000., 0., 60_000., 0.),
+            wall(60_000., 0., 60_000., 8000.),
+        ];
+        let mut s = EditorState::new(crate::test_util::doc_with(walls), 1000., 500.);
+        s.set_part(crate::part::Part::House);
+        s.add_floor(1);
+        s.fit_to_content();
+        assert!((s.viewport.center.x - 55_000.).abs() < 500.);
+        s.viewport.pan_by(Vec2::new(5000., 0.));
+        assert!(!s.plan_in_sight());
+    }
+
+    #[test]
+    fn bare_ground_between_far_things_is_out_of_sight() {
+        let mut s = state_with(vec![
+            plant_at(0., 0., 2000.),
+            plant_at(40_000., 30_000., 2000.),
+        ]);
+        s.viewport.center = Point::new(20_000., 15_000.);
+        assert!(!s.plan_in_sight());
+        s.viewport.center = Point::new(1000., 0.);
+        assert!(s.plan_in_sight());
+    }
+
+    #[test]
+    fn a_window_of_no_size_changes_nothing() {
+        let mut s = small_garden(1152., 750.);
+        let before = s.viewport;
+        resize(&mut s, 0., 0.);
+        assert_eq!(s.viewport, before);
+    }
+
+    #[test]
+    fn drawing_goes_on_after_a_resize() {
+        use crate::tools::DrawTarget;
+        use loma_core::model::AreaType;
+        let mut s = small_garden(1152., 750.);
+        let bed = ToolKind::Polygon(DrawTarget::Area(AreaType::Bed));
+        s.set_tool(bed.clone());
+        click(&mut s, Point::new(1000., 1000.), NO);
+        click(&mut s, Point::new(4000., 1000.), NO);
+        let placed = s.points_placed();
+        assert!(placed > 0);
+        resize(&mut s, 390., 694.);
+        assert_eq!((s.points_placed(), s.tool()), (placed, &bed));
     }
 
     #[test]

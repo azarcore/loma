@@ -519,6 +519,7 @@ pub fn App() -> impl IntoView {
                 <Show when=design><ToolPanel /></Show>
                 <main class="plan-cell">
                     <Canvas />
+                    <crate::canvas::ShowPlan />
                     <Show when=design>
                         <ShowTools />
                         <crate::catalog::CatalogPanel />
