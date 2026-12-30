@@ -3,12 +3,33 @@
 
 use loma_core::model::ObjectKind;
 
+use crate::state::{EditorState, Mode};
+
 /// The part of the design being worked on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Part {
     #[default]
     Garden,
     House,
+}
+
+/// What people switch between: the garden's or the house's design, or caring
+/// for the garden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Section {
+    Garden,
+    House,
+    Care,
+}
+
+impl EditorState {
+    pub fn section(&self) -> Section {
+        match (self.part(), self.mode()) {
+            (Part::House, _) => Section::House,
+            (Part::Garden, Mode::Design) => Section::Garden,
+            (Part::Garden, Mode::Garden) => Section::Care,
+        }
+    }
 }
 
 /// True when objects of `kind` are worked on in `part`. House walls, doors,
@@ -25,7 +46,6 @@ pub fn in_part(kind: &ObjectKind, part: Part) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::Mode;
     use crate::test_util::{NO, click, plant_at, state_with};
     use crate::tools::{Input, ToolKind};
     use loma_core::geometry::Point;
@@ -54,6 +74,17 @@ mod tests {
         let p = plant_at(0., 0., 500.);
         assert!(in_part(&p, Part::Garden) && !in_part(&p, Part::House));
         assert!(in_part(&label(), Part::Garden) && in_part(&label(), Part::House));
+    }
+
+    #[test]
+    fn three_sections_from_part_and_mode() {
+        let mut s = state_with(vec![wall(), plant_at(0., 0., 500.)]);
+        assert_eq!(s.section(), Section::Garden);
+        s.set_part(Part::House);
+        assert_eq!(s.section(), Section::House);
+        s.set_part(Part::Garden);
+        s.set_mode(Mode::Garden);
+        assert_eq!(s.section(), Section::Care);
     }
 
     #[test]

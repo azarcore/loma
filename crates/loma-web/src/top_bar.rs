@@ -2,7 +2,6 @@
 //! done with it.
 
 use leptos::prelude::*;
-use loma_editor::part::Part;
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::strings::EN;
 
@@ -78,7 +77,6 @@ pub fn TopBar() -> impl IntoView {
     let can_undo = Memo::new(move |_| state.with(|s| s.can_undo()));
     let can_redo = Memo::new(move |_| state.with(|s| s.can_redo()));
     let design = Memo::new(move |_| state.with(|s| s.mode() == Mode::Design));
-    let part = Memo::new(move |_| state.with(|s| s.part()));
     let crate::print::PrintOpen(print_open) = expect_context::<crate::print::PrintOpen>();
     let crate::list::ListOpen(list_open) = expect_context::<crate::list::ListOpen>();
     let crate::layers::LayersOpen(layers_open) = expect_context::<crate::layers::LayersOpen>();
@@ -93,10 +91,7 @@ pub fn TopBar() -> impl IntoView {
         <header class="top-bar" class:caring=move || !design.get() role="toolbar" aria-label=EN.actions_label>
             <DesignButton />
             <span class="bar-sep"></span>
-            <crate::garden::PartSwitch />
-            <Show when=move || part.get() == Part::Garden>
-                <crate::garden::ModeSwitch />
-            </Show>
+            <crate::garden::SectionSwitch />
             <crate::floors::FloorSwitch />
             <span class="bar-space"></span>
             <button class="icon-btn" data-tip=EN.undo aria-label=EN.undo disabled=move || !can_undo.get()

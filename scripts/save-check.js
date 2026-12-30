@@ -617,6 +617,73 @@ const checks = {
     await page.locator(".phone-sheet").getByRole("button", { name: "Plot" }).click();
   },
 
+  /** Garden, House and Care are one switch, and a design opens where it was left. */
+  async sections(context) {
+    const page = await smallGarden(context);
+    const names = () => page.locator(".top-bar .segmented button").allInnerTexts();
+    const on = (page) => page.locator(".top-bar .segmented [aria-pressed=true]").allInnerTexts();
+    const go = async (name) => (await page.locator(".top-bar").getByRole("button", { name, exact: true }).click(), await sleep(200));
+    const is = async (name, why) => {
+      const seen = await on(page);
+      check(why, seen.join() === name, seen);
+    };
+    const objects = async () => (await settled(page), (await stored(page))[0].objects);
+    check("one switch of three", (await names()).join() === "Garden,House,Care", await names());
+    await is("Garden", "a new design starts in Garden");
+
+    // from House to Care: nothing of the house stays picked or half drawn
+    await go("House");
+    await page.keyboard.press("w");
+    await page.mouse.click(500, 700);
+    await page.mouse.click(800, 700);
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("v");
+    const walls = await objects();
+    await page.mouse.click(650, 700);
+    await page.waitForSelector(".inspector");
+    await page.keyboard.press("w");
+    await page.mouse.click(500, 600);
+    await page.mouse.move(700, 600);
+    await go("Care");
+    await is("Care", "House to Care in one press");
+    check("nothing is picked", (await page.locator(".inspector, .plant-card").count()) === 0);
+    check("there are no tools", (await page.locator(".tool-panel").count()) === 0);
+    await page.mouse.click(700, 600);
+    check("nothing is drawn", (await objects()) === walls, walls);
+    await go("House");
+    await is("House", "and back");
+
+    // reopened where it was left
+    const reload = async () => {
+      await page.reload();
+      await until("the design", async () => (await title(page)) === "Small back garden");
+      await sleep(300);
+    };
+    for (const name of ["House", "Care", "Garden"]) {
+      await go(name);
+      await reload();
+      await is(name, `${name} after a reload`);
+    }
+    // this design was in House, another one in Care
+    await go("House");
+    await page.evaluate(() => localStorage.setItem("loma-mode", "garden"));
+    await reload();
+    await is("House", "the design's own part wins");
+    // a reminder's link
+    await page.evaluate(() => localStorage.setItem("loma-mode", "design"));
+    await page.goto(base + "?week=1");
+    await until("the design", async () => (await title(page)) === "Small back garden");
+    await sleep(300);
+    await is("Care", "a reminder opens Care");
+    check("with This week", (await page.locator(".week-card").count()) > 0);
+
+    // Care has no Plot tool to name
+    const empty = await visit(await context.browser().newContext({ serviceWorkers: "block" }));
+    await empty.locator(".top-bar").getByRole("button", { name: "Care", exact: true }).click();
+    const card = await empty.locator(".empty-card").innerText();
+    check("an empty plan in Care offers a template only", /template/.test(card) && !/Plot/.test(card), card);
+  },
+
   /** Turning a phone or resizing the window never loses the plan; a panel or keyboard never moves it. */
   async turning(context) {
     const phone = await smallGarden(await onPhone(context));

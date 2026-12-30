@@ -726,11 +726,6 @@ button:disabled {
   box-shadow: 0 1px 3px rgba(20, 32, 22, 0.15);
 }
 
-/* garden mode */
-.mode-switch button[aria-pressed="true"] {
-  color: var(--accent-strong);
-}
-
 /* ---------- the frame: bars and panels round the plan ---------- */
 
 .app {

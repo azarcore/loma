@@ -3,7 +3,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use loma_editor::render::scene;
-use loma_editor::state::EditorState;
+use loma_editor::state::{EditorState, Mode};
 use loma_editor::strings::EN;
 use loma_editor::templates::{Template, TemplateId, instantiate, size_label, templates};
 use loma_editor::tools::ToolKind;
@@ -141,8 +141,11 @@ pub fn EmptyPlanPrompt() -> impl IntoView {
                 <div class="card empty-card">
                     <strong>{EN.empty_plan}</strong>
                     <button class="trace-primary" on:click=move |_| open.set(true)>{EN.start_from_template}</button>
-                    <span class="wide-only">{EN.or_draw_plot}</span>
-                    <span class="phone-only">{EN.or_draw_plot_phone}</span>
+                    // Care has no tools to draw with
+                    <Show when=move || state.with(|s| s.mode() == Mode::Design)>
+                        <span class="wide-only">{EN.or_draw_plot}</span>
+                        <span class="phone-only">{EN.or_draw_plot_phone}</span>
+                    </Show>
                 </div>
             </div>
         </Show>
