@@ -599,3 +599,82 @@ fn a_hair_from_the_edge_the_room_is_still_there() {
         assert!((got - 20.7).abs() < 0.02, "{off}: {got} side by side");
     }
 }
+
+/// Two stairs side by side, out of line by a tenth of a millimetre.
+#[test]
+fn two_stairwells_a_hair_out_of_line_are_both_cut() {
+    let r = Space {
+        outer: rect(0., 0., 6000., 6000.),
+        holes: Vec::new(),
+    };
+    for x in [0., 1000.] {
+        let left = r.without(&[
+            rect(x, 500., 900., 3000.),
+            rect(x + 900., 500.1, 900., 3000.),
+        ]);
+        assert!((whole(&left) - 30.6e6).abs() < 6e4, "{x}: {}", whole(&left));
+    }
+}
+
+/// Pairs of stairs side by side, touching or nearly, all over a room.
+#[test]
+fn stairwells_side_by_side_never_lose_the_floor() {
+    let r = Space {
+        outer: rect(0., 0., 6000., 6000.),
+        holes: Vec::new(),
+    };
+    for x in [0., 0.05, 0.1, 350., 1000., 4200.] {
+        for gap in [0., 0.05, 0.1, 0.11, 0.5] {
+            for out in [-0.15, -0.1, -0.05, 0., 0.05, 0.1, 0.15, 1.] {
+                let left = r.without(&[
+                    rect(x, 500., 900., 3000.),
+                    rect(x + 900. + gap, 500. + out, 900., 3000.),
+                ]);
+                let inside = 900. - (x + 1800. + gap - 6000.).max(0.);
+                let want = 36e6 - 900. * 3000. - inside * 3000.;
+                assert!(
+                    (whole(&left) - want).abs() < 6e4,
+                    "{x} {gap} {out}: {} of {want}",
+                    whole(&left)
+                );
+            }
+        }
+    }
+}
+
+/// Three in a turned house: two leave a gap of almost exactly a millimetre,
+/// and then a third is cut.
+#[test]
+fn a_third_stairwell_does_not_bring_back_the_floor() {
+    let pts = |a: &[(f64, f64)]| a.iter().map(|p| Point::new(p.0, p.1)).collect::<Vec<_>>();
+    let r = Space {
+        outer: pts(&[
+            (0.0, 0.0),
+            (3683.637421703821, 4736.11817266242),
+            (526.225306595541, 7191.876453798301),
+            (-3157.41211510828, 2455.7582811358807),
+        ]),
+        holes: Vec::new(),
+    };
+    let left = r.without(&[
+        pts(&[
+            (-192.87436215115628, 403.38503991197365),
+            (298.27729407601987, 1034.8674629336297),
+            (-1675.1052778666553, 2569.716388643555),
+            (-2166.2569340938317, 1938.2339656218992),
+        ]),
+        pts(&[
+            (298.9701689491815, 1035.5954220053784),
+            (790.1218251763576, 1667.0778450270343),
+            (-1183.2607467663177, 3201.92677073696),
+            (-1674.4124029934937, 2570.444347715304),
+        ]),
+        pts(&[
+            (790.1569078680564, 1666.797186507222),
+            (1281.3085640952327, 2298.2796095288786),
+            (-692.0740078474423, 3833.128535238804),
+            (-1183.2256640746186, 3201.6461122171477),
+        ]),
+    ]);
+    assert!((whole(&left) - 18e6).abs() < 6e4, "{}", whole(&left));
+}
