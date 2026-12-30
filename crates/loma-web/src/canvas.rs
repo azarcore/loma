@@ -1,7 +1,10 @@
 //! The SVG plan view: events, viewport, and the overlays (scale bar, readout).
 
+use std::time::Duration;
+
 use kurbo::{Rect, Vec2};
 use leptos::ev;
+use leptos::leptos_dom::helpers::TimeoutHandle;
 use leptos::prelude::*;
 use loma_core::geometry::Point;
 use loma_core::units::format_length;
@@ -53,6 +56,10 @@ fn free_part(svg: &web_sys::Element) -> Rect {
         .unwrap_or_default();
     free_area(local(svg.get_bounding_client_rect()), &panels)
 }
+
+/// How long after a selection the plan may slide: longer than between the two
+/// clicks of a double-click, which must land on the same thing.
+const SETTLE: Duration = Duration::from_millis(350);
 
 /// Show the whole plan, beside or above the panels that are open.
 pub fn fit_plan(state: RwSignal<EditorState>) {
@@ -660,6 +667,47 @@ pub fn Canvas() -> impl IntoView {
         state.update(|s| s.fit_to_content());
     });
 
+    // What is selected slides out from under its own panel, once the panel is
+    // there and the hand is off the plan.
+    let selected = Memo::new(move |_| state.with(|s| s.selection.clone()));
+    let held = StoredValue::new(false);
+    let to_reveal = StoredValue::new(None::<TimeoutHandle>);
+    let reveal = move || {
+        if held.get_value() || state.with_untracked(|s| s.is_busy()) {
+            return; // letting go asks again
+        }
+        to_reveal.set_value(None);
+        let Some(el) = svg_ref.get_untracked() else {
+            return;
+        };
+        let free = free_part(&el);
+        if free.area() > 0.0 && state.with_untracked(|s| s.slide_to_selection(free).is_some()) {
+            state.update(|s| {
+                s.reveal_selection(free);
+            });
+        }
+    };
+    let reveal_soon = move || {
+        if let Some(waiting) = to_reveal.get_value() {
+            waiting.clear();
+        }
+        to_reveal.set_value(set_timeout_with_handle(reveal, SETTLE).ok());
+    };
+    Effect::new(move |_| {
+        if !selected.with(Vec::is_empty) {
+            reveal_soon();
+        } else if let Some(waiting) = to_reveal.get_value() {
+            waiting.clear();
+            to_reveal.set_value(None);
+        }
+    });
+    let let_go = move || {
+        held.set_value(false);
+        if to_reveal.with_value(Option::is_some) {
+            reveal_soon();
+        }
+    };
+
     let on_wheel = move |e: ev::WheelEvent| {
         e.prevent_default();
         let at = screen_point(e.client_x(), e.client_y());
@@ -668,6 +716,7 @@ pub fn Canvas() -> impl IntoView {
     };
     let on_down = move |e: ev::PointerEvent| {
         commit_focused_field();
+        held.set_value(matches!(e.button(), 0 | 1));
         let at = screen_point(e.client_x(), e.client_y());
         if e.button() == 1 || (e.button() == 0 && space.get_untracked()) {
             e.prevent_default();
@@ -729,6 +778,7 @@ pub fn Canvas() -> impl IntoView {
         });
     };
     let on_up = move |e: ev::PointerEvent| {
+        let_go();
         if pan_from.get_untracked().is_some() {
             pan_from.set(None);
             return;
@@ -755,6 +805,7 @@ pub fn Canvas() -> impl IntoView {
     // The browser took the pointer away (gesture, alert, window switch):
     // stop panning and abandon whatever was being drawn.
     let on_cancel = move |_e: ev::PointerEvent| {
+        let_go();
         pan_from.set(None);
         tap_from.set_value(None);
         state.update(|s| {
@@ -764,7 +815,10 @@ pub fn Canvas() -> impl IntoView {
             )
         });
     };
-    let on_lost_capture = move |_e: ev::PointerEvent| pan_from.set(None);
+    let on_lost_capture = move |_e: ev::PointerEvent| {
+        let_go();
+        pan_from.set(None);
+    };
     let on_dblclick = move |e: ev::MouseEvent| {
         let at = screen_point(e.client_x(), e.client_y());
         let m = modifiers(&e);

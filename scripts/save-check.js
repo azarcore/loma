@@ -889,11 +889,13 @@ const checks = {
       check("turning back gives the first view", still(first, back), [first.at, back.at]);
     }
     await pick(phone, 6800, 2700);
+    await sleep(500);
+    const slid = await plot(phone); // out from under its sheet
     await phone.locator(".inspector input[type=text]").first().focus();
-    check("a keyboard doesn't move the plan", still(first, await sized(phone, 390, 500)), first.at);
+    check("a keyboard doesn't move the plan", still(slid, await sized(phone, 390, 500)), slid.at);
     await phone.evaluate(() => document.activeElement.blur());
-    check("nor while it slides away", still(first, await sized(phone, 390, 700)), first.at);
-    check("nor when it is gone", still(first, await sized(phone, 390, 844)), first.at);
+    check("nor while it slides away", still(slid, await sized(phone, 390, 700)), slid.at);
+    check("nor when it is gone", still(slid, await sized(phone, 390, 844)), slid.at);
     const turned = await sized(phone, 844, 390);
     check("and turning still fits after it", within(turned.at, turned.plan), turned);
     await phone.context().close();
@@ -943,6 +945,98 @@ const checks = {
       check("all of it is above the sheet", within(above.at, { ...above.plan, bottom: sheet.y }), [above, sheet]);
       await phone.context().close();
     }
+  },
+
+  /** What is selected slides out from under its panel, and nothing else does. */
+  async reveal(context) {
+    const viewport = { width: 1360, height: 830 };
+    const fresh = async () => smallGarden(await context.browser().newContext({ viewport, serviceWorkers: "block" }));
+    // the Apple Tree: 4 m across, its middle at 6.8, 2.7 m
+    const tree = ({ at, zoom }) => ({ left: at.left + 4800 * zoom, right: at.left + 8800 * zoom, top: at.top + 700 * zoom, bottom: at.top + 4700 * zoom });
+    const page = await fresh();
+    const before = await plot(page);
+    await pick(page, 6800, 2700);
+    check("not between two clicks", still(before, await plot(page)));
+    await sleep(500);
+    const panel = await page.locator(".inspector").boundingBox();
+    const after = await plot(page);
+    check("the tree is beside its panel", tree(after).right <= panel.x - 11 && tree(after).right > panel.x - 14, [tree(after), panel]);
+    check("the zoom and height stay", after.zoom === before.zoom && Math.abs(after.at.top - before.at.top) < 1, after);
+    await page.locator(".inspector .tiles input").first().fill("4.2 m");
+    await page.keyboard.press("Enter");
+    await sleep(600);
+    check("typing a size doesn't slide", still(after, await plot(page)));
+    await page.context().close();
+
+    const other = await fresh();
+    await pick(other, 1250, 3900);
+    await sleep(500);
+    check("what is in view stays", still(before, await plot(other)));
+    await other.keyboard.press("Escape");
+    // pressed, held and dragged in one go
+    const [x, y] = [before.at.left + 6800 * before.zoom, before.at.top + 2700 * before.zoom];
+    await other.mouse.move(x, y);
+    await other.mouse.down();
+    await sleep(600);
+    check("nor while the button is held", still(before, await plot(other)));
+    await other.mouse.move(x - 100, y, { steps: 5 });
+    check("nor in a drag", still(before, await plot(other)));
+    await other.mouse.up();
+    await sleep(600);
+    const [there, box] = [await plot(other), await other.locator(".inspector").boundingBox()];
+    check("but once let go", tree(there).right - 100 <= box.x - 10, [tree(there), box]);
+    await other.context().close();
+
+    // a double-click takes the whole run of walls, under the panel or not
+    const walls = await fresh();
+    await walls.getByRole("button", { name: "House", exact: true }).first().click();
+    await walls.keyboard.press("w");
+    for (const [wx, wy] of [[1000, 200], [1330, 200], [1330, 600]]) await walls.mouse.click(wx, wy);
+    await walls.keyboard.press("Enter");
+    await walls.keyboard.press("Escape");
+    await walls.keyboard.press("Escape");
+    await sleep(500);
+    const drawn = await plot(walls);
+    await walls.mouse.dblclick(1040, 200, { delay: 40 });
+    await sleep(100);
+    check("both walls are picked", (await walls.locator(".multi-count").innerText()).startsWith("2 "));
+    await sleep(600);
+    const moved = (await plot(walls)).at.left - drawn.at.left;
+    const side = await walls.locator(".inspector").boundingBox();
+    check("and come out from under the panel", moved < -50 && 1330 + moved < side.x - 5, [moved, side]);
+    await walls.context().close();
+
+    for (const size of PHONES) {
+      const phone = await smallGarden(await onPhone(context, size));
+      await phone.getByRole("button", { name: "House", exact: true }).first().click();
+      await phone.locator(".phone-tools").getByRole("button", { name: "Rooms" }).click();
+      await phone.getByRole("button", { name: /^Stairs/ }).first().click();
+      await sleep(200);
+      const { plan } = await plot(phone);
+      const bottom = (await phone.locator(".phone-tools").boundingBox()).y;
+      const low = Math.min(plan.bottom, bottom) - 60;
+      const was = await plot(phone);
+      await phone.mouse.click(size.width / 2, low);
+      await phone.waitForSelector(".inspector");
+      await sleep(700);
+      const now = await plot(phone);
+      const sheet = await phone.locator(".inspector").boundingBox();
+      const middle = low + now.at.top - was.at.top;
+      check(`stairs show above the sheet at ${size.width}`, middle < sheet.y - 5 && middle > plan.top, [middle, sheet, plan]);
+      await phone.context().close();
+    }
+
+    const care = await smallGarden(await onPhone(context));
+    await care.getByRole("button", { name: "Care", exact: true }).first().click();
+    await care.locator(".week-card").getByRole("button", { name: "Close" }).click({ timeout: 1000 }).catch(() => {});
+    await sleep(200);
+    const seen = await plot(care);
+    await care.mouse.click(seen.at.left + 6800 * seen.zoom, seen.at.top + 2700 * seen.zoom);
+    await care.waitForSelector(".plant-card");
+    await sleep(700);
+    const [shown, sheet] = [tree(await plot(care)), await care.locator(".plant-card").boundingBox()];
+    check("a plant's card in Care leaves it in view", shown.bottom <= sheet.y - 11 && shown.top >= seen.plan.top, [shown, sheet]);
+    await care.context().close();
   },
 
   /** A plan that is out of sight has a button that brings it back. */
