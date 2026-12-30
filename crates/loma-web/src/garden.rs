@@ -116,6 +116,16 @@ pub fn set_part(state: RwSignal<EditorState>, part: Part) {
     state.update(|s| s.set_part(part));
 }
 
+/// The copy of a design opens in the part the design was in. Called before the
+/// editor switches to the copy, or `restore_part` would put it in Garden.
+pub fn copy_part(from: uuid::Uuid, to: uuid::Uuid) {
+    if let Some(s) = storage()
+        && let Ok(Some(part)) = s.get_item(&format!("loma.part.{from}"))
+    {
+        let _ = s.set_item(&format!("loma.part.{to}"), &part);
+    }
+}
+
 /// Whenever a design opens, go back to the part last used on it.
 pub fn restore_part(state: RwSignal<EditorState>) {
     let week_open = expect_context::<crate::care::CareUi>().week_open;

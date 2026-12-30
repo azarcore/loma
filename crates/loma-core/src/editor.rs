@@ -22,6 +22,12 @@ impl Editor {
         &self.doc
     }
 
+    /// Make this a design of its own. Not an edit: the history stays.
+    pub fn become_copy(&mut self, id: uuid::Uuid, name: String) {
+        self.doc.id = id;
+        self.doc.name = name;
+    }
+
     /// Apply a user edit. A failed command changes nothing, history included.
     pub fn execute(&mut self, cmd: Command, now_ms: i64) -> Result<(), CommandError> {
         let inverse = self.doc.apply(cmd, now_ms)?;

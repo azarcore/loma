@@ -53,7 +53,10 @@ pub fn TemplateChooser() -> impl IntoView {
         spawn_local(async move {
             if new_design_from(lib, state, id).await {
                 open.set(false);
-                designs_open.set(false);
+                // stays open while there is something to say
+                if lib.message.get_untracked().is_none() {
+                    designs_open.set(false);
+                }
             }
             busy.set(false);
         });

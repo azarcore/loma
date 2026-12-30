@@ -58,7 +58,10 @@ async fn reload_safely(app: App) -> bool {
     if app.state.with_untracked(EditorState::is_busy) {
         return false;
     }
-    if !leave_current(app.lib, app.state).await {
+    let open = || app.state.with_untracked(|s| s.doc().id);
+    let before = open();
+    // a copy made just now says why; a reload would hide it, so not this time
+    if !leave_current(app.lib, app.state).await || open() != before {
         return false;
     }
     if let Some(w) = web_sys::window() {

@@ -11,9 +11,11 @@ use loma_core::model::{Document, ObjectKind};
 use loma_core::units::format_length;
 use loma_editor::library::{Autosave, DesignSummary, summarize, summary_for_error};
 use loma_editor::state::EditorState;
+use loma_editor::strings::EN;
 
 use crate::app::now;
 use crate::storage::{self, StorageError, Store, StoredDesign};
+use wasm_bindgen::JsCast;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SaveStatus {
@@ -35,6 +37,9 @@ pub struct Library {
     /// The person's own plants (empty when storage is unavailable).
     pub plants: RwSignal<Vec<loma_core::model::PlantDef>>,
     autosave: StoredValue<Autosave, LocalStorage>,
+    /// The open design's stamp when this tab last read or stored it.
+    known: StoredValue<Option<String>, LocalStorage>,
+    designs_open: RwSignal<bool>,
 }
 
 impl Library {
@@ -46,6 +51,13 @@ impl Library {
         } else {
             SaveStatus::Unavailable
         });
+    }
+
+    /// True while the open design has changes that aren't stored.
+    fn has_unsaved(&self, state: RwSignal<EditorState>) -> bool {
+        let count = state.with_untracked(|s| s.change_count());
+        self.autosave.update_value(|a| a.observe(count, now()));
+        self.autosave.with_value(Autosave::is_dirty)
     }
 }
 
@@ -75,29 +87,74 @@ pub async fn refresh_summaries(lib: Library) {
     }
 }
 
+/// Store the open design as it is now. If another tab changed or deleted it
+/// since, go on with a copy, so neither version is lost.
+async fn save_open(
+    lib: Library,
+    state: RwSignal<EditorState>,
+    store: &Store,
+) -> Result<(), StorageError> {
+    loop {
+        let (doc, count) = state.with_untracked(|s| (s.doc().clone(), s.change_count()));
+        lib.autosave.update_value(|a| a.started());
+        let result = store.put(&doc, lib.known.get_value().as_deref()).await;
+        let still_open = state.with_untracked(|s| s.doc().id == doc.id);
+        let why = match result {
+            Err(StorageError::Changed) => EN.changed_elsewhere,
+            Err(StorageError::Deleted) => EN.deleted_elsewhere,
+            // another design was opened meanwhile, with a count of its own
+            _ if !still_open => return result.map(|_| ()),
+            _ => {
+                lib.autosave
+                    .update_value(|a| a.finished_at(count, result.is_ok(), now()));
+                return result.map(|stamp| lib.known.set_value(Some(stamp)));
+            }
+        };
+        if still_open {
+            let copy = uuid::Uuid::new_v4();
+            crate::garden::copy_part(doc.id, copy);
+            lib.known.set_value(None);
+            state.update(|s| s.become_copy(copy));
+            lib.message.set(Some(why));
+            lib.designs_open.set(true);
+        }
+    }
+}
+
 /// Make sure the open design is safely stored before switching away from it.
 /// Returns false (and says why) when switching would lose work.
 pub async fn leave_current(lib: Library, state: RwSignal<EditorState>) -> bool {
-    use loma_editor::strings::EN;
     let Some(store) = lib.store.get_value() else {
         lib.message.set(Some(EN.storage_needed));
         return false;
     };
-    let (doc, count) = state.with_untracked(|s| (s.doc().clone(), s.change_count()));
-    lib.autosave.update_value(|a| a.observe(count, now()));
-    if !lib.autosave.with_value(Autosave::is_dirty) {
-        return true; // already stored (or a blank design with nothing to lose)
-    }
-    lib.autosave.update_value(|a| a.started());
-    let result = store.put(&doc).await;
-    lib.autosave
-        .update_value(|a| a.finished_at(count, result.is_ok(), now()));
-    if result.is_err() {
-        lib.status.set(SaveStatus::Unsaved);
-        lib.message.set(Some(EN.switch_blocked));
-        return false;
+    // again if it changed while it was being stored
+    while lib.has_unsaved(state) {
+        if save_open(lib, state, &store).await.is_err() {
+            lib.status.set(SaveStatus::Unsaved);
+            lib.message.set(Some(EN.switch_blocked));
+            return false;
+        }
     }
     true
+}
+
+/// Start storing the open design now.
+fn save_now(lib: Library, state: RwSignal<EditorState>, store: Store) {
+    spawn_local(async move {
+        let result = save_open(lib, state, &store).await;
+        let ok = result.is_ok();
+        lib.status.set(match result {
+            // changed again while it was being stored
+            Ok(()) if lib.has_unsaved(state) => SaveStatus::Saving,
+            Ok(()) => SaveStatus::Saved,
+            Err(StorageError::Unavailable(_)) => SaveStatus::Unavailable,
+            Err(_) => SaveStatus::Unsaved,
+        });
+        if ok {
+            refresh_summaries(lib).await;
+        }
+    });
 }
 
 fn tick(lib: Library, state: RwSignal<EditorState>) {
@@ -110,32 +167,52 @@ fn tick(lib: Library, state: RwSignal<EditorState>) {
         }
         return;
     };
-    if !lib.autosave.with_value(|a| a.due(t, busy)) {
-        return;
+    if lib.autosave.with_value(|a| a.due(t, busy)) {
+        save_now(lib, state, store);
     }
-    lib.autosave.update_value(|a| a.started());
-    if lib.status.get_untracked() != SaveStatus::Unsaved {
-        lib.status.set(SaveStatus::Saving); // keep "will retry" steady while retrying
-    }
-    let doc = state.with_untracked(|s| s.doc().clone());
-    spawn_local(async move {
-        let result = store.put(&doc).await;
-        let ok = result.is_ok();
-        lib.autosave
-            .update_value(|a| a.finished_at(count, ok, now()));
-        lib.status.set(match result {
-            Ok(()) => SaveStatus::Saved,
-            Err(StorageError::Unavailable(_)) => SaveStatus::Unavailable,
-            Err(_) => SaveStatus::Unsaved,
-        });
-        if ok {
-            refresh_summaries(lib).await;
+}
+
+/// Say "Saving…" from the moment something changes, and don't lose the last
+/// change when the page is hidden or left.
+fn keep_last_change(lib: Library, state: RwSignal<EditorState>) {
+    let count = Memo::new(move |_| state.with(|s| s.change_count()));
+    Effect::new(move |_| {
+        count.get();
+        // "will retry" and "unavailable" stay until a save works
+        if lib.has_unsaved(state) && lib.status.get_untracked() == SaveStatus::Saved {
+            lib.status.set(SaveStatus::Saving);
+        }
+    });
+    let hurry = move || {
+        let unsaved = lib.has_unsaved(state);
+        if unsaved && let Some(store) = lib.store.get_value() {
+            save_now(lib, state, store);
+        }
+        unsaved
+    };
+    let _ = window_event_listener(leptos::ev::visibilitychange, move |_| {
+        if document().visibility_state() == web_sys::VisibilityState::Hidden {
+            hurry();
+        }
+    });
+    let _ = window_event_listener(leptos::ev::beforeunload, move |e| {
+        // a value typed in a box counts once the box is left
+        if let Some(el) = document().active_element()
+            && let Ok(el) = el.dyn_into::<web_sys::HtmlElement>()
+        {
+            let _ = el.blur();
+        }
+        // a save started now may not finish, so the browser asks first
+        if hurry() {
+            e.prevent_default();
+            e.set_return_value("unsaved"); // older browsers
         }
     });
 }
 
 /// Open storage, reopen the most recently edited design and start autosaving.
 pub fn provide_library(state: RwSignal<EditorState>) -> Library {
+    let designs_open = RwSignal::new(false);
     let lib = Library {
         store: StoredValue::new_local(None),
         status: RwSignal::new(SaveStatus::Saved),
@@ -143,22 +220,21 @@ pub fn provide_library(state: RwSignal<EditorState>) -> Library {
         message: RwSignal::new(None),
         plants: RwSignal::new(Vec::new()),
         autosave: StoredValue::new_local(Autosave::new(0)),
+        known: StoredValue::new_local(None),
+        designs_open,
     };
     provide_context(lib);
-    let designs_open = RwSignal::new(false);
     provide_context(DesignsOpen(designs_open));
     provide_context(ImportMessage(lib.message));
     spawn_local(async move {
         let on_blocked = move || {
-            lib.message
-                .set(Some(loma_editor::strings::EN.update_blocked));
+            lib.message.set(Some(EN.update_blocked));
             designs_open.set(true);
         };
         let on_newer = move || {
             lib.store.set_value(None);
             lib.status.set(SaveStatus::Unavailable);
-            lib.message
-                .set(Some(loma_editor::strings::EN.newer_elsewhere));
+            lib.message.set(Some(EN.newer_elsewhere));
             designs_open.set(true);
         };
         let store = match storage::open(on_blocked, on_newer).await {
@@ -169,7 +245,7 @@ pub fn provide_library(state: RwSignal<EditorState>) -> Library {
             }
         };
         lib.store.set_value(Some(store.clone()));
-        if lib.message.get_untracked() == Some(loma_editor::strings::EN.update_blocked) {
+        if lib.message.get_untracked() == Some(EN.update_blocked) {
             lib.message.set(None); // the other tab let go; the update finished
         }
         if let Ok(plants) = store.list_plants().await {
@@ -186,15 +262,17 @@ pub fn provide_library(state: RwSignal<EditorState>) -> Library {
             records.clone(),
             state,
         ));
-        // Only replace the blank start-up design if nothing has been drawn yet.
-        let untouched = state.with_untracked(|s| s.change_count() == 0);
-        if let Some(doc) = records.iter().find_map(|r| parse(r).ok())
-            && untouched
-        {
-            state.update(|s| s.open_document(doc));
+        // Only replace the blank start-up design if nothing has been drawn yet,
+        // or is being drawn.
+        // Otherwise it goes on being saved like any other.
+        if state.with_untracked(|s| s.change_count() == 0 && !s.is_busy()) {
+            match newest(&records) {
+                Some((doc, stamp)) => show(lib, state, doc, Some(stamp)),
+                None => lib.reset_autosave(0),
+            }
         }
-        lib.reset_autosave(state.with_untracked(|s| s.change_count()));
     });
+    keep_last_change(lib, state);
     let _ = set_interval_with_handle(move || tick(lib, state), Duration::from_millis(250));
     lib
 }
@@ -211,8 +289,17 @@ fn current_id(state: RwSignal<EditorState>) -> String {
     state.with_untracked(|s| s.doc().id.to_string())
 }
 
+/// The most recently changed design that opens, and its stamp.
+fn newest(records: &[StoredDesign]) -> Option<(Document, String)> {
+    records
+        .iter()
+        .find_map(|r| Some((parse(r).ok()?, r.stamp.clone())))
+}
+
 /// Open `doc` in the editor and start autosaving it from a clean slate.
-fn show(lib: Library, state: RwSignal<EditorState>, doc: Document) {
+/// `known` is its stamp, None if it isn't stored.
+fn show(lib: Library, state: RwSignal<EditorState>, doc: Document, known: Option<String>) {
+    lib.known.set_value(known);
     state.update(|s| s.open_document(doc));
     lib.reset_autosave(state.with_untracked(|s| s.change_count()));
 }
@@ -225,20 +312,24 @@ pub async fn new_design_from(
     state: RwSignal<EditorState>,
     template: Option<loma_editor::templates::TemplateId>,
 ) -> bool {
+    lib.message.set(None);
     if !leave_current(lib, state).await {
         return false;
     }
-    create_new(lib, state, template).await;
+    let (doc, stamp) = make_new(lib, template).await;
+    // the current design may have changed while the new one was being stored
+    if !leave_current(lib, state).await {
+        return false;
+    }
+    show_new(lib, state, doc, stamp).await;
     true
 }
 
-/// Create, store and open a new design without touching the current one.
-async fn create_new(
+/// Create and store a new design. No stamp: it couldn't be stored.
+async fn make_new(
     lib: Library,
-    state: RwSignal<EditorState>,
     template: Option<loma_editor::templates::TemplateId>,
-) {
-    lib.message.set(None);
+) -> (Document, Option<String>) {
     refresh_summaries(lib).await; // names must include a just-saved rename
     let names: Vec<String> = lib
         .summaries
@@ -250,15 +341,31 @@ async fn create_new(
             let base = loma_editor::templates::templates()
                 .into_iter()
                 .find(|t| t.id == id)
-                .map_or(loma_editor::strings::EN.new_design_name, |t| t.name);
+                .map_or(EN.new_design_name, |t| t.name);
             let name = loma_editor::library::next_name(base, &refs);
             loma_editor::templates::instantiate(id, &name, now())
         }
     };
-    if let Some(store) = lib.store.get_value() {
-        let _ = store.put(&doc).await;
+    let stamp = match lib.store.get_value() {
+        Some(store) => store.put_new(&doc).await.ok(),
+        None => None,
+    };
+    (doc, stamp)
+}
+
+/// Open a design from `make_new`.
+async fn show_new(
+    lib: Library,
+    state: RwSignal<EditorState>,
+    doc: Document,
+    stamp: Option<String>,
+) {
+    let stored = stamp.is_some();
+    show(lib, state, doc, stamp);
+    if !stored && lib.store.with_value(Option::is_some) {
+        lib.autosave.update_value(Autosave::unstored);
+        lib.status.set(SaveStatus::Unsaved);
     }
-    show(lib, state, doc);
     refresh_summaries(lib).await;
 }
 
@@ -268,18 +375,20 @@ pub async fn open_design(lib: Library, state: RwSignal<EditorState>, id: String)
     if id == current_id(state) {
         return true;
     }
+    lib.message.set(None);
     if !leave_current(lib, state).await {
         return false;
     }
-    lib.message.set(None);
     let Some(store) = lib.store.get_value() else {
         return false;
     };
     let mut opened = false;
     if let Ok(Some(record)) = store.get(&id).await
         && let Ok(doc) = parse(&record)
+        // the current design may have changed while this one was being read
+        && leave_current(lib, state).await
     {
-        show(lib, state, doc);
+        show(lib, state, doc, Some(record.stamp));
         opened = true;
     }
     refresh_summaries(lib).await;
@@ -292,6 +401,7 @@ pub async fn delete_design(lib: Library, state: RwSignal<EditorState>, id: Strin
     let Some(store) = lib.store.get_value() else {
         return;
     };
+    lib.message.set(None);
     let deleting_open = id == current_id(state);
     if deleting_open {
         // the open design is going away: stop autosave from writing it back
@@ -300,13 +410,14 @@ pub async fn delete_design(lib: Library, state: RwSignal<EditorState>, id: Strin
     let _ = store.delete(&id).await;
     if deleting_open {
         let next = match store.list().await {
-            Ok(records) => records.iter().find_map(|r| parse(r).ok()),
+            Ok(records) => newest(&records),
             Err(_) => None,
         };
         match next {
-            Some(doc) => show(lib, state, doc),
+            Some((doc, stamp)) => show(lib, state, doc, Some(stamp)),
             None => {
-                create_new(lib, state, None).await;
+                let (doc, stamp) = make_new(lib, None).await;
+                show_new(lib, state, doc, stamp).await;
                 return;
             }
         }
@@ -320,10 +431,11 @@ pub async fn import_file(
     state: RwSignal<EditorState>,
     message: RwSignal<Option<&'static str>>,
 ) {
-    let Some(text) = crate::files::pick_file(".json,.loma.json,application/json").await else {
-        return;
-    };
-    import_text(lib, state, &text, message).await;
+    match crate::files::pick_file(".json,.loma.json,application/json").await {
+        Ok(Some(text)) => import_text(lib, state, &text, message).await,
+        Ok(None) => {}
+        Err(_) => message.set(Some(EN.import_failed)),
+    }
 }
 
 /// Import a design from file contents (picked or dropped on the plan).
@@ -333,7 +445,6 @@ pub async fn import_text(
     text: &str,
     message: RwSignal<Option<&'static str>>,
 ) {
-    use loma_editor::strings::EN;
     let doc = match io::from_json(text) {
         Ok(doc) => doc,
         Err(io::LoadError::TooNew(_)) => {
@@ -349,12 +460,7 @@ pub async fn import_text(
     if !leave_current(lib, state).await {
         return;
     }
-    let ids: Vec<uuid::Uuid> = lib.summaries.with_untracked(|s| {
-        s.iter()
-            .filter_map(|d| uuid::Uuid::parse_str(&d.id).ok())
-            .collect()
-    });
-    let doc = loma_editor::library::prepare_import(doc, &ids, now());
+    let mut doc = loma_editor::library::prepare_import(doc, &[], now());
     // store any photos the file carries before opening the design
     if let Some(store) = lib.store.get_value() {
         for image in io::extract_images(text) {
@@ -392,13 +498,26 @@ pub async fn import_text(
         }
         lib.plants.update(|l| l.extend(kept));
     }
-    if let Some(store) = lib.store.get_value()
-        && store.put(&doc).await.is_err()
-    {
-        message.set(Some(EN.switch_blocked));
-        return;
+    let mut stamp = None;
+    if let Some(store) = lib.store.get_value() {
+        let mut stored = store.put_new(&doc).await;
+        if stored == Err(StorageError::Changed) {
+            // it's here already: keep both
+            doc = loma_editor::library::prepare_import(doc.clone(), &[doc.id], now());
+            stored = store.put_new(&doc).await;
+        }
+        match stored {
+            Ok(s) => stamp = Some(s),
+            Err(_) => {
+                message.set(Some(EN.switch_blocked));
+                return;
+            }
+        }
     }
-    show(lib, state, doc);
+    // the current design may have changed while this one was being stored
+    if leave_current(lib, state).await {
+        show(lib, state, doc, stamp);
+    }
     refresh_summaries(lib).await;
 }
 
@@ -472,9 +591,9 @@ fn DesignRow(summary: DesignSummary) -> impl IntoView {
     };
     let can_open = summary.error.is_none();
     let detail = match (&summary.error, &summary.size) {
-        (Some(_), _) => loma_editor::strings::EN.cant_open.to_string(),
+        (Some(_), _) => EN.cant_open.to_string(),
         (None, Some(size)) => size.clone(),
-        (None, None) => loma_editor::strings::EN.no_plot_yet.to_string(),
+        (None, None) => EN.no_plot_yet.to_string(),
     };
     let when = loma_editor::library::relative_time(now(), summary.modified);
     let open_id = id.clone();
@@ -485,8 +604,9 @@ fn DesignRow(summary: DesignSummary) -> impl IntoView {
                 on:click=move |_| {
                     let id = open_id.clone();
                     spawn_local(async move {
-                        if open_design(lib, state, id).await {
-                            open.set(false); // stays open to show why if it didn't switch
+                        // stays open while there is something to say
+                        if open_design(lib, state, id).await && lib.message.get_untracked().is_none() {
+                            open.set(false);
                         }
                     });
                 }>
@@ -498,17 +618,17 @@ fn DesignRow(summary: DesignSummary) -> impl IntoView {
                 let id = delete_id.clone();
                 view! {
                     <div class="confirm">
-                        <span>{loma_editor::strings::EN.delete_confirm}</span>
+                        <span>{EN.delete_confirm}</span>
                         <button class="danger" on:click=move |_| {
                             let id = id.clone();
                             spawn_local(async move { delete_design(lib, state, id).await });
-                        }>{loma_editor::strings::EN.delete_design}</button>
-                        <button on:click=move |_| confirming.set(false)>{loma_editor::strings::EN.keep}</button>
+                        }>{EN.delete_design}</button>
+                        <button on:click=move |_| confirming.set(false)>{EN.keep}</button>
                     </div>
                 }
             }>
-                <button class="icon-btn design-delete" aria-label=loma_editor::strings::EN.delete_design
-                    data-tip=loma_editor::strings::EN.delete_design on:click=move |_| confirming.set(true)>
+                <button class="icon-btn design-delete" aria-label=EN.delete_design
+                    data-tip=EN.delete_design on:click=move |_| confirming.set(true)>
                     {crate::icons::icon(crate::icons::Icon::Delete)}
                 </button>
             </Show>
@@ -519,7 +639,6 @@ fn DesignRow(summary: DesignSummary) -> impl IntoView {
 /// The "My designs" card, opened from the title card.
 #[component]
 pub fn MyDesigns() -> impl IntoView {
-    use loma_editor::strings::EN;
     let state = expect_context::<RwSignal<EditorState>>();
     let lib = expect_context::<Library>();
     let DesignsOpen(open) = expect_context::<DesignsOpen>();

@@ -5,13 +5,15 @@
 use idb::{Database, DatabaseEvent, Factory, KeyPath, ObjectStoreParams, TransactionMode};
 use loma_core::io;
 use loma_core::model::{Document, PlantDef};
+use loma_editor::library::{Replace, may_replace};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::{JsCast, JsValue};
 
 const DB_NAME: &str = "loma";
 /// 1: designs. 2: adds the images store (traced photos). 3: adds the plants
-/// store (the person's own plants).
-const DB_VERSION: u32 = 3;
+/// store (the person's own plants). 4: nothing new, but designs carry stamps
+/// from here on, so tabs on an older version, which don't check them, must let go.
+const DB_VERSION: u32 = 4;
 const STORE: &str = "designs";
 const IMAGES: &str = "images";
 const PLANTS: &str = "plants";
@@ -22,6 +24,10 @@ pub enum StorageError {
     Unavailable(String),
     /// The browser refused because storage is full.
     Quota,
+    /// Another tab changed the design since this one read it. Nothing was written.
+    Changed,
+    /// Another tab deleted it. Nothing was written.
+    Deleted,
     Other(String),
 }
 
@@ -31,11 +37,17 @@ pub struct StoredDesign {
     pub name: String,
     pub modified: i64,
     pub json: String,
+    /// Which save this is (see `may_replace`); empty on designs stored by
+    /// older versions.
+    #[serde(default)]
+    pub stamp: String,
 }
 
 #[derive(Clone)]
 pub struct Store {
     db: std::rc::Rc<Database>,
+    /// Starts the stamp of everything this tab stores.
+    tab: std::rc::Rc<str>,
 }
 
 fn classify(e: idb::Error) -> StorageError {
@@ -93,18 +105,43 @@ pub async fn open(
     });
     Ok(Store {
         db: std::rc::Rc::new(db),
+        tab: format!("{}:", uuid::Uuid::new_v4()).into(),
     })
 }
 
 impl Store {
-    /// Save (insert or replace) a design.
-    pub async fn put(&self, doc: &Document) -> Result<(), StorageError> {
+    /// Save a design and return its new stamp. `known` is the stamp it had when
+    /// this tab last read or wrote it, None for one this tab never saw stored.
+    /// A version from another tab is never replaced: the check and the write
+    /// are one transaction.
+    pub async fn put(&self, doc: &Document, known: Option<&str>) -> Result<String, StorageError> {
+        self.write(doc, |stored| may_replace(stored, known, &self.tab))
+            .await
+    }
+
+    /// Store a design that isn't here yet, and return its stamp. `Changed` if
+    /// one with its id is.
+    pub async fn put_new(&self, doc: &Document) -> Result<String, StorageError> {
+        self.write(doc, |stored| match stored {
+            None => Replace::Yes,
+            Some(_) => Replace::Changed,
+        })
+        .await
+    }
+
+    /// Save a design if `may` agrees, given the stamp of the one stored now.
+    async fn write(
+        &self,
+        doc: &Document,
+        may: impl Fn(Option<&str>) -> Replace,
+    ) -> Result<String, StorageError> {
         let json = io::to_json(doc).map_err(|e| StorageError::Other(e.to_string()))?;
         let record = StoredDesign {
             id: doc.id.to_string(),
             name: doc.name.clone(),
             modified: doc.modified,
             json,
+            stamp: format!("{}{}", self.tab, uuid::Uuid::new_v4()),
         };
         let value = serde_wasm_bindgen::to_value(&record)
             .map_err(|e| StorageError::Other(e.to_string()))?;
@@ -113,13 +150,29 @@ impl Store {
             .transaction(&[STORE], TransactionMode::ReadWrite)
             .map_err(classify)?;
         let store = tx.object_store(STORE).map_err(classify)?;
+        let there: Option<JsValue> = store
+            .get(JsValue::from_str(&record.id))
+            .map_err(classify)?
+            .await
+            .map_err(classify)?;
+        let stamp = there.map(|v| {
+            js_sys::Reflect::get(&v, &JsValue::from_str("stamp"))
+                .ok()
+                .and_then(|s| s.as_string())
+                .unwrap_or_default()
+        });
+        match may(stamp.as_deref()) {
+            Replace::Yes => {}
+            Replace::Changed => return Err(StorageError::Changed),
+            Replace::Deleted => return Err(StorageError::Deleted),
+        }
         store
             .put(&value, None)
             .map_err(classify)?
             .await
             .map_err(classify)?;
         tx.commit().map_err(classify)?.await.map_err(classify)?;
-        Ok(())
+        Ok(record.stamp)
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<StoredDesign>, StorageError> {

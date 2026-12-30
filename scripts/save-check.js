@@ -1,0 +1,407 @@
+// Checks, in a real browser, that saving and importing never lose work.
+// Needs Playwright (npm i -D playwright, or point PLAYWRIGHT at a copy) and a
+// built app:   trunk build --release && node scripts/save-check.js
+// Uses its own empty browser profiles, never yours.
+//   CHROMIUM=/path/to/browser   use this browser instead of Playwright's own
+//   DIST=/path/to/dist          check another build
+//   node scripts/save-check.js import tabs     run only some checks
+const fs = require("fs");
+const http = require("http");
+const os = require("os");
+const path = require("path");
+const { chromium } = require(process.env.PLAYWRIGHT || "playwright");
+
+const DIST = process.env.DIST || path.join(__dirname, "../crates/loma-web/dist");
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm" };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let base;
+
+const ID = "8716c3d4-3c67-4bed-978b-966ddd620ae6";
+/** A small valid design file. */
+function design(name = "Test") {
+  const file = JSON.parse(fs.readFileSync(path.join(__dirname, "../crates/loma-core/tests/fixtures/house_v6.loma.json"), "utf8"));
+  return JSON.stringify({ ...file, id: ID, name });
+}
+
+/** Every stored design: name, id and number of objects. */
+const stored = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((res, rej) => {
+        const open = indexedDB.open("loma");
+        open.onerror = () => rej(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const all = db.transaction("designs").objectStore("designs").getAll();
+          all.onsuccess = () => {
+            db.close();
+            res(all.result.map((r) => ({ id: r.id, name: r.name, objects: JSON.parse(r.json).objects.length })));
+          };
+        };
+      }),
+  );
+
+async function until(what, f, ms = 8000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await f();
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`waited too long for: ${what}`);
+    await sleep(40);
+  }
+}
+const check = (what, ok, seen) => {
+  if (!ok) throw new Error(`${what}; saw ${JSON.stringify(seen)}`);
+};
+
+async function visit(context, before) {
+  const page = await context.newPage();
+  if (before) await page.addInitScript(before);
+  await page.goto(base);
+  await page.waitForSelector("svg.plan");
+  if (!before) await sleep(500);
+  return page;
+}
+const title = (page) => page.locator(".design-title-text").innerText();
+const status = (page) => page.locator(".save-status").getAttribute("data-status");
+const panel = async (page) => {
+  if (!(await page.locator("#design-name").count())) await page.locator(".design-btn").click();
+};
+async function rename(page, name) {
+  await panel(page);
+  await page.locator("#design-name").fill(name);
+  await page.locator("#design-name").press("Tab");
+}
+async function drop(page, text) {
+  await page.evaluate((text) => {
+    const data = new DataTransfer();
+    data.items.add(new File([text], "x.loma.json", { type: "application/json" }));
+    document.querySelector("svg.plan").dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+  }, text);
+  await until("the dropped design to open", async () => (await stored(page)).some((d) => d.id === ID));
+  await sleep(200);
+}
+async function drawBed(page) {
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Garden", exact: true }).first().click();
+  await page.keyboard.press("r");
+  await page.mouse.move(500, 300);
+  await page.mouse.down();
+  await page.mouse.move(700, 450, { steps: 4 });
+  await page.mouse.up();
+}
+const saved = (page) => until("Saved", async () => (await status(page)) === "saved");
+const settled = async (page) => (await sleep(1300), await saved(page));
+
+const checks = {
+  /** The Import button reads the file, and says so when it can't. */
+  async import(context) {
+    const page = await visit(context);
+    await drop(page, design("Backup"));
+    await panel(page);
+    const [download] = await Promise.all([
+      page.waitForEvent("download"),
+      page.getByRole("button", { name: /Download \.loma/ }).click(),
+    ]);
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "loma-")), "backup.loma.json");
+    await download.saveAs(file);
+    const bad = file.replace("backup", "bad");
+    fs.writeFileSync(bad, "not a design");
+    const pick = async (f) => {
+      await panel(page);
+      const [chooser] = await Promise.all([
+        page.waitForEvent("filechooser"),
+        page.getByRole("button", { name: /^Import/ }).click(),
+      ]);
+      await chooser.setFiles(f);
+    };
+    await pick(file);
+    await until("the imported design", async () => (await title(page)) === "Backup (imported)");
+    const list = await stored(page);
+    check("both designs are kept, with the same objects", list.length === 2 && list[0].objects === list[1].objects, list);
+    await pick(bad);
+    await until("a message about the bad file", async () => (await page.locator(".file-message").count()) > 0);
+    check("a bad file changes nothing", (await stored(page)).length === 2, await stored(page));
+  },
+
+  /** Two tabs editing one design: both edits survive. */
+  async tabs(context) {
+    const a = await visit(context);
+    await drop(a, design());
+    const before = (await stored(a))[0].objects;
+    const b = await visit(context);
+    await drawBed(a);
+    await settled(a);
+    await rename(b, "Tab B");
+    await settled(b);
+    let list = await stored(b);
+    const kept = list.find((d) => d.id === ID);
+    check("tab A's bed is still there", kept && kept.objects === before + 1 && kept.name === "Test", list);
+    check("tab B's rename is kept as a copy", list.length === 2 && list.some((d) => d.name === "Tab B (copy)"), list);
+    check("tab B now shows the copy", (await title(b)) === "Tab B (copy)", await title(b));
+    check("and says why", /another tab/.test(await b.locator(".file-message").innerText()), "");
+    // both go on saving to their own design
+    await rename(b, "Mine");
+    await settled(b);
+    await rename(a, "Theirs");
+    await settled(a);
+    list = await stored(a);
+    check("each tab keeps its own", list.length === 2 && list.map((d) => d.name).sort().join() === "Mine,Theirs", list);
+  },
+
+  /** A design deleted in one tab and edited in another isn't lost or brought back. */
+  async deleted(context) {
+    const a = await visit(context);
+    await drop(a, design());
+    const b = await visit(context);
+    await panel(a);
+    await a.locator(".design-row.current .design-delete").click();
+    await a.locator(".confirm .danger").click();
+    await until("the design to go", async () => !(await stored(a)).some((d) => d.id === ID));
+    await rename(b, "Edited");
+    await settled(b);
+    const list = await stored(b);
+    check("the deleted design stays deleted", !list.some((d) => d.id === ID), list);
+    check("the edit is kept as a copy", list.some((d) => d.name === "Edited (copy)"), list);
+  },
+
+  /** Importing where this tab's list is out of date replaces nothing. */
+  async stale(context) {
+    const a = await visit(context);
+    const b = await visit(context);
+    await drop(b, design());
+    await drawBed(b);
+    await settled(b);
+    const [newer] = await stored(b);
+    await a.evaluate(() => (window.__before = true));
+    await drop(a, design());
+    await until("the import", async () => (await title(a)) === "Test (imported)");
+    const list = await stored(a);
+    check("the newer design is untouched", list.find((d) => d.id === ID)?.objects === newer.objects, list);
+    check("the import is separate", list.length === 2, list);
+  },
+
+  /** Switching designs while a save is under way isn't taken for another tab. */
+  async quick(context) {
+    const page = await visit(context);
+    await drop(page, design());
+    for (let i = 0; i < 6; i++) {
+      await rename(page, `Name ${i}`);
+      await sleep(700 + i * 90); // around the moment a save starts
+      await rename(page, `Again ${i}`);
+      await page.getByRole("button", { name: /^New design/ }).click();
+      await page.keyboard.press("Escape");
+      await sleep(100);
+    }
+    await settled(page);
+    const list = await stored(page);
+    check("one tab never makes a copy", list.length === 1 && list[0].name === "Again 5", list);
+  },
+
+  /** "Saved" goes the moment something changes, and comes back once it's stored. */
+  async label(context) {
+    const page = await visit(context);
+    await drop(page, design());
+    await saved(page);
+    await panel(page);
+    await page.locator("#design-name").fill("Fast edit");
+    const shown = await page.evaluate(async () => {
+      document.querySelector("#design-name").dispatchEvent(new Event("change", { bubbles: true }));
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      return document.querySelector(".save-status").dataset.status;
+    });
+    check("not Saved while it isn't", shown === "saving", shown);
+    await saved(page);
+    check("stored once it says Saved", (await stored(page))[0].name === "Fast edit", await stored(page));
+  },
+
+  /** Leaving with an unsaved change asks first; hiding the tab saves at once. */
+  async leaving(context) {
+    const page = await visit(context);
+    await drop(page, design());
+    await saved(page);
+    let asked = 0;
+    page.on("dialog", (d) => (asked++, d.type() === "beforeunload" ? d.dismiss() : d.accept()));
+    await rename(page, "Quick");
+    page.reload({ timeout: 1500 }).catch(() => {});
+    await until("the browser to ask", async () => asked === 1);
+    await until("the edit to be stored", async () => (await stored(page))[0].name === "Quick");
+    await saved(page);
+    await rename(page, "Hidden");
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
+    });
+    await until("a save at once", async () => (await stored(page))[0].name === "Hidden", 400);
+    await saved(page);
+    await page.reload();
+    check("nothing to ask about once saved", asked === 1, asked);
+    // a name typed, but the box not left yet
+    await page.waitForSelector("svg.plan");
+    await until("the design", async () => (await title(page)) === "Hidden");
+    await panel(page);
+    await page.locator("#design-name").pressSequentially(" too");
+    page.reload({ timeout: 1500 }).catch(() => {});
+    await until("the browser to ask again", async () => asked === 2);
+    await until("the typed name to be stored", async () => /too/.test((await stored(page))[0].name));
+  },
+
+  /** An edit made while another design is on its way isn't dropped. */
+  async between(context) {
+    const page = await visit(context, () => {
+      // reading designs takes 600 ms longer once __slow is set
+      for (const name of ["get", "getAll"]) {
+        const read = IDBObjectStore.prototype[name];
+        IDBObjectStore.prototype[name] = function (...args) {
+          const request = read.apply(this, args);
+          if (!window.__slow || this.name !== "designs" || this.transaction.mode !== "readonly") return request;
+          const listen = request.addEventListener.bind(request);
+          const late = (f) => (e) => setTimeout(() => (f.handleEvent ? f.handleEvent(e) : f.call(request, e)), 600);
+          request.addEventListener = (type, f, o) => listen(type, type === "success" ? late(f) : f, o);
+          Object.defineProperty(request, "onsuccess", { set: (f) => f && listen("success", late(f)) });
+          return request;
+        };
+      }
+    });
+    await sleep(500);
+    await drop(page, design("First"));
+    await panel(page);
+    await page.getByRole("button", { name: /^New design/ }).click();
+    await page.locator(".template-tile").first().click();
+    await until("the new design", async () => (await title(page)) !== "First");
+    await rename(page, "Second");
+    await settled(page);
+    await page.evaluate(() => (window.__slow = true));
+    await panel(page);
+    await page.locator(".design-open", { hasText: "First" }).click();
+    await rename(page, "Edited while opening");
+    await until("First to open", async () => (await title(page)) === "First");
+    let names = (await stored(page)).map((d) => d.name);
+    check("opening keeps the edit", names.includes("Edited while opening"), names);
+    await panel(page);
+    await page.getByRole("button", { name: /^New design/ }).click();
+    await page.locator(".template-tile").nth(1).click();
+    await page.evaluate(() => {
+      const box = document.querySelector("#design-name") || (document.querySelector(".design-btn").click(), null);
+      return box && ((box.value = "Edited before new"), box.dispatchEvent(new Event("change", { bubbles: true })));
+    });
+    await page.evaluate(async () => {
+      await new Promise((r) => requestAnimationFrame(r));
+      const box = document.querySelector("#design-name");
+      box.value = "Edited before new";
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await until("the new design", async () => !/First|Edited/.test(await title(page)));
+    names = (await stored(page)).map((d) => d.name);
+    check("a new design keeps the edit", names.includes("Edited before new"), names);
+  },
+
+  /** The reason for a copy is shown even when it's made on the way to a new design. */
+  async told(context) {
+    const a = await visit(context);
+    await drop(a, design());
+    const b = await visit(context);
+    await rename(a, "From A");
+    await settled(a);
+    await rename(b, "From B");
+    await b.getByRole("button", { name: /^New design/ }).click();
+    await b.locator(".template-tile").first().click();
+    await until("the message", async () => /another tab/.test((await b.locator(".file-message").allInnerTexts()).join()));
+    const names = (await stored(b)).map((d) => d.name);
+    check("both are kept", names.includes("From A") && names.includes("From B (copy)"), names);
+  },
+
+  /** A tab still on an older version lets go, so it can't write over this one. */
+  async older(context) {
+    const old = await context.newPage();
+    await old.goto(base + "blank");
+    await old.evaluate(
+      ([id, json]) =>
+        new Promise((res) => {
+          const open = indexedDB.open("loma", 3);
+          open.onupgradeneeded = () => {
+            open.result.createObjectStore("designs", { keyPath: "id" }).put({ id, name: "Old", modified: 5, json });
+            open.result.createObjectStore("images");
+            open.result.createObjectStore("plants", { keyPath: "id" });
+          };
+          open.onsuccess = () => {
+            open.result.onversionchange = () => (open.result.close(), (window.__letGo = true));
+            res();
+          };
+        }),
+      [ID, design("Old")],
+    );
+    const page = await visit(context);
+    check("the older tab was told", await old.evaluate(() => window.__letGo), "nothing");
+    check("the stored design opens", (await title(page)) === "Old", await title(page));
+    await rename(page, "Now new");
+    await settled(page);
+    const list = await stored(page);
+    check("and is saved in place", list.length === 1 && list[0].name === "Now new", list);
+  },
+
+  /** An edit made before the list of designs has loaded is saved too. */
+  async early(context) {
+    const first = await visit(context);
+    await drop(first, design());
+    await first.close();
+    // a slow start: the list of designs takes 4 s to arrive
+    const page = await visit(context, () => {
+      const getAll = IDBObjectStore.prototype.getAll;
+      IDBObjectStore.prototype.getAll = function (...args) {
+        const request = getAll.apply(this, args);
+        if (this.name !== "designs" || window.__asked) return request;
+        window.__asked = performance.now();
+        const listen = request.addEventListener.bind(request);
+        const late = (f) => (e) => setTimeout(() => (f.handleEvent ? f.handleEvent(e) : f.call(request, e)), 4000);
+        request.addEventListener = (type, f, o) => listen(type, type === "success" ? late(f) : f, o);
+        Object.defineProperty(request, "onsuccess", { set: (f) => f && listen("success", late(f)) });
+        return request;
+      };
+    });
+    await page.waitForFunction(() => window.__asked && performance.now() - window.__asked > 3500);
+    await drawBed(page);
+    await sleep(3000);
+    await saved(page);
+    const list = await stored(page);
+    check("the early edit is stored", list.length === 2 && list.some((d) => d.id !== ID && d.objects === 1), list);
+  },
+};
+
+function serve() {
+  const server = http.createServer((req, res) => {
+    const name = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (name === "/blank") return res.writeHead(200, { "content-type": "text/html" }).end("blank");
+    const file = path.join(DIST, name.endsWith("/") ? name + "index.html" : name);
+    if (!file.startsWith(DIST) || !fs.existsSync(file)) return res.writeHead(404).end();
+    res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream" });
+    fs.createReadStream(file).pipe(res);
+  });
+  return new Promise((r) => server.listen(0, "127.0.0.1", () => r(server)));
+}
+
+(async () => {
+  const only = process.argv.slice(2);
+  const server = await serve();
+  base = `http://127.0.0.1:${server.address().port}/`;
+  const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
+  let failed = 0;
+  await Promise.all(
+    Object.entries(checks)
+      .filter(([name]) => !only.length || only.includes(name))
+      .map(async ([name, run]) => {
+        const context = await browser.newContext({ viewport: { width: 1360, height: 830 }, serviceWorkers: "block" });
+        context.setDefaultTimeout(8000);
+        try {
+          await run(context);
+          console.log(`ok    ${name}`);
+        } catch (e) {
+          failed++;
+          console.log(`FAIL  ${name}: ${String(e.message).split("\n")[0]}`);
+        }
+      }),
+  );
+  await browser.close();
+  server.close();
+  process.exit(failed ? 1 : 0);
+})();

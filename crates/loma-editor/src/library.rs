@@ -21,6 +21,34 @@ pub struct Autosave {
     in_flight: bool,
     /// No save before this time (set after a failure).
     retry_at: i64,
+    /// The design isn't stored at all, whatever the count says.
+    unstored: bool,
+}
+
+/// What a save may do, given the stamp of the stored design.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replace {
+    /// Nothing newer is there: write it.
+    Yes,
+    /// Someone else wrote it since this tab read it.
+    Changed,
+    /// Someone else deleted it.
+    Deleted,
+}
+
+/// Whether this tab's design may replace the stored one. `stored` is the
+/// stored design's stamp (None: there is none), `known` the stamp it had when
+/// this tab last read or wrote it (None: this tab never saw it stored).
+/// Stamps start with the `tab` that wrote them, so two saves of one tab that
+/// overlap don't stop each other.
+pub fn may_replace(stored: Option<&str>, known: Option<&str>, tab: &str) -> Replace {
+    match (stored, known) {
+        (None, None) => Replace::Yes,
+        (None, Some(_)) => Replace::Deleted,
+        (Some(s), _) if s.starts_with(tab) => Replace::Yes,
+        (Some(s), Some(k)) if s == k => Replace::Yes,
+        (Some(_), _) => Replace::Changed,
+    }
 }
 
 impl Autosave {
@@ -31,7 +59,13 @@ impl Autosave {
             changed_at: 0,
             in_flight: false,
             retry_at: 0,
+            unstored: false,
         }
+    }
+
+    /// The open design isn't stored yet, though nothing changed since.
+    pub fn unstored(&mut self) {
+        self.unstored = true;
     }
 
     /// Call whenever the editor may have changed.
@@ -61,6 +95,7 @@ impl Autosave {
         self.in_flight = false;
         if ok {
             self.saved = self.saved.max(saved_change_count);
+            self.unstored = false;
             self.retry_at = 0;
         } else {
             self.retry_at = now_ms + RETRY_DELAY_MS;
@@ -68,7 +103,7 @@ impl Autosave {
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.last_seen > self.saved
+        self.unstored || self.last_seen > self.saved
     }
 }
 
@@ -218,6 +253,33 @@ mod tests {
         a.started();
         a.finished_at(2, true, 3000);
         assert!(!a.is_dirty());
+    }
+
+    #[test]
+    fn a_design_that_was_never_stored_is_due() {
+        let mut a = Autosave::new(7);
+        assert!(!a.is_dirty());
+        a.unstored();
+        assert!(a.is_dirty());
+        assert!(a.due(AUTOSAVE_DELAY_MS, false));
+        a.started();
+        a.finished_at(7, true, 900);
+        assert!(!a.is_dirty());
+    }
+
+    #[test]
+    fn only_this_tabs_own_version_is_replaced() {
+        let ok = |stored, known| may_replace(stored, known, "me:");
+        assert_eq!(ok(None, None), Replace::Yes); // first save
+        assert_eq!(ok(Some("you:1"), Some("you:1")), Replace::Yes); // unchanged since read
+        assert_eq!(ok(Some(""), Some("")), Replace::Yes); // stored before stamps
+        assert_eq!(ok(Some("me:2"), Some("me:1")), Replace::Yes); // our own, overlapping
+        assert_eq!(ok(Some("me:1"), None), Replace::Yes);
+        assert_eq!(ok(Some("you:2"), Some("you:1")), Replace::Changed);
+        assert_eq!(ok(Some("you:1"), Some("me:1")), Replace::Changed);
+        assert_eq!(ok(Some("you:1"), None), Replace::Changed); // import
+        assert_eq!(ok(Some("you:1"), Some("")), Replace::Changed);
+        assert_eq!(ok(None, Some("me:1")), Replace::Deleted);
     }
 
     #[test]
