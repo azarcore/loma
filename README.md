@@ -62,7 +62,7 @@ Log every job, track plant health, follow spray labels, get reminded when things
    measures as you go.
 3. Press <kbd>3</kbd> to see it in **3D**.
 4. Switch to **House** in the top bar to draw walls and watch the rooms appear, add doors and windows, and furnish them.
-5. Switch back to **Garden**, then **Care**, tap a plant and **log a job**, or set up one that repeats.
+5. Switch to **Care**, tap a plant and **log a job**, or set up one that repeats.
 6. On your phone, choose **Add to Home Screen** (iPhone) or **Install** (Android) to keep it with you in the garden.
 
 ## Features
@@ -99,8 +99,8 @@ Log every job, track plant health, follow spray labels, get reminded when things
 
 ### Plan the house too
 
-The **Garden | House** switch at the top picks what you're working on; the other part stays on the plan, faded, so the
-house and garden always line up and share the same sun.
+The **Garden | House | Care** switch at the top picks what you're working on. In House the garden stays on the plan,
+faded, and the house stays in Garden the same way, so they always line up and share the same sun.
 
 <img src="docs/screenshots/rooms.png" alt="A furnished house plan in House mode: six rooms made from their walls, each with its name and floor area" />
 
@@ -166,7 +166,7 @@ app itself stays quick to load.
 
 ### Look after every plant
 
-<p><img src="docs/screenshots/garden-mode.png" alt="Garden mode: the This week list on the left and a shrub rose's card on the right" /></p>
+<p><img src="docs/screenshots/garden-mode.png" alt="Care: the This week list on the left and a shrub rose's card on the right" /></p>
 
 **Care** locks the layout so nothing moves by accident, and turns every plant and hedge into a card:
 
@@ -323,7 +323,7 @@ shadows line up, one floor or several. Roofs are still to come.
 - [x] Plant catalog, custom plants and templates
 - [x] 3D view, printing to scale, SVG/PNG export
 - [x] Garden list with prices and CSV
-- [x] Garden mode: plant cards, health, job log, photos, products and safe dates
+- [x] Care: plant cards, health, job log, photos, products and safe dates
 - [x] Care calendar with repeating jobs
 - [x] Installable, offline, reminders
 - [x] North, location and the real sun in 3D; sun map; garden time zone
