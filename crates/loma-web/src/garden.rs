@@ -118,23 +118,46 @@ pub fn set_part(state: RwSignal<EditorState>, part: Part) {
 
 /// Whenever a design opens, go back to the part last used on it.
 pub fn restore_part(state: RwSignal<EditorState>) {
+    let week_open = expect_context::<crate::care::CareUi>().week_open;
+    restore_part_from(
+        state,
+        move || storage().and_then(|s| s.get_item(&part_key(state)).ok().flatten()),
+        move || week_open.get_untracked(),
+    );
+}
+
+/// `saved` is the part saved for the open design. `week_open` keeps the first
+/// design loaded in Garden: a reminder's link shows This week before it loads.
+fn restore_part_from(
+    state: RwSignal<EditorState>,
+    saved: impl Fn() -> Option<String> + 'static,
+    week_open: impl Fn() -> bool + 'static,
+) {
+    let blank = state.with_untracked(|s| s.doc().id);
     // the design, and the editor's own part: a fresh editor for the same
     // design (e.g. after loading) starts in Garden and must be put back
-    let id = Memo::new(move |_| state.with(|s| (s.doc().id, s.part())));
-    Effect::new(move |_| {
-        id.track();
-        let saved = storage().and_then(|s| s.get_item(&part_key(state)).ok().flatten());
-        let part = if saved.as_deref() == Some("house") {
+    let opened = Memo::new(move |_| state.with(|s| (s.doc().id, s.part())));
+    Effect::new(move |loaded: Option<bool>| {
+        // read, not just `track()`: a memo that is never read never runs, so
+        // it would never notice a design opening
+        let (id, now) = opened.get();
+        let loaded = loaded.unwrap_or(false);
+        let first = !loaded && id != blank;
+        let part = if saved().as_deref() == Some("house") && !(first && week_open()) {
             Part::House
         } else {
             Part::Garden
         };
-        if state.with_untracked(|s| s.part()) != part {
+        if now != part {
             if part == Part::House {
                 set_mode(state, Mode::Design);
+                if let Some(c) = use_context::<crate::catalog::CatalogOpen>() {
+                    c.0.set(false);
+                }
             }
             state.update(|s| s.set_part(part));
         }
+        loaded || first
     });
 }
 
@@ -246,5 +269,56 @@ pub fn marks_view(state: RwSignal<EditorState>) -> impl IntoView {
                 .collect_view();
             Some(view! { <g class="garden-marks">{views}{dots}</g> })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use any_spawner::Executor;
+    use std::collections::HashMap;
+
+    fn design() -> Document {
+        Document::new("x", 0)
+    }
+
+    /// The editor at start-up, with `house` saved for each of `houses`.
+    fn start(houses: &[&Document], week_open: bool) -> (Owner, RwSignal<EditorState>) {
+        let _ = Executor::init_futures_executor();
+        let owner = Owner::new();
+        owner.set();
+        let state = RwSignal::new(EditorState::new(design(), 1000., 700.));
+        let saved: HashMap<_, _> = houses.iter().map(|d| (d.id, "house".to_string())).collect();
+        restore_part_from(
+            state,
+            move || saved.get(&state.with_untracked(|s| s.doc().id)).cloned(),
+            move || week_open,
+        );
+        Executor::poll_local();
+        (owner, state)
+    }
+
+    fn part_after_opening(state: RwSignal<EditorState>, doc: &Document) -> Part {
+        state.update(|s| s.open_document(doc.clone()));
+        Executor::poll_local();
+        state.with_untracked(|s| s.part())
+    }
+
+    #[test]
+    fn each_design_opens_in_the_part_last_used_on_it() {
+        let (house, garden) = (design(), design());
+        let (_owner, state) = start(&[&house], false);
+        assert_eq!(state.with_untracked(|s| s.part()), Part::Garden);
+        assert_eq!(part_after_opening(state, &house), Part::House);
+        assert_eq!(part_after_opening(state, &garden), Part::Garden);
+        assert_eq!(part_after_opening(state, &house), Part::House);
+    }
+
+    #[test]
+    fn a_reminder_link_stays_in_garden_for_the_first_design_only() {
+        let (a, b) = (design(), design());
+        let (_owner, state) = start(&[&a, &b], true);
+        assert_eq!(part_after_opening(state, &a), Part::Garden);
+        assert_eq!(part_after_opening(state, &b), Part::House);
     }
 }
