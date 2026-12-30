@@ -173,6 +173,41 @@ fn panel_text_reads() {
     );
 }
 
+/// The header has one set of colours, light or dark.
+#[test]
+fn header_text_reads() {
+    let set = colours(":root,\nsvg.plan[data-theme=\"light\"]");
+    let of = |name: &str| luminance(set.get(name).unwrap_or_else(|| panic!("no {name}")));
+    for (ink, ground, least) in [
+        ("--bar-text", "--bar", 4.5),
+        ("--bar-text", "--bar-raised", 4.5),
+        ("--bar-quiet", "--bar", 4.5),
+        ("--bar-quiet", "--bar-raised", 4.5),
+        ("--bar-error", "--bar", 4.5),
+        ("--bar-on-ink", "--bar-on", 4.5),
+        ("--bar-accent", "--bar", 3.0),
+    ] {
+        let (a, b) = (of(ink), of(ground));
+        let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+        assert!(contrast >= least, "{ink} on {ground} is {contrast:.2}");
+    }
+}
+
+#[test]
+fn a_phones_own_bar_matches_the_header() {
+    let set = colours(":root,\nsvg.plan[data-theme=\"light\"]");
+    let bar = set.get("--bar").expect("a colour for the header");
+    for (name, text) in [
+        ("index.html", include_str!("../../loma-web/index.html")),
+        (
+            "the manifest",
+            include_str!("../../loma-web/manifest.webmanifest"),
+        ),
+    ] {
+        assert!(text.contains(&format!("\"{bar}\"")), "{name} without {bar}");
+    }
+}
+
 #[test]
 fn edges_show() {
     assert_contrast(

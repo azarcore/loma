@@ -49,6 +49,15 @@ svg.plan-key {
   --p-small: #c6d6b2;
   --p-grass: #a79b5e;
   --p-herb: #c3cdbb;
+  /* the header: the same green in light and dark */
+  --bar: #143e33;
+  --bar-raised: #28503f;
+  --bar-text: #f9fffb;
+  --bar-quiet: #b9d7c9;
+  --bar-accent: #96e1b9;
+  --bar-error: #ffb4a9;
+  --bar-on: #eefbf2; /* the section being worked on */
+  --bar-on-ink: #124534;
   --font: "Onest", system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light;
 }
@@ -712,20 +721,6 @@ button:disabled {
   pointer-events: none;
 }
 
-.segmented button {
-  padding: 5px 11px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.segmented button[aria-pressed="true"] {
-  background: var(--card);
-  color: var(--text);
-  box-shadow: 0 1px 3px rgba(20, 32, 22, 0.15);
-}
-
 /* ---------- the frame: bars and panels round the plan ---------- */
 
 .app {
@@ -1015,6 +1010,17 @@ button:disabled {
 /* ---------- the top bar ---------- */
 
 .top-bar {
+  /* what is in it is drawn with the header's colours */
+  --card: var(--bar);
+  --text: var(--bar-text);
+  --muted: var(--bar-quiet);
+  --line: var(--bar-raised);
+  --tile: var(--bar-raised);
+  --hover: rgba(255, 255, 255, 0.1);
+  --accent: var(--bar-accent);
+  --accent-strong: var(--bar-on);
+  --accent-tint: var(--bar-raised);
+  --error: var(--bar-error);
   grid-area: top;
   container: top-bar / inline-size;
   display: flex;
@@ -1024,6 +1030,13 @@ button:disabled {
   padding: 0 8px;
   border-bottom: 1px solid var(--line);
   background: var(--card);
+  color: var(--text);
+}
+
+.section-switch button[aria-pressed="true"] {
+  background: var(--bar-on);
+  color: var(--bar-on-ink);
+  box-shadow: none;
 }
 
 .bar-sep {
@@ -1055,9 +1068,7 @@ button:disabled {
   place-items: center;
   width: 28px;
   height: 28px;
-  border-radius: 4px;
-  background: var(--accent);
-  color: var(--on-accent);
+  color: var(--accent);
 }
 
 .design-title-text {
@@ -4587,6 +4598,8 @@ ul.devices {
 /* screens with a notch: keep out of its way */
 .editor {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  /* the header's green goes on round the notch */
+  background: linear-gradient(var(--bar), var(--bar)) top / 100% calc(48px + env(safe-area-inset-top)) no-repeat;
 }
 
 .top-bar {
