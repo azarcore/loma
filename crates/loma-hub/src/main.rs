@@ -140,10 +140,12 @@ async fn main() {
         sent: Arc::new(Mutex::new(Vec::new())),
     };
     // remote access, when the tailscale program is here (it is in the container)
-    let has_tailscale = std::process::Command::new("tailscale")
+    // only a missing program counts as none: any other trouble must not open
+    // the Hub page to this computer's loopback address
+    let has_tailscale = !std::process::Command::new("tailscale")
         .arg("version")
         .output()
-        .is_ok_and(|o| o.status.success());
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
     let state = if has_tailscale {
         let ts: Arc<dyn loma_hub::tailscale::Tailscale> = Arc::new(loma_hub::tailscale::Cli {
             socket: data.join("tailscale/sock").to_string_lossy().into_owned(),
