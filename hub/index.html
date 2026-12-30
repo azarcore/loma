@@ -517,7 +517,10 @@ sudo docker run -d --name loma-hub --restart unless-stopped \
               <pre><code>docker run -d --name loma-hub --restart unless-stopped \
   --network host -v loma-hub:/data \
   ghcr.io/azarcore/loma-hub:latest</code></pre>
-              <p>It starts again by itself when the computer restarts. Use a Linux computer for real sensors: with Docker on a Mac or Windows computer, devices on your Wi-Fi may not reach the Hub, so it's for trying Loma with demo sensors.</p>
+              <p>It starts again by itself when the computer restarts. Use a Linux computer for real sensors: with Docker on a Mac or Windows computer, devices on your Wi-Fi may not reach the Hub, so it's for trying Loma with demo sensors. There, run this instead:</p>
+              <pre><code>docker run -d --name loma-hub --restart unless-stopped \
+  -p 7811:7811 -p 1883:1883 -e LOMA_HOST=localhost \
+  -v loma-hub:/data ghcr.io/azarcore/loma-hub:latest</code></pre>
             </div>
           </li>
 
@@ -527,9 +530,10 @@ sudo docker run -d --name loma-hub --restart unless-stopped \
               On a phone or computer on your home Wi-Fi, go to
               <code>garden.local:7811</code> on a
               Raspberry Pi (with the name you gave it), or the computer's address followed by
-              <code>:7811</code> with Docker (on that computer itself,
-              <a href="http://localhost:7811">localhost:7811</a>). You'll see
-              your Hub's page with a pairing code.
+              <code>:7811</code> with Docker, for example
+              <code>192.168.1.20:7811</code> (with Docker on a Mac or Windows
+              computer, open <a href="http://localhost:7811">localhost:7811</a>
+              on that computer). You'll see your Hub's page with a pairing code.
             </p>
             <p class="tip">Page won't open? Wait another minute, then check your router's list of devices for "loma-hub" (or the computer's name) and use the address it shows.</p>
           </li>
