@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use loma_hub::api::{AppState, HubInfo, now_ms, router};
+use loma_hub::api::{AppState, HubInfo, now_ms, serve};
 use loma_hub::mqtt::Live;
 use loma_hub::pairing::Throttle;
 use loma_hub::store::Store;
@@ -224,7 +224,5 @@ async fn main() {
         .await
         .expect("the Hub port is free");
     eprintln!("Loma Hub on http://{}:{port}", state.info.lan_host);
-    axum::serve(listener, router(state))
-        .await
-        .expect("the Hub serves");
+    serve(listener, state).await.expect("the Hub serves");
 }

@@ -66,6 +66,28 @@ fn fmt_time(ms: i64) -> String {
     }
 }
 
+/// What anyone gets who may not open the Hub page: where it does open.
+pub fn home_only(s: &AppState) -> Response {
+    let home = format!("http://{}:{}", s.info.lan_host, s.info.port);
+    // no address to give when the Hub couldn't find its own
+    let at = if s.info.lan_host == "localhost" {
+        "this computer's address on your home network".to_string()
+    } else {
+        format!("<a href=\"{0}\">{0}</a>", escape(&home))
+    };
+    let html = format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>Loma Hub</title>\
+         <body style=\"font-family:system-ui,sans-serif;line-height:1.55;max-width:520px;margin:40px auto;padding:0 16px\">\
+         <h1>Open this page at home</h1>\
+         <p>The Hub page only opens on your home network, because it shows your pairing code \
+         and device password. There, open {at}.</p>\
+         <p>On the Hub computer itself, use that address too, not <code>localhost</code>.</p>"
+    );
+    (StatusCode::FORBIDDEN, Html(html)).into_response()
+}
+
 pub async fn page(State(s): State<AppState>) -> Response {
     let now = s.now();
     let code = match s.store.open_code(now) {

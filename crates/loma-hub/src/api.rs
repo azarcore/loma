@@ -2,10 +2,11 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -171,6 +172,12 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
+/// Serve the Hub, telling `guard` who each request comes from.
+pub async fn serve(listener: tokio::net::TcpListener, state: AppState) -> std::io::Result<()> {
+    let app = router(state).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, app).await
+}
+
 /// The names this Hub answers to: its home-network address, this computer,
 /// the Raspberry Pi name, and its Tailscale address once remote access is on.
 /// Anything else is another site pointing its name at the Hub (DNS rebinding).
@@ -204,6 +211,23 @@ fn proxied(headers: &HeaderMap) -> bool {
     headers.contains_key("x-forwarded-for") || headers.contains_key("tailscale-user-login")
 }
 
+/// True when a request may have come through Tailscale. The Hub's own
+/// Tailscale passes connections on from this computer's loopback address, with
+/// nothing else to tell them apart, so that address counts whenever this Hub
+/// has Tailscale. Tailscale's own addresses are the computer's, not the Hub's.
+fn through_tailscale(s: &AppState, from: Option<IpAddr>) -> bool {
+    let Some(from) = from.map(|ip| ip.to_canonical()) else {
+        return s.tailscale.is_some();
+    };
+    let tailscale_address = match from {
+        // 100.64.0.0/10
+        IpAddr::V4(ip) => ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64,
+        // fd7a:115c:a1e0::/48
+        IpAddr::V6(ip) => ip.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    };
+    tailscale_address || (from.is_loopback() && s.tailscale.is_some())
+}
+
 /// Refuse unknown host names everywhere, and the Hub page (pairing code,
 /// device login, its buttons) unless the request comes straight from the
 /// home network.
@@ -218,11 +242,12 @@ async fn guard(
     {
         return error(StatusCode::FORBIDDEN, "unknown address");
     }
-    if !req.uri().path().starts_with("/api/") && proxied(headers) {
-        return error(
-            StatusCode::FORBIDDEN,
-            "the Hub page only opens on your home network",
-        );
+    let from = req
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0.ip());
+    if !req.uri().path().starts_with("/api/") && (proxied(headers) || through_tailscale(&s, from)) {
+        return crate::page::home_only(&s);
     }
     next.run(req).await
 }
