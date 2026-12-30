@@ -1039,6 +1039,26 @@ button:disabled {
   box-shadow: none;
 }
 
+/* as wide as each other, so the switch between them is in the middle and
+   stays there whatever they hold */
+.bar-start,
+.bar-end {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bar-end {
+  justify-content: flex-end;
+  min-width: max-content;
+}
+
+.bar-start > .floor-btn {
+  margin-left: auto;
+}
+
 .bar-sep {
   flex: none;
   width: 1px;
@@ -1138,7 +1158,45 @@ button:disabled {
   background: var(--accent-tint);
 }
 
-/* names give way to icons before anything can touch */
+/* names give way to icons before anything can touch; Care has two more */
+@container top-bar (max-width: 1640px) {
+  .caring .in-menu .label,
+  .caring .in-menu-in-care .label {
+    display: none;
+  }
+}
+
+/* no room to have the switch in the middle: it follows the design */
+@container top-bar (max-width: 1240px) {
+  .bar-start {
+    display: contents;
+  }
+
+  .design-btn {
+    flex: none;
+    max-width: 240px;
+  }
+
+  .section-switch {
+    order: 1;
+  }
+
+  .bar-start > .floor-btn {
+    order: 2;
+    margin-left: 0;
+  }
+
+  .bar-end {
+    flex: 1 0 auto;
+    order: 3;
+  }
+
+  /* "Saving…" and "Saved" take the same room */
+  .save-word {
+    min-width: 48px;
+  }
+}
+
 @container top-bar (max-width: 1120px) {
   .bar-btn .label {
     display: none;
@@ -1146,6 +1204,10 @@ button:disabled {
 }
 
 @container top-bar (max-width: 860px) {
+  .design-btn {
+    max-width: 170px;
+  }
+
   .save-word {
     display: none;
   }
@@ -4591,7 +4653,8 @@ ul.devices {
 /* ---------- phones ---------- */
 
 .phone-tools,
-.phone-only {
+.phone-only,
+.tight-only {
   display: none;
 }
 
@@ -4654,19 +4717,36 @@ ul.devices {
     flex: 0 0 100%;
   }
 
-  .top-bar > .segmented,
-  .top-bar > .bar-btn {
-    order: 2;
+  .bar-end {
+    display: contents;
   }
 
-  .top-bar > .segmented + .segmented {
-    margin: 0 auto 0 4px;
+  .bar-end > .icon-btn:first-child {
+    margin-left: auto;
   }
 
-  .top-bar > .floor-btn {
+  .section-switch {
     order: 2;
+    margin-right: auto;
+  }
+
+  .housing .section-switch {
+    margin-right: 0;
+  }
+
+  /* what room is left: a long name is cut short */
+  .bar-start > .floor-btn {
+    order: 3;
+    flex: 1 1 0;
+    gap: 6px;
+    max-width: max-content;
     height: 44px;
     margin: 0 auto 0 4px;
+    padding: 0 6px;
+  }
+
+  .bar-end > .bar-btn {
+    order: 4;
   }
 
   .floor-menu .menu-item {
@@ -4686,10 +4766,6 @@ ul.devices {
 
   .view3d-floors button {
     height: 40px;
-  }
-
-  .top-bar > .segmented:has(+ .bar-space) {
-    margin-right: auto;
   }
 
   .design-btn {
@@ -4712,7 +4788,7 @@ ul.devices {
 
   .top-bar .segmented button {
     height: 44px;
-    padding: 0 10px;
+    padding: 0 8px;
   }
 
   .more-menu,
@@ -4907,6 +4983,16 @@ ul.devices {
     max-height: 100%;
     overflow-y: auto;
     border-radius: 8px 8px 0 0;
+  }
+}
+
+@media (max-width: 374px) {
+  .housing .in-menu-if-tight {
+    display: none;
+  }
+
+  .tight-only {
+    display: block;
   }
 }
 

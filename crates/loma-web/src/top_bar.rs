@@ -2,6 +2,7 @@
 //! done with it.
 
 use leptos::prelude::*;
+use loma_editor::part::Part;
 use loma_editor::state::{EditorState, Mode};
 use loma_editor::strings::EN;
 
@@ -16,8 +17,10 @@ pub enum OnPhones {
     Bar,
     /// In the ⋯ menu.
     Menu,
-    /// In the bar in Design, in the ⋯ menu in Care.
+    /// In the bar, but in the ⋯ menu in Care.
     MenuInCare,
+    /// The same, and in the ⋯ menu in House where the phone is very narrow.
+    MenuInCareOrTight,
 }
 
 /// A button of the top bar: an icon with its name, which goes where there is
@@ -35,6 +38,7 @@ pub fn bar_button(
         OnPhones::Bar => "bar-btn",
         OnPhones::Menu => "bar-btn in-menu",
         OnPhones::MenuInCare => "bar-btn in-menu-in-care",
+        OnPhones::MenuInCareOrTight => "bar-btn in-menu-in-care in-menu-if-tight",
     };
     view! {
         <button class=class aria-label=title data-tip=title
@@ -77,6 +81,7 @@ pub fn TopBar() -> impl IntoView {
     let can_undo = Memo::new(move |_| state.with(|s| s.can_undo()));
     let can_redo = Memo::new(move |_| state.with(|s| s.can_redo()));
     let design = Memo::new(move |_| state.with(|s| s.mode() == Mode::Design));
+    let house = Memo::new(move |_| state.with(|s| s.part() == Part::House));
     let crate::print::PrintOpen(print_open) = expect_context::<crate::print::PrintOpen>();
     let crate::list::ListOpen(list_open) = expect_context::<crate::list::ListOpen>();
     let crate::layers::LayersOpen(layers_open) = expect_context::<crate::layers::LayersOpen>();
@@ -88,38 +93,41 @@ pub fn TopBar() -> impl IntoView {
     let flip = |open: RwSignal<bool>| move || open.update(|o| *o = !*o);
 
     view! {
-        <header class="top-bar" class:caring=move || !design.get() role="toolbar" aria-label=EN.actions_label>
-            <DesignButton />
-            <span class="bar-sep"></span>
+        <header class="top-bar" class:caring=move || !design.get() class:housing=move || house.get()
+            role="toolbar" aria-label=EN.actions_label>
+            <div class="bar-start">
+                <DesignButton />
+                <crate::floors::FloorSwitch />
+            </div>
             <crate::garden::SectionSwitch />
-            <crate::floors::FloorSwitch />
-            <span class="bar-space"></span>
-            <button class="icon-btn" data-tip=EN.undo aria-label=EN.undo disabled=move || !can_undo.get()
-                on:click=move |_| state.update(|s| { s.undo(now()); })>{icon(Icon::Undo)}</button>
-            <button class="icon-btn" data-tip=EN.redo aria-label=EN.redo disabled=move || !can_redo.get()
-                on:click=move |_| state.update(|s| { s.redo(now()); })>{icon(Icon::Redo)}</button>
-            <span class="bar-sep"></span>
-            <Show when=move || !design.get()>
-                {bar_button(OnPhones::Bar, Icon::Calendar, EN.week_title, EN.week_title,
-                    move || Some(care.week_open.get()), flip(care.week_open))}
-                {bar_button(OnPhones::Bar, Icon::Bottle, EN.products_button, EN.products_button,
-                    move || Some(care.products_open.get()), flip(care.products_open))}
-            </Show>
-            {bar_button(OnPhones::Menu, Icon::Sun, EN.sun_short, EN.sun_map, move || Some(sun_map.on.get()),
-                move || crate::sunmap::toggle(sun_map, state, compass_box))}
-            <Show when=move || design.get()>
-                {bar_button(OnPhones::Menu, Icon::Layers, EN.layers, EN.layers,
-                    move || Some(layers_open.get()), flip(layers_open))}
-            </Show>
-            {bar_button(OnPhones::MenuInCare, Icon::List, EN.list_short, EN.list_title,
-                move || Some(list_open.get()), flip(list_open))}
-            {bar_button(OnPhones::Menu, Icon::Printer, EN.print, EN.print,
-                move || Some(print_open.get()), flip(print_open))}
-            {bar_button(OnPhones::MenuInCare, Icon::Cube, EN.view_3d_short, EN.view_3d, || None,
-                move || crate::view3d::open_3d(view3d, state))}
-            <button id=MORE_ID class="icon-btn" data-tip=EN.more aria-label=EN.more aria-haspopup="menu"
-                aria-expanded=move || more_open.get().to_string()
-                on:click=move |_| more_open.update(|o| *o = !*o)>{icon(Icon::More)}</button>
+            <div class="bar-end">
+                <button class="icon-btn" data-tip=EN.undo aria-label=EN.undo disabled=move || !can_undo.get()
+                    on:click=move |_| state.update(|s| { s.undo(now()); })>{icon(Icon::Undo)}</button>
+                <button class="icon-btn" data-tip=EN.redo aria-label=EN.redo disabled=move || !can_redo.get()
+                    on:click=move |_| state.update(|s| { s.redo(now()); })>{icon(Icon::Redo)}</button>
+                <span class="bar-sep"></span>
+                <Show when=move || !design.get()>
+                    {bar_button(OnPhones::Bar, Icon::Calendar, EN.week_title, EN.week_title,
+                        move || Some(care.week_open.get()), flip(care.week_open))}
+                    {bar_button(OnPhones::Bar, Icon::Bottle, EN.products_button, EN.products_button,
+                        move || Some(care.products_open.get()), flip(care.products_open))}
+                </Show>
+                {bar_button(OnPhones::Menu, Icon::Sun, EN.sun_short, EN.sun_map, move || Some(sun_map.on.get()),
+                    move || crate::sunmap::toggle(sun_map, state, compass_box))}
+                <Show when=move || design.get()>
+                    {bar_button(OnPhones::Menu, Icon::Layers, EN.layers, EN.layers,
+                        move || Some(layers_open.get()), flip(layers_open))}
+                </Show>
+                {bar_button(OnPhones::MenuInCare, Icon::List, EN.list_short, EN.list_title,
+                    move || Some(list_open.get()), flip(list_open))}
+                {bar_button(OnPhones::Menu, Icon::Printer, EN.print, EN.print,
+                    move || Some(print_open.get()), flip(print_open))}
+                {bar_button(OnPhones::MenuInCareOrTight, Icon::Cube, EN.view_3d_short, EN.view_3d, || None,
+                    move || crate::view3d::open_3d(view3d, state))}
+                <button id=MORE_ID class="icon-btn" data-tip=EN.more aria-label=EN.more aria-haspopup="menu"
+                    aria-expanded=move || more_open.get().to_string()
+                    on:click=move |_| more_open.update(|o| *o = !*o)>{icon(Icon::More)}</button>
+            </div>
         </header>
     }
 }
