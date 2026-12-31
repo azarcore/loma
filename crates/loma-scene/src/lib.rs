@@ -3,18 +3,23 @@
 //! plant instances and a starting camera. No graphics library here, so it is
 //! tested natively; `loma-3d` draws it.
 
+mod ground;
 mod house;
 mod lines;
+mod noise;
 mod surfaces;
+mod textures;
 
 use kurbo::Rect;
 use loma_core::geometry::Point;
 use loma_core::model::{
-    AreaType, Color, Document, LinearKind, Object, ObjectKind, PlantCategory, PlantSymbol, StoreyId,
+    AreaType, Color, Document, FloorFinish, LinearKind, Object, ObjectKind, PlantCategory,
+    PlantSymbol, StoreyId,
 };
 use loma_editor::render::default_style;
 
 pub use surfaces::flat_polygon;
+pub use textures::{Pattern, Texture, on_surface, pattern, texture};
 
 /// sRGB colour, 0..1 per channel.
 pub type Rgba = [f32; 4];
@@ -36,7 +41,12 @@ pub enum SurfaceKind {
     Hedge,
     Structure,
     HouseWall,
+    /// Wooden boards (and floors of no particular kind).
     Floor,
+    FloorTile,
+    FloorCarpet,
+    /// Stone and concrete.
+    FloorStone,
     Furniture,
     Stairs,
 }
@@ -49,6 +59,8 @@ pub struct MeshData {
     pub indices: Vec<u32>,
     pub color: Rgba,
     pub kind: SurfaceKind,
+    /// How light each corner is (1 is as `color`), or empty.
+    pub tints: Vec<f32>,
 }
 
 /// A plant standing on the ground at its mature size (metres).
@@ -76,6 +88,8 @@ pub struct Scene {
     pub meshes: Vec<MeshData>,
     pub plants: Vec<PlantInstance>,
     pub camera: Option<CameraStart>,
+    /// From the design's middle to its furthest corner, its height included (metres).
+    pub reach: f32,
     /// Objects that couldn't be turned into geometry (e.g. self-crossing outlines).
     pub skipped: usize,
 }
@@ -142,6 +156,7 @@ impl MeshBuilder {
             indices: self.indices,
             color,
             kind,
+            tints: Vec::new(),
         }
     }
 }
@@ -150,10 +165,6 @@ pub(crate) fn rgba(c: Color) -> Rgba {
     [c.0, c.1, c.2, c.3].map(|v| f32::from(v) / 255.0)
 }
 
-/// Ground around everything, a little below the plot.
-const GROUND_Y: f64 = -0.01;
-/// How far the ground reaches beyond the design (metres).
-const GROUND_MARGIN_M: f64 = 10.0;
 /// Each later object sits this much higher, so overlapping surfaces don't flicker.
 const LAYER_STEP_M: f64 = 0.001;
 /// Flat surfaces (other than the plot) start this far above the ground.
@@ -168,7 +179,8 @@ const MIN_CAMERA_RADIUS_M: f64 = 8.0;
 const EMPTY_CAMERA_RADIUS_M: f64 = 20.0;
 /// Camera tilt above the horizon (radians).
 const CAMERA_PITCH: f32 = 0.6;
-const GROUND_COLOR: Color = Color(196, 207, 184, 255);
+/// Half the ground shown for an empty design (metres).
+const EMPTY_REACH_M: f64 = 10.0;
 const PLOT_COLOR: Color = Color(236, 238, 226, 255);
 
 /// Height of a flat surface before the per-object step: the plot at ground
@@ -177,6 +189,43 @@ fn surface_height(kind: SurfaceKind) -> f64 {
     match kind {
         SurfaceKind::Plot => 0.0,
         _ => FLAT_BASE_M,
+    }
+}
+
+/// What a surface looks like out of doors (or indoors) when nobody chose its
+/// colour. None: it keeps its plan colour.
+pub fn natural_color(kind: SurfaceKind) -> Option<Rgba> {
+    let [r, g, b] = match kind {
+        SurfaceKind::Lawn => [0.32, 0.43, 0.18],
+        SurfaceKind::Ground => [0.39, 0.45, 0.27],
+        SurfaceKind::Plot => [0.46, 0.49, 0.31],
+        SurfaceKind::Bed => [0.33, 0.26, 0.20],
+        SurfaceKind::Paving => [0.68, 0.65, 0.60],
+        SurfaceKind::Area => [0.68, 0.67, 0.63],
+        SurfaceKind::Gravel => [0.72, 0.67, 0.58],
+        SurfaceKind::Path => [0.74, 0.66, 0.53],
+        SurfaceKind::Water => [0.16, 0.30, 0.33],
+        SurfaceKind::Structure => [0.68, 0.51, 0.35],
+        SurfaceKind::Fence => [0.66, 0.49, 0.33],
+        SurfaceKind::Hedge => [0.24, 0.34, 0.16],
+        SurfaceKind::Floor => [0.74, 0.55, 0.37],
+        SurfaceKind::FloorTile => [0.76, 0.77, 0.76],
+        SurfaceKind::FloorCarpet => [0.72, 0.69, 0.68],
+        SurfaceKind::FloorStone => [0.74, 0.73, 0.70],
+        SurfaceKind::Wall
+        | SurfaceKind::HouseWall
+        | SurfaceKind::Furniture
+        | SurfaceKind::Stairs => return None,
+    };
+    Some([r, g, b, 1.0])
+}
+
+fn floor_kind(f: FloorFinish) -> SurfaceKind {
+    match f {
+        FloorFinish::Wood | FloorFinish::Other => SurfaceKind::Floor,
+        FloorFinish::Tile => SurfaceKind::FloorTile,
+        FloorFinish::Carpet => SurfaceKind::FloorCarpet,
+        FloorFinish::Stone | FloorFinish::Concrete => SurfaceKind::FloorStone,
     }
 }
 
@@ -207,6 +256,16 @@ pub(crate) fn fill_color(o: &Object, fallback: Color) -> Rgba {
             .or(stroke)
             .unwrap_or(fallback),
     )
+}
+
+/// The colour the person chose for a surface (a line's own colour is its
+/// stroke, as in 2D), else what it looks like in nature, else the plan's.
+fn surface_color(o: &Object, kind: SurfaceKind) -> Rgba {
+    let is_line = matches!(o.kind, ObjectKind::Path { .. } | ObjectKind::Linear { .. });
+    let line = o.style.stroke.filter(|_| is_line);
+    (o.style.fill.or(line).map(rgba))
+        .or(natural_color(kind))
+        .unwrap_or_else(|| fill_color(o, PLOT_COLOR))
 }
 
 /// Turn a design into 3D geometry. Hidden layers, labels and dimensions are left out.
@@ -248,11 +307,17 @@ pub fn build(doc: &Document) -> Scene {
         };
         let mut mb = MeshBuilder::default();
         let built = match &o.kind {
-            ObjectKind::PlotBoundary { shape } => surfaces::add_top(&mut mb, shape, lift)
-                .map(|_| (SurfaceKind::Plot, rgba(PLOT_COLOR))),
+            ObjectKind::PlotBoundary { shape } => {
+                surfaces::add_top(&mut mb, shape, lift).map(|_| {
+                    (
+                        SurfaceKind::Plot,
+                        natural_color(SurfaceKind::Plot).unwrap_or(rgba(PLOT_COLOR)),
+                    )
+                })
+            }
             ObjectKind::Area { area_type, shape } => {
                 let kind = area_kind(*area_type);
-                let color = fill_color(o, PLOT_COLOR);
+                let color = surface_color(o, kind);
                 if kind == SurfaceKind::Bed {
                     let top = BED_HEIGHT_M + lift;
                     let made = surfaces::add_prism(&mut mb, shape, 0.0, top).map(|_| (kind, color));
@@ -268,7 +333,7 @@ pub fn build(doc: &Document) -> Scene {
             ObjectKind::Path { shape, width } => {
                 let y = surface_height(SurfaceKind::Path) + lift;
                 lines::add_strip(&mut mb, &lines::line_m(shape), width / 1000.0, y);
-                Some((SurfaceKind::Path, fill_color(o, PLOT_COLOR)))
+                Some((SurfaceKind::Path, surface_color(o, SurfaceKind::Path)))
             }
             ObjectKind::Linear {
                 kind,
@@ -293,12 +358,18 @@ pub fn build(doc: &Document) -> Scene {
                 if mb.is_empty() {
                     continue; // a line without length: nothing to stand up
                 }
-                Some((surface, fill_color(o, PLOT_COLOR)))
+                Some((surface, surface_color(o, surface)))
             }
             ObjectKind::Structure {
                 footprint, height, ..
-            } => surfaces::add_prism(&mut mb, footprint, 0.0, height.max(1.0) / 1000.0 + lift)
-                .map(|_| (SurfaceKind::Structure, fill_color(o, PLOT_COLOR))),
+            } => surfaces::add_prism(&mut mb, footprint, 0.0, height.max(1.0) / 1000.0 + lift).map(
+                |_| {
+                    (
+                        SurfaceKind::Structure,
+                        surface_color(o, SurfaceKind::Structure),
+                    )
+                },
+            ),
             ObjectKind::Plant { .. } => {
                 plants.push(o); // placed once every bed is known
                 continue;
@@ -317,12 +388,8 @@ pub fn build(doc: &Document) -> Scene {
                 if made.is_some() && mb.is_empty() {
                     continue; // open all over
                 }
-                made.map(|_| {
-                    (
-                        SurfaceKind::Floor,
-                        own_color(o, loma_editor::house::floor_color(*floor)),
-                    )
-                })
+                let kind = floor_kind(*floor);
+                made.map(|_| (kind, surface_color(o, kind)))
             }
             ObjectKind::Stairs { .. } => loma_core::query::stairs_of(doc, o)
                 .and_then(|plan| house::add_stairs(&mut mb, &plan, doc.level(o.storey) / 1000.0))
@@ -368,7 +435,13 @@ pub fn build(doc: &Document) -> Scene {
             color,
         });
     }
-    scene.meshes.insert(0, ground(bounds));
+    let framed = bounds
+        .map(|b| Rect::new(b.x0 / 1000.0, b.y0 / 1000.0, b.x1 / 1000.0, b.y1 / 1000.0))
+        .filter(|r| [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()));
+    scene.reach = framed.map_or(EMPTY_REACH_M as f32, |r| reach(&scene, r));
+    let e = EMPTY_REACH_M;
+    let land = framed.unwrap_or(Rect::new(-e, -e, e, e));
+    scene.meshes.insert(0, ground::mesh(land));
     let top = doc.storeys.last().map(|s| Some(s.id));
     let tall = top.map_or(0.0, |top| doc.level(top) + doc.ceiling(top));
     scene.camera = Some(camera(bounds, tall));
@@ -410,22 +483,13 @@ fn camera(bounds: Option<Rect>, tall: f64) -> CameraStart {
     }
 }
 
-/// A square of ground reaching `GROUND_MARGIN_M` beyond the design (20 × 20 m when empty).
-fn ground(bounds: Option<Rect>) -> MeshData {
-    let r = bounds
-        .map(|b| Rect::new(b.x0 / 1000.0, b.y0 / 1000.0, b.x1 / 1000.0, b.y1 / 1000.0))
-        .filter(|r| [r.x0, r.y0, r.x1, r.y1].iter().all(|v| v.is_finite()))
-        .map(|r| r.inflate(GROUND_MARGIN_M, GROUND_MARGIN_M))
-        .unwrap_or(Rect::new(-10.0, -10.0, 10.0, 10.0));
-    let mut b = MeshBuilder::default();
-    b.quad(
-        [r.x0, GROUND_Y, r.y0],
-        [r.x1, GROUND_Y, r.y0],
-        [r.x1, GROUND_Y, r.y1],
-        [r.x0, GROUND_Y, r.y1],
-        [0.0, 1.0, 0.0],
-    );
-    b.finish(SurfaceKind::Ground, rgba(GROUND_COLOR))
+/// From the middle of the design's outline `r` (metres) to its furthest corner.
+fn reach(scene: &Scene, r: Rect) -> f32 {
+    let corners = scene.meshes.iter().flat_map(|m| &m.positions);
+    let tops = corners.map(|p| p[1]);
+    let plants = scene.plants.iter().map(|p| p.position[1] + p.height);
+    let top = tops.chain(plants).fold(0.0, f32::max);
+    ((r.width().hypot(r.height()) / 2.0) as f32).hypot(top)
 }
 
 #[cfg(test)]
@@ -1009,5 +1073,148 @@ mod tests {
             assert_eq!(s.skipped, 0, "{}", t.name);
             assert!(!s.plants.is_empty(), "{}", t.name);
         }
+    }
+
+    /// The only mesh of `kind` when the design has just this object.
+    fn alone(kind: ObjectKind, style: loma_core::model::Style, want: SurfaceKind) -> MeshData {
+        let mut d = doc_with(vec![kind]);
+        d.objects[0].style = style;
+        let found = build(&d).meshes.into_iter().find(|m| m.kind == want);
+        found.unwrap_or_else(|| panic!("no {want:?}"))
+    }
+
+    fn filled(c: Color) -> loma_core::model::Style {
+        loma_core::model::Style {
+            fill: Some(c),
+            ..Default::default()
+        }
+    }
+
+    fn room(floor: FloorFinish) -> ObjectKind {
+        ObjectKind::Room {
+            shape: Shape::rect(Point::ZERO, 4000.0, 3000.0),
+            holes: vec![],
+            floor,
+            height: 2500.0,
+            seed: None,
+        }
+    }
+
+    #[test]
+    fn areas_without_their_own_colour_look_natural() {
+        let lawn = alone(lawn_rect(), Default::default(), SurfaceKind::Lawn);
+        assert_eq!(Some(lawn.color), natural_color(SurfaceKind::Lawn));
+        assert_eq!(natural_color(SurfaceKind::HouseWall), None);
+    }
+
+    #[test]
+    fn a_colour_the_person_chose_is_kept() {
+        let red = Color(200, 30, 30, 255);
+        let lawn = alone(lawn_rect(), filled(red), SurfaceKind::Lawn);
+        assert_eq!(lawn.color, rgba(red));
+        let floor = alone(room(FloorFinish::Tile), filled(red), SurfaceKind::FloorTile);
+        assert_eq!(floor.color, rgba(red));
+        let path = ObjectKind::Path {
+            shape: Shape::polyline(&[Point::ZERO, Point::new(3000.0, 0.0)], false),
+            width: 800.0,
+        };
+        let stroke = loma_core::model::Style {
+            stroke: Some(red),
+            ..Default::default()
+        };
+        assert_eq!(
+            alone(path, stroke.clone(), SurfaceKind::Path).color,
+            rgba(red)
+        );
+        // a room's outline isn't its floor
+        let floor = alone(room(FloorFinish::Tile), stroke, SurfaceKind::FloorTile);
+        assert_eq!(Some(floor.color), natural_color(SurfaceKind::FloorTile));
+    }
+
+    #[test]
+    fn each_floor_finish_has_its_kind() {
+        for (finish, kind) in [
+            (FloorFinish::Wood, SurfaceKind::Floor),
+            (FloorFinish::Other, SurfaceKind::Floor),
+            (FloorFinish::Tile, SurfaceKind::FloorTile),
+            (FloorFinish::Carpet, SurfaceKind::FloorCarpet),
+            (FloorFinish::Stone, SurfaceKind::FloorStone),
+            (FloorFinish::Concrete, SurfaceKind::FloorStone),
+        ] {
+            let m = alone(room(finish), Default::default(), kind);
+            assert_eq!(Some(m.color), natural_color(kind), "{finish:?}");
+        }
+    }
+
+    #[test]
+    fn the_ground_reaches_the_horizon() {
+        for (w, h) in [
+            (10_000.0, 6_000.0),
+            (200_000.0, 200_000.0),
+            (2_000.0, 90_000.0),
+        ] {
+            let d = doc_with(vec![ObjectKind::PlotBoundary {
+                shape: Shape::rect(Point::ZERO, w, h),
+            }]);
+            let s = build(&d);
+            let g = &s.meshes[0];
+            assert_eq!(g.kind, SurfaceKind::Ground);
+            assert!(g.positions.len() < 6_000, "{} corners", g.positions.len());
+            assert_eq!(g.tints.len(), g.positions.len());
+            assert!(g.positions.iter().all(|p| p[1] == -0.01));
+            for axis in [0, 2] {
+                let far = [w, 0.0, h][axis] as f32 / 1000.0;
+                let at = g.positions.iter().map(|p| p[axis]);
+                assert!(at.clone().fold(f32::MAX, f32::min) <= -1300.0);
+                assert!(at.fold(f32::MIN, f32::max) >= far + 1300.0);
+            }
+            let plot = s
+                .meshes
+                .iter()
+                .find(|m| m.kind == SurfaceKind::Plot)
+                .unwrap();
+            assert!(plot.positions[0][1] > -0.01 && plot.tints.is_empty());
+        }
+    }
+
+    #[test]
+    fn the_grounds_shade_never_repeats_nearby() {
+        let at: Vec<(f64, f64)> = (0..2500)
+            .map(|i| {
+                (
+                    f64::from(i % 50) * 2.0 - 45.0,
+                    f64::from(i / 50) * 2.0 - 47.0,
+                )
+            })
+            .collect();
+        assert!(
+            at.iter()
+                .all(|&(x, z)| (0.85..=1.10).contains(&ground::shade(x, z)))
+        );
+        for shift in 5..=50 {
+            let by = f64::from(shift);
+            for (dx, dz) in [(by, 0.0), (0.0, by), (by, by)] {
+                let moved = |&(x, z): &(f64, f64)| {
+                    (ground::shade(x, z) - ground::shade(x + dx, z + dz)).abs()
+                };
+                let change = at.iter().map(moved).sum::<f32>() / at.len() as f32;
+                assert!(change > 0.01, "{shift} m: {change}");
+            }
+        }
+    }
+
+    #[test]
+    fn reach_covers_the_whole_design() {
+        let plot = |w, h| ObjectKind::PlotBoundary {
+            shape: Shape::rect(Point::new(5000.0, 0.0), w, h),
+        };
+        assert!((build(&doc_with(vec![plot(3000.0, 4000.0)])).reach - 2.5).abs() < 1e-3);
+        // a 4.5 m tree on it counts too
+        let tree = build(&doc_with(vec![
+            plot(3000.0, 4000.0),
+            plant_at(6500.0, 2000.0, 1000.0),
+        ]));
+        assert!(tree.reach > 2.5);
+        assert_eq!(build(&Document::new("g", 0)).reach, 10.0);
     }
 }
