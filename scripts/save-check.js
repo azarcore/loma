@@ -950,6 +950,112 @@ const checks = {
     }
   },
 
+  /** 3D has a sky, grass that isn't one flat green, the person's own colours, and a night. */
+  async natural(context) {
+    // as a phone, for the lighter settings: this browser may have no graphics chip
+    const phone = await context.browser().newContext({ viewport: { width: 1360, height: 830 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+    phone.setDefaultTimeout(60000);
+    const page = await visit(phone);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.setViewportSize({ width: 800, height: 600 });
+    const file = JSON.parse(design("3D"));
+    const area = (n, type, area_type, x, y, w, h, fill) => {
+      const line = (x, y) => ({ type: "line", to: { x, y } });
+      const shape = { start: { x, y }, segments: [line(x + w, y), line(x + w, y + h), line(x, y + h), line(x, y)], closed: true, hint: null };
+      const style = { fill: fill || null, stroke: null, material: null };
+      const kind = type === "structure" ? { type, kind: "shed", footprint: shape, height: 2200 } : type === "area" ? { type, area_type, shape } : { type, shape };
+      return { ...file.objects[0], id: `aaaaaaaa-3c67-4bed-978b-966ddd620ae${n}`, name: type, storey: undefined, style, kind };
+    };
+    const garden = (fill) =>
+      JSON.stringify({
+        ...file,
+        storeys: [],
+        // where noon is noon on this computer's clock
+        location: { lat: 50, lon: -new Date().getTimezoneOffset() / 4 },
+        objects: [
+          area(1, "plot_boundary", null, 0, 0, 12000, 12000),
+          area(2, "area", "lawn", 1000, 1000, 10000, 10000, fill),
+          area(3, "area", "gravel", 1000, 0, 10000, 900),
+          area(4, "structure", null, 100, 100, 1500, 1500),
+        ],
+      });
+    const show = async (fill) => {
+      await drop(page, garden(fill));
+      await page.keyboard.press("3");
+    };
+    const close = () => page.locator(".view3d-close").click();
+    const ready = () =>
+      until(
+        "3D to settle",
+        () => page.evaluate(() => (window.is3d ? is3d.is_settled() : void import(new URL("loma3d/loma_3d.js", document.baseURI)).then((m) => (window.is3d = m)))),
+        60000,
+      );
+    /** Average colour, and how many colours, of a part of the picture (shares of its size). */
+    const look = async (x, y, w, h) => {
+      await sleep(300);
+      const png = (await page.locator("#loma-3d").screenshot()).toString("base64");
+      return page.evaluate(
+        async ([png, x, y, w, h]) => {
+          const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+          const c = new OffscreenCanvas(image.width, image.height).getContext("2d");
+          c.drawImage(image, 0, 0);
+          const [W, H] = [image.width, image.height];
+          const px = c.getImageData(x * W, y * H, Math.max(1, w * W), Math.max(1, h * H)).data;
+          const sum = [0, 0, 0];
+          const colours = new Set();
+          for (let i = 0; i < px.length; i += 4) {
+            for (const k of [0, 1, 2]) sum[k] += px[i + k];
+            colours.add(px[i] * 65536 + px[i + 1] * 256 + px[i + 2]);
+          }
+          return { mean: sum.map((v) => v / (px.length / 4)), colours: colours.size };
+        },
+        [png, x, y, w, h],
+      );
+    };
+    const at = async (minute) => {
+      await page.locator(".view3d input[type=range]").first().evaluate((el, v) => ((el.value = v), el.dispatchEvent(new Event("input", { bubbles: true }))), minute);
+      await ready();
+    };
+    const lawn = () => look(0.42, 0.4, 0.16, 0.12);
+    const bright = ({ mean }) => mean[0] + mean[1] + mean[2];
+
+    await show(null);
+    // close it and come back before all the patterns are made
+    await page.locator(".view3d-close").waitFor();
+    await until("3D to open", () => page.evaluate(() => !document.querySelector(".view3d-status")), 60000);
+    await close();
+    await page.keyboard.press("3");
+    await ready();
+    await page.locator(".view3d input[type=range]").nth(1).evaluate((el) => ((el.value = 80), el.dispatchEvent(new Event("input", { bubbles: true }))));
+    await at(13 * 60);
+    const day = await lawn();
+    check("grass is green", day.mean[1] > day.mean[0] && day.mean[1] > day.mean[2] + 20, day);
+    check("grass isn't one flat colour", day.colours > 30, day);
+    // tilt down to the horizon
+    const box = await page.locator("#loma-3d").boundingBox();
+    await page.mouse.move(box.x + 240, box.y + 160);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 240, box.y + 60, { steps: 5 });
+    await page.mouse.move(box.x + 240, box.y - 40, { steps: 5 });
+    await page.mouse.up();
+    const [sky, land] = [await look(0.3, 0.02, 0.4, 0.06), await look(0.02, 0.8, 0.15, 0.15)];
+    check("a blue sky", sky.mean[2] > sky.mean[0] + 15, sky);
+    check("over the land", Math.abs(sky.mean[2] - land.mean[2]) > 40, [sky, land]);
+    await at(2 * 60);
+    const [night, field] = [await look(0, 0.15, 1, 0.4), await look(0.02, 0.8, 0.15, 0.15)];
+    await at(13 * 60);
+    const noon = await look(0, 0.15, 1, 0.4);
+    check("night is dark", bright(night) < bright(noon) / 3, [night, noon]);
+    check("but you can see the land", bright(field) > 60, field);
+    await close();
+
+    await show([200, 30, 30, 255]);
+    await ready();
+    const red = await lawn();
+    check("a lawn the person made red is red", red.mean[0] > 2 * red.mean[1] && red.mean[0] > 2 * red.mean[2], red);
+    check("no errors", errors.length === 0, errors);
+  },
   /** What is selected slides out from under its panel, and nothing else does. */
   async reveal(context) {
     const viewport = { width: 1360, height: 830 };

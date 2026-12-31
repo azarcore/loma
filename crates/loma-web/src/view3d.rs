@@ -342,6 +342,13 @@ fn focus_canvas() {
     }
 }
 
+/// Phones and tablets: a finger is the main pointer.
+fn touch_screen() -> bool {
+    web_sys::window()
+        .and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
+        .is_some_and(|m| m.matches())
+}
+
 async fn load_and_start(view: View3d, state: RwSignal<EditorState>) -> Result<(), JsValue> {
     let module = match view.module.get_value() {
         Some(m) => m,
@@ -365,6 +372,7 @@ async fn load_and_start(view: View3d, state: RwSignal<EditorState>) -> Result<()
         &[
             &JsValue::from_str(&format!("#{CANVAS_ID}")),
             &JsValue::from_str(&json),
+            &JsValue::from_bool(touch_screen()),
         ],
     )?;
     Ok(())
@@ -535,11 +543,11 @@ pub fn View3dOverlay() -> impl IntoView {
         )
     };
     let close = move |_| view.open.set(false);
-    // touch wording on phones and tablets (a finger is the main pointer)
-    let touch = web_sys::window()
-        .and_then(|w| w.match_media("(pointer: coarse)").ok().flatten())
-        .is_some_and(|m| m.matches());
-    let help = if touch { EN.help_3d_touch } else { EN.help_3d };
+    let help = if touch_screen() {
+        EN.help_3d_touch
+    } else {
+        EN.help_3d
+    };
     let status = move || match view.status.get() {
         Status::Loading => Some(view! { <p class="view3d-status">{EN.loading_3d}</p> }.into_any()),
         Status::Failed(m) => {

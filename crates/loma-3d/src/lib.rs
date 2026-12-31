@@ -6,7 +6,9 @@ pub mod gestures;
 pub mod sunlight;
 
 #[cfg(all(feature = "viewer", target_arch = "wasm32"))]
+mod land;
+#[cfg(all(feature = "viewer", target_arch = "wasm32"))]
 mod viewer;
 
 #[cfg(all(feature = "viewer", target_arch = "wasm32"))]
-pub use viewer::{default_sun, open, set_sun, show};
+pub use viewer::{default_sun, is_settled, open, set_sun, show};

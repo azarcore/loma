@@ -59,16 +59,16 @@ const DAY: Look = Look {
 const DUSK: Look = Look {
     sun_color: LOW_SUN,
     zenith: [0.34, 0.47, 0.72],
-    haze: [0.93, 0.78, 0.66],
-    fill: [[0.74, 0.66, 0.61], [0.78, 0.66, 0.56], [0.48, 0.39, 0.29]],
-    strength: 1_000.0,
+    haze: [0.88, 0.72, 0.60],
+    fill: [[0.74, 0.71, 0.74], [0.80, 0.71, 0.65], [0.50, 0.44, 0.37]],
+    strength: 1_900.0,
 };
 const DARK: Look = Look {
     sun_color: LOW_SUN,
     zenith: [0.05, 0.08, 0.16],
     haze: [0.13, 0.17, 0.25],
-    fill: [[0.45, 0.55, 0.80], [0.35, 0.42, 0.60], [0.20, 0.22, 0.28]],
-    strength: 300.0,
+    fill: [[0.48, 0.54, 0.68], [0.40, 0.45, 0.55], [0.24, 0.26, 0.30]],
+    strength: 1_300.0,
 };
 
 /// Eases 0..1.
@@ -191,7 +191,7 @@ mod tests {
         let l = light_for(0.0, -10.0);
         assert_eq!(l.sun, 0.0);
         assert!(!l.shadows);
-        assert_eq!(l.fill, 300.0);
+        assert_eq!(l.fill, 1_300.0);
         assert!(l.zenith[2] > 2.0 * l.zenith[0] && l.zenith[2] > 0.1);
         assert_eq!(
             l,
@@ -223,7 +223,7 @@ mod tests {
         let [r, g, b] = l.sun_color;
         assert!(r >= g + 0.2 && g >= b + 0.2, "{:?}", l.sun_color);
         assert!(l.haze[0] > l.haze[2], "{:?}", l.haze);
-        assert_eq!(l.fill, 1000.0);
+        assert_eq!(l.fill, 1_900.0);
     }
 
     #[test]

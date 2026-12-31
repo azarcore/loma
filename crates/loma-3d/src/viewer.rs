@@ -7,19 +7,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::gestures::{Finger, Gesture, Taps, gesture};
-use crate::sunlight::{Light, default_light, light_for};
-use bevy::asset::RenderAssetUsages;
+use crate::land::{Covered, Patterns, paint_sky, sky_ball, to_mesh};
+use crate::sunlight::{Light, default_light, haze_range, light_for, shadow_reach};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
-use bevy::light::CascadeShadowConfigBuilder;
-use bevy::mesh::{Indices, PrimitiveTopology};
+use bevy::light::{
+    CascadeShadowConfig, CascadeShadowConfigBuilder, DirectionalLightShadowMap,
+    EnvironmentMapLight, NotShadowCaster, NotShadowReceiver,
+};
 use bevy::prelude::*;
 use bevy::window::RequestRedraw;
 use bevy::winit::{
     EventLoopProxy, EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent,
 };
 use loma_core::model::{PlantCategory, PlantSymbol};
-use loma_scene::{CameraStart, MeshData, PlantInstance, Scene, SurfaceKind};
+use loma_scene::{CameraStart, PlantInstance, Scene};
 use wasm_bindgen::prelude::*;
 
 /// The next scene to show, handed over from JavaScript, and whether the
@@ -39,11 +41,9 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 /// The next lighting to show (a new sun position), handed over from JavaScript.
 static PENDING_LIGHT: Mutex<Option<Light>> = Mutex::new(None);
 
-const SKY: Color = Color::srgb(
-    crate::sunlight::DAY_SKY[0],
-    crate::sunlight::DAY_SKY[1],
-    crate::sunlight::DAY_SKY[2],
-);
+/// Whether everything handed over is on show: nothing left to make or draw.
+static SETTLED: AtomicBool = AtomicBool::new(false);
+
 /// How far from the garden the sun light sits (it's directional; only the
 /// direction matters).
 const SUN_DISTANCE: f32 = 60.0;
@@ -57,6 +57,12 @@ const MAX_PITCH: f32 = 1.5;
 /// materials reach the GPU a frame or two later, and the viewer otherwise only
 /// redraws on input.
 const SETTLE_FRAMES: u8 = 10;
+/// Frames to show of a new design before making its patterns.
+const PLAIN_FRAMES: u8 = 3;
+/// Shadow and pattern pictures, in pixels: for computers, and for phones and
+/// tablets.
+const FULL_WORK: (usize, u32) = (4096, 512);
+const LIGHT_WORK: (usize, u32) = (2048, 256);
 
 /// Hand a new scene to the viewer and wake it so it shows straight away.
 fn hand_over(scene: Scene, same_view: bool) {
@@ -70,6 +76,7 @@ fn hand_over(scene: Scene, same_view: bool) {
 
 /// Run a frame soon, even if the viewer is idle.
 fn wake() {
+    SETTLED.store(false, Ordering::SeqCst);
     if let Ok(w) = WAKER.lock()
         && let Some(proxy) = w.as_ref()
     {
@@ -89,14 +96,24 @@ fn parse(design_json: &str) -> Result<Scene, JsValue> {
     Ok(loma_scene::build(&doc))
 }
 
-/// Start the viewer in the canvas matching `canvas_selector` (once), showing `design_json`.
+/// Start the viewer in the canvas matching `canvas_selector` (once), showing
+/// `design_json`. `light_work` spares phones and tablets.
 #[wasm_bindgen]
-pub fn open(canvas_selector: &str, design_json: &str) -> Result<(), JsValue> {
+pub fn open(canvas_selector: &str, design_json: &str, light_work: bool) -> Result<(), JsValue> {
     hand_over(parse(design_json)?, false);
     if !STARTED.swap(true, Ordering::SeqCst) {
-        start(canvas_selector);
+        start(
+            canvas_selector,
+            if light_work { LIGHT_WORK } else { FULL_WORK },
+        );
     }
     Ok(())
+}
+
+/// True when all patterns are made and nothing is left to draw.
+#[wasm_bindgen]
+pub fn is_settled() -> bool {
+    SETTLED.load(Ordering::SeqCst)
 }
 
 /// True once the viewer has crashed; the page then shows a message.
@@ -128,7 +145,7 @@ pub fn set_sun(bearing: f32, altitude: f32) {
     }
 }
 
-/// Light the garden as when it has no location: a low south-west sun.
+/// Light the garden as when it has no location: by day, from the south-west.
 #[wasm_bindgen]
 pub fn default_sun() {
     hand_over_light(default_light());
@@ -145,11 +162,33 @@ fn hand_over_light(light: Light) {
 #[derive(Component)]
 struct Sun;
 
-/// Put a new sun in place: direction, strength, shadows, ambient and sky.
+/// The ball the sky is painted on.
+#[derive(Component)]
+struct Sky;
+
+fn color([r, g, b]: [f32; 3]) -> Color {
+    Color::srgb(r, g, b)
+}
+
+/// The sky gives light, so it is brighter than its colour on paper; as
+/// bright as sunlit land, so the two meet in the haze.
+const HAZE_GLOW: f32 = 2.0;
+const ZENITH_GLOW: f32 = 1.3;
+
+fn glowing(c: [f32; 3], glow: f32) -> Color {
+    Color::LinearRgba((color(c).to_linear() * glow).with_alpha(1.0))
+}
+
+/// Put a new sun in place, with its sky, haze and soft light.
+#[allow(clippy::too_many_arguments)]
 fn apply_light(
+    mut commands: Commands,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
     mut sun: Query<(&mut DirectionalLight, &mut Transform), With<Sun>>,
-    mut ambient: ResMut<GlobalAmbientLight>,
-    mut sky: ResMut<ClearColor>,
+    mut camera: Query<(Entity, &mut DistanceFog, Option<&EnvironmentMapLight>), With<Orbit>>,
+    sky: Query<&Mesh3d, With<Sky>>,
+    mut clear: ResMut<ClearColor>,
     mut settling: ResMut<Settling>,
 ) {
     let Some(light) = PENDING_LIGHT.lock().ok().and_then(|mut p| p.take()) else {
@@ -157,6 +196,7 @@ fn apply_light(
     };
     for (mut directional, mut transform) in &mut sun {
         directional.illuminance = light.sun;
+        directional.color = color(light.sun_color);
         directional.shadow_maps_enabled = light.shadows;
         let at = Vec3::from_array(light.dir_to_sun) * SUN_DISTANCE;
         // straight overhead "looking at" the origin needs another up direction
@@ -167,8 +207,24 @@ fn apply_light(
         };
         *transform = Transform::from_translation(at).looking_at(Vec3::ZERO, up);
     }
-    ambient.brightness = light.ambient;
-    sky.0 = Color::srgb(light.sky[0], light.sky[1], light.sky[2]);
+    let haze = glowing(light.haze, HAZE_GLOW);
+    for (entity, mut fog, old) in &mut camera {
+        fog.color = haze;
+        if let Some(old) = old {
+            images.remove(&old.diffuse_map);
+        }
+        let [top, side, ground] = [light.fill_top, light.fill_side, light.fill_ground].map(color);
+        let around = EnvironmentMapLight::hemispherical_gradient(&mut images, top, side, ground);
+        commands
+            .entity(entity)
+            .insert(around.with_intensity(light.fill));
+    }
+    for ball in &sky {
+        if let Some(mut mesh) = meshes.get_mut(&ball.0) {
+            paint_sky(&mut mesh, haze, glowing(light.zenith, ZENITH_GLOW));
+        }
+    }
+    clear.0 = haze;
     settling.0 = SETTLE_FRAMES;
 }
 
@@ -229,7 +285,7 @@ fn listen_for_taps(canvas_selector: &str) {
     }
 }
 
-fn start(canvas_selector: &str) {
+fn start(canvas_selector: &str, (shadow_px, pattern_px): (usize, u32)) {
     listen_for_taps(canvas_selector);
     let mut app = App::new();
     app.add_plugins(
@@ -254,15 +310,14 @@ fn start(canvas_selector: &str) {
         focused_mode: UpdateMode::reactive(Duration::from_millis(500)),
         unfocused_mode: UpdateMode::reactive_low_power(Duration::from_secs(1)),
     })
-    .insert_resource(ClearColor(SKY))
-    .insert_resource(GlobalAmbientLight {
-        color: Color::WHITE,
-        brightness: 770.0,
-        ..default()
-    })
+    .insert_resource(DirectionalLightShadowMap { size: shadow_px })
+    // the light from all around comes from the sky instead
+    .insert_resource(GlobalAmbientLight::NONE)
+    .insert_resource(PatternSize(pattern_px))
     .add_systems(Startup, (setup, remember_waker))
     .init_resource::<Settling>()
     .init_resource::<StartView>()
+    .init_resource::<Extent>()
     .init_resource::<LastFingers>()
     .add_systems(
         Update,
@@ -271,6 +326,8 @@ fn start(canvas_selector: &str) {
             apply_light,
             orbit_controls,
             touch_controls,
+            follow_camera,
+            make_patterns,
             keep_drawing,
         )
             .chain(),
@@ -288,11 +345,94 @@ fn start(canvas_selector: &str) {
 #[derive(Resource, Default)]
 struct Settling(u8);
 
-fn keep_drawing(mut settling: ResMut<Settling>, mut redraw: MessageWriter<RequestRedraw>) {
+/// Size of the patterns' pictures (px).
+#[derive(Resource)]
+struct PatternSize(u32);
+
+fn keep_drawing(
+    mut settling: ResMut<Settling>,
+    patterns: Option<Res<Patterns>>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
     if settling.0 > 0 {
         settling.0 -= 1;
         redraw.write(RequestRedraw);
+        return;
     }
+    let shown = PENDING.lock().is_ok_and(|p| p.is_none());
+    if shown && patterns.is_some_and(|p| p.all_made()) {
+        SETTLED.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Make one pattern a frame, once the design has been on show for a moment,
+/// and put it on the surfaces that wait for it.
+fn make_patterns(
+    patterns: Option<ResMut<Patterns>>,
+    mut images: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    surfaces: Query<(&Covered, &MeshMaterial3d<StandardMaterial>)>,
+    mut settling: ResMut<Settling>,
+) {
+    let Some(mut patterns) = patterns else { return };
+    if patterns.all_made() || settling.0 > SETTLE_FRAMES - PLAIN_FRAMES {
+        return;
+    }
+    let Some(made) = patterns.make_one(&mut images) else {
+        return;
+    };
+    for (surface, material) in surfaces.iter().filter(|(s, _)| s.with(made)) {
+        if let Some(mut material) = materials.get_mut(&material.0) {
+            patterns.cover(surface, &mut material);
+        }
+    }
+    settling.0 = SETTLE_FRAMES - PLAIN_FRAMES;
+}
+
+/// The design's middle on the ground, and how far it reaches from there.
+#[derive(Resource, Default)]
+struct Extent {
+    middle: Vec3,
+    reach: f32,
+}
+
+/// Keep the sky around the camera, the haze behind the design, and the one
+/// shadow picture on what the camera sees.
+#[allow(clippy::type_complexity)]
+fn follow_camera(
+    extent: Res<Extent>,
+    mut camera: Query<(&Orbit, &Transform, &mut DistanceFog)>,
+    mut sky: Query<&mut Transform, (With<Sky>, Without<Orbit>)>,
+    mut sun: Query<&mut CascadeShadowConfig, With<Sun>>,
+    mut last: Local<Option<(Vec3, Vec3, f32)>>,
+) {
+    let Ok((orbit, at, mut fog)) = camera.single_mut() else {
+        return;
+    };
+    // a design looked at from its edge reaches further from there
+    let reach = extent.reach + orbit.target.distance(extent.middle);
+    let now = Some((at.translation, orbit.target, reach));
+    if *last == now {
+        return;
+    }
+    *last = now;
+    for mut sky in &mut sky {
+        sky.translation = at.translation;
+    }
+    let (start, end) = haze_range(orbit.radius, reach);
+    fog.falloff = FogFalloff::Linear { start, end };
+    for mut shadows in &mut sun {
+        *shadows = shadows_up_to(shadow_reach(orbit.radius, reach));
+    }
+}
+
+fn shadows_up_to(maximum_distance: f32) -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        num_cascades: 1,
+        maximum_distance,
+        ..default()
+    }
+    .build()
 }
 
 /// Everything built from a scene, removed when the next one arrives.
@@ -361,6 +501,8 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    pattern_size: Res<PatternSize>,
 ) {
     let orbit = Orbit {
         target: Vec3::ZERO,
@@ -373,26 +515,41 @@ fn setup(
     commands.spawn((
         Camera3d::default(),
         // the default tone mapper needs lookup-table textures (0.7 MB more to
-        // download); Reinhard with the lights a touch brighter looks the same
-        Tonemapping::Reinhard,
+        // download); this one doesn't
+        Tonemapping::AcesFitted,
         t,
         orbit,
+        DistanceFog::default(),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(sky_ball())),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            unlit: true,
+            fog_enabled: false,
+            cull_mode: None,
+            ..default()
+        })),
+        Transform::default(),
+        Sky,
+        NotShadowCaster,
+        NotShadowReceiver,
     ));
     commands.spawn((
         DirectionalLight {
-            shadow_maps_enabled: true,
-            illuminance: 9_900.0,
+            // so shadows touch what casts them, without specks on walls
+            shadow_depth_bias: 0.03,
+            shadow_normal_bias: 1.2,
             ..default()
         },
-        // low sun from the south-west until a real one is set
-        Transform::from_xyz(-30.0, 36.0, 30.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::default(),
         Sun,
-        CascadeShadowConfigBuilder {
-            maximum_distance: 250.0,
-            ..default()
-        }
-        .build(),
+        shadows_up_to(50.0),
     ));
+    // the usual daylight, unless a sun was already set
+    if let Ok(mut light) = PENDING_LIGHT.lock() {
+        light.get_or_insert_with(default_light);
+    }
+    commands.insert_resource(Patterns::new(pattern_size.0, &mut images));
     commands.insert_resource(PlantShapes {
         sphere: meshes.add(Sphere::new(0.5).mesh().uv(24, 16)),
         cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
@@ -405,31 +562,6 @@ fn setup(
     });
 }
 
-fn to_mesh(m: &MeshData) -> Mesh {
-    Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, m.positions.clone())
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, m.normals.clone())
-    .with_inserted_indices(Indices::U32(m.indices.clone()))
-}
-
-fn surface_material(m: &MeshData) -> StandardMaterial {
-    let [r, g, b, a] = m.color;
-    let mut mat = StandardMaterial {
-        base_color: Color::srgba(r, g, b, a),
-        perceptual_roughness: 0.9,
-        ..default()
-    };
-    if m.kind == SurfaceKind::Water {
-        mat.perceptual_roughness = 0.15;
-        mat.metallic = 0.1;
-        mat.reflectance = 0.6;
-    }
-    mat
-}
-
 /// Take a new scene if one is waiting and rebuild everything from it.
 #[allow(clippy::too_many_arguments)]
 fn apply_pending(
@@ -438,11 +570,15 @@ fn apply_pending(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     shapes: Option<Res<PlantShapes>>,
+    patterns: Option<ResMut<Patterns>>,
+    mut extent: ResMut<Extent>,
     mut camera: Query<(&mut Orbit, &mut Transform)>,
     mut settling: ResMut<Settling>,
     mut start_view: ResMut<StartView>,
 ) {
-    let Some(shapes) = shapes else { return };
+    let (Some(shapes), Some(mut patterns)) = (shapes, patterns) else {
+        return;
+    };
     let Some((scene, same_view)) = PENDING.lock().ok().and_then(|mut p| p.take()) else {
         return;
     };
@@ -450,16 +586,25 @@ fn apply_pending(
     for e in &parts {
         commands.entity(e).despawn();
     }
+    patterns.need(&scene.meshes);
+    extent.reach = scene.reach;
+    extent.middle = scene
+        .camera
+        .map_or(Vec3::ZERO, |c| Vec3::from_array(c.target));
     for m in &scene.meshes {
         if m.indices.is_empty() {
             continue;
         }
-        commands.spawn((
+        let (material, covered) = patterns.material(m);
+        let mut surface = commands.spawn((
             Mesh3d(meshes.add(to_mesh(m))),
-            MeshMaterial3d(materials.add(surface_material(m))),
+            MeshMaterial3d(materials.add(material)),
             Transform::default(),
             GardenPart,
         ));
+        if let Some(covered) = covered {
+            surface.insert(covered);
+        }
     }
     let mut plant_materials: HashMap<[u8; 4], Handle<StandardMaterial>> = HashMap::new();
     for p in &scene.plants {
