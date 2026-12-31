@@ -1397,21 +1397,22 @@ function serve() {
   base = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   let failed = 0;
-  await Promise.all(
-    Object.entries(checks)
-      .filter(([name]) => !only.length || only.includes(name))
-      .map(async ([name, run]) => {
-        const context = await browser.newContext({ viewport: { width: 1360, height: 830 }, serviceWorkers: "block" });
-        context.setDefaultTimeout(8000);
-        try {
-          await run(context);
-          console.log(`ok    ${name}`);
-        } catch (e) {
-          failed++;
-          console.log(`FAIL  ${name}: ${String(e.message).split("\n")[0]}`);
-        }
-      }),
-  );
+  const one = async ([name, run]) => {
+    const context = await browser.newContext({ viewport: { width: 1360, height: 830 }, serviceWorkers: "block" });
+    context.setDefaultTimeout(8000);
+    try {
+      await run(context);
+      console.log(`ok    ${name}`);
+    } catch (e) {
+      failed++;
+      console.log(`FAIL  ${name}: ${String(e.message).split("\n")[0]}`);
+    }
+  };
+  const chosen = Object.entries(checks).filter(([name]) => !only.length || only.includes(name));
+  // 3D keeps every processor busy without a graphics chip, and the others count on quick answers
+  const last = ([name]) => name === "natural";
+  await Promise.all(chosen.filter((c) => !last(c)).map(one));
+  await Promise.all(chosen.filter(last).map(one));
   await browser.close();
   server.close();
   process.exit(failed ? 1 : 0);
