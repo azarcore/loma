@@ -20,8 +20,7 @@ use bevy::window::RequestRedraw;
 use bevy::winit::{
     EventLoopProxy, EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent,
 };
-use loma_core::model::{PlantCategory, PlantSymbol};
-use loma_scene::{CameraStart, PlantInstance, Scene};
+use loma_scene::{CameraStart, Foliage, PlantInstance, Scene};
 use wasm_bindgen::prelude::*;
 
 /// The next scene to show, handed over from JavaScript, and whether the
@@ -614,11 +613,11 @@ fn apply_pending(
     }
     let mut plant_materials: HashMap<[u8; 4], Handle<StandardMaterial>> = HashMap::new();
     for p in &scene.plants {
-        let key = p.color.map(|v| (v * 255.0).round() as u8);
+        let key = p.look.leaf.map(|v| (v * 255.0).round() as u8);
         let material = plant_materials
             .entry(key)
             .or_insert_with(|| {
-                let [r, g, b, _] = p.color;
+                let [r, g, b, _] = p.look.leaf;
                 materials.add(patterns.plain_material(Color::srgb(r, g, b), 0.95))
             })
             .clone();
@@ -651,8 +650,8 @@ fn spawn_plant(
                 GardenPart,
             ));
         };
-    match p.category {
-        PlantCategory::Tree | PlantCategory::FruitTree => {
+    match p.look.foliage {
+        Foliage::Tree | Foliage::Conifer => {
             let trunk_h = 0.35 * h;
             let trunk_w = (0.12 * s).min(0.5);
             part(
@@ -661,7 +660,7 @@ fn spawn_plant(
                 trunk_h / 2.0,
                 Vec3::new(trunk_w, trunk_h, trunk_w),
             );
-            if p.symbol == PlantSymbol::Conifer {
+            if p.look.foliage == Foliage::Conifer {
                 part(
                     &shapes.cone,
                     material,
@@ -677,14 +676,11 @@ fn spawn_plant(
                 );
             }
         }
-        PlantCategory::Grass => part(&shapes.cone, material, h / 2.0, Vec3::new(s, h, s)),
-        PlantCategory::Shrub | PlantCategory::Climber | PlantCategory::Other => {
+        Foliage::Blades => part(&shapes.cone, material, h / 2.0, Vec3::new(s, h, s)),
+        Foliage::Shrub | Foliage::Climber => {
             part(&shapes.sphere, material, h / 2.0, Vec3::new(s, h, s));
         }
-        PlantCategory::Perennial
-        | PlantCategory::Annual
-        | PlantCategory::Herb
-        | PlantCategory::Vegetable => {
+        Foliage::Tuft | Foliage::Broad => {
             // a mound: the lower part of the shape sits below the ground
             part(&shapes.sphere, material, 0.35 * h, Vec3::new(s, 1.3 * h, s));
         }

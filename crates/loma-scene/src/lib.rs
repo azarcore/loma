@@ -7,17 +7,18 @@ mod ground;
 mod house;
 mod lines;
 mod noise;
+mod plants;
 mod surfaces;
 mod textures;
 
 use kurbo::Rect;
 use loma_core::geometry::Point;
 use loma_core::model::{
-    AreaType, Color, Document, FloorFinish, LinearKind, Object, ObjectKind, PlantCategory,
-    PlantSymbol, StoreyId,
+    AreaType, Color, Document, FloorFinish, LinearKind, Object, ObjectKind, StoreyId,
 };
 use loma_editor::render::default_style;
 
+pub use plants::*;
 pub use surfaces::flat_polygon;
 pub use textures::{Pattern, Texture, on_surface, pattern, texture};
 
@@ -69,9 +70,11 @@ pub struct PlantInstance {
     pub position: [f32; 3],
     pub spread: f32,
     pub height: f32,
-    pub category: PlantCategory,
-    pub symbol: PlantSymbol,
-    pub color: Rgba,
+    pub look: PlantLook,
+    /// Which of the three shapes of its kind.
+    pub variant: u8,
+    /// Which way it faces (radians).
+    pub turn: f32,
 }
 
 /// Where the orbit camera starts: looking at `target` from `radius` metres away.
@@ -413,7 +416,7 @@ pub fn build(doc: &Document) -> Scene {
             height,
             category,
             symbol,
-            ..
+            catalog_id,
         } = &o.kind
         else {
             continue;
@@ -424,15 +427,23 @@ pub fn build(doc: &Document) -> Scene {
             .filter(|(shape, _)| shape.contains(*position))
             .map(|(_, top)| *top)
             .fold(0.0, f64::max);
-        let mut color = fill_color(o, PLOT_COLOR);
-        color[3] = 1.0;
+        let flower = loma_editor::catalog::flower_colour(catalog_id.as_deref(), *category);
+        let mut look = plant_look(*category, *symbol, flower, o.style.fill);
+        // which one it is depends on where it stands, so it never changes
+        let place = (position.x.round() as i32, position.y.round() as i32);
+        let chance = |seed| noise::hash(place.0, place.1, seed);
+        let variant = ((chance(90) * 3.0) as u8).min(2);
+        if look.leaf == plants::natural_leaf(look.foliage) {
+            let shade = 0.92 + 0.08 * f32::from(variant);
+            (look.leaf[..3].iter_mut()).for_each(|c| *c = (*c * shade).min(1.0));
+        }
         scene.plants.push(PlantInstance {
             position: mm_to_world(*position, ground_y),
             spread: (spread.max(1.0) / 1000.0) as f32,
             height: (height / 1000.0).max(MIN_PLANT_HEIGHT_M) as f32,
-            category: *category,
-            symbol: *symbol,
-            color,
+            look,
+            variant,
+            turn: chance(91) * std::f32::consts::TAU,
         });
     }
     let framed = bounds
@@ -856,7 +867,27 @@ mod tests {
         assert_eq!(s.plants[0].position, [2.0, 0.0, 1.0]);
         assert!((s.plants[0].spread - 0.6).abs() < 1e-6);
         assert!((s.plants[0].height - 0.5).abs() < 1e-6);
-        assert_eq!(s.plants[0].color[3], 1.0);
+        assert_eq!(s.plants[0].look.leaf[3], 1.0);
+    }
+
+    #[test]
+    fn the_same_design_gives_the_same_plants() {
+        let d = doc_with(all_kinds_sample());
+        assert_eq!(build(&d), build(&d));
+    }
+
+    #[test]
+    fn neighbours_differ() {
+        let row = (0..10).map(|i| plant_at(f64::from(i) * 1000., 0., 900.));
+        let s = build(&doc_with(row.collect()));
+        let distinct = |mut v: Vec<i32>| {
+            v.sort();
+            v.dedup();
+            v.len()
+        };
+        assert!(distinct(s.plants.iter().map(|p| p.variant.into()).collect()) >= 2);
+        let turns = s.plants.iter().map(|p| (p.turn * 100.0) as i32);
+        assert!(distinct(turns.collect()) >= 5);
     }
 
     #[test]
