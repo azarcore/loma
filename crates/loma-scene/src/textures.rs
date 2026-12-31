@@ -262,6 +262,7 @@ fn recipe(p: Pattern, n: usize) -> (Vec<[f32; 3]>, Layer, f32) {
     };
     match p {
         Pattern::Turf => {
+            // faint: from far away strong patches would show as a grid
             let patches = rough(n, 4, 4, 1);
             let blades = [(300, 190, 0.5), (210, 330, 0.3), (90, 80, 0.2)];
             let mut fine = vec![0.0; n * n];
@@ -273,8 +274,8 @@ fn recipe(p: Pattern, n: usize) -> (Vec<[f32; 3]>, Layer, f32) {
             }
             let both = patches.iter().zip(&fine);
             let color = both.clone().map(|(&big, &f)| {
-                let v = 0.74 + 0.12 * (big - 0.5) + 0.40 * (f - 0.5);
-                [v * (0.94 + 0.12 * big), v, v * 0.92]
+                let v = 0.74 + 0.05 * (big - 0.5) + 0.40 * (f - 0.5);
+                [v * (0.97 + 0.06 * big), v, v * 0.92]
             });
             (
                 color.collect(),
