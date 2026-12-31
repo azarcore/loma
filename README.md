@@ -135,9 +135,10 @@ faded, and the house stays in Garden the same way, so they always line up and sh
 <p><img src="docs/screenshots/templates.png" width="49%" alt="The template chooser: blank, small back garden, front garden, cottage garden, vegetable plot and courtyard" />
 <img src="docs/screenshots/3d.png" width="49%" alt="A cottage garden in the 3D view" /></p>
 
-Five ready-made gardens to adapt, or a blank plot. The **3D view** turns the plan into raised beds, shrubs and
-trees at their full-grown size; orbit, pan and zoom with mouse or touch. It downloads only when you open it, so the
-app itself stays quick to load.
+Five ready-made gardens to adapt, or a blank plot. The **3D view** shows them the way they'll look: plants at their
+full-grown size with real leaves, flowers and fruit in the colours of your plan, light falling through the trees, grass,
+gravel, stone and wood underfoot, and a sky that follows the time of day. Orbit, pan and zoom with mouse or touch. It
+downloads only when you open it, so the app itself stays quick to load.
 
 ### From plan to shopping list
 

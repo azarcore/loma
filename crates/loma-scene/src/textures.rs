@@ -47,7 +47,7 @@ impl Pattern {
 /// The pattern on a kind of surface, and how many metres one repeat covers.
 pub fn pattern(kind: SurfaceKind) -> Option<(Pattern, f32)> {
     Some(match kind {
-        SurfaceKind::Lawn => (Pattern::Turf, 1.6),
+        SurfaceKind::Lawn => (Pattern::Turf, 2.8),
         SurfaceKind::Ground => (Pattern::Turf, 5.0),
         SurfaceKind::Plot => (Pattern::Turf, 3.0),
         SurfaceKind::Bed => (Pattern::Soil, 1.0),
@@ -149,6 +149,29 @@ fn rough(size: usize, n: usize, octaves: i32, seed: i32) -> Layer {
     }
     sum.iter_mut().for_each(|s| *s /= total);
     sum
+}
+
+/// The layer without its slow changes: every part as light as the next.
+fn even(layer: &Layer, size: usize) -> Layer {
+    let wide = (size / 32).max(2);
+    let mean = layer.iter().sum::<f32>() / layer.len() as f32;
+    // average along one direction, going round at the edges
+    let blur = |from: &Layer, step: usize, line: usize| {
+        let mut out = vec![0.0; from.len()];
+        for l in 0..size {
+            let at = |k: usize| l * line + (k % size) * step;
+            let start = size - wide / 2;
+            let mut sum: f32 = (0..wide).map(|k| from[at(start + k)]).sum();
+            for k in 0..size {
+                out[at(k)] = sum / wide as f32;
+                sum += from[at(start + k + wide)] - from[at(start + k)];
+            }
+        }
+        out
+    };
+    let slow = blur(&blur(layer, 1, size), size, 1);
+    let both = layer.iter().zip(slow);
+    both.map(|(v, slow)| v - slow + mean).collect()
 }
 
 /// Pebbles, `n` across: how near each pixel is to the edge of its pebble
@@ -262,9 +285,14 @@ fn recipe(p: Pattern, n: usize) -> (Vec<[f32; 3]>, Layer, f32) {
     };
     match p {
         Pattern::Turf => {
-            // faint: from far away strong patches would show as a grid
             let patches = rough(n, 4, 4, 1);
-            let blades = [(300, 190, 0.5), (210, 330, 0.3), (90, 80, 0.2)];
+            // single blades, and tufts that still show some way off
+            let blades = [
+                (300, 190, 0.4),
+                (210, 330, 0.25),
+                (90, 80, 0.3),
+                (44, 50, 0.25),
+            ];
             let mut fine = vec![0.0; n * n];
             for (k, (nx, ny, share)) in blades.into_iter().enumerate() {
                 let layer = noise(n, nx.min(n / 2), ny.min(n / 2), 10 + k as i32);
@@ -272,11 +300,12 @@ fn recipe(p: Pattern, n: usize) -> (Vec<[f32; 3]>, Layer, f32) {
                     .zip(layer)
                     .for_each(|(f, v)| *f += share * v);
             }
-            let both = patches.iter().zip(&fine);
-            let color = both.clone().map(|(&big, &f)| {
-                let v = 0.74 + 0.05 * (big - 0.5) + 0.40 * (f - 0.5);
-                [v * (0.97 + 0.06 * big), v, v * 0.92]
+            // from far away lighter and darker patches would show as a grid
+            let color = even(&fine, n).into_iter().map(|f| {
+                let v = 0.74 + 0.40 * (f - 0.5);
+                [v, v, v * 0.92]
             });
+            let both = patches.iter().zip(&fine);
             (
                 color.collect(),
                 both.map(|(b, f)| f + 0.3 * b).collect(),
@@ -531,6 +560,25 @@ mod tests {
             };
             let bumpy = n * n - (0..n * n).filter(level).count() as u32;
             assert!(bumpy > n * n / 20, "{p:?} {bumpy}");
+        }
+    }
+
+    #[test]
+    fn turf_has_no_marks_to_repeat() {
+        // seen small, where a lawn's repeats lie side by side
+        for size in [256, 512] {
+            let t = texture(Pattern::Turf, size);
+            for (across, allowed) in [(16, 0.04), (32, 0.10)] {
+                let steps = (size / across).ilog2();
+                let before: u32 = (0..steps).map(|k| (size >> k) * (size >> k) * 4).sum();
+                let small = &t.color[before as usize..(before + across * across * 4) as usize];
+                for c in 0..3 {
+                    let light = |p: &[u8]| to_linear(f32::from(p[c]) / 255.0);
+                    let off = small.chunks(4).map(|p| (light(p) / t.mean[c] - 1.0).abs());
+                    let most = off.fold(0.0, f32::max);
+                    assert!(most <= allowed, "{size} {across} {c}: {most}");
+                }
+            }
         }
     }
 

@@ -6,6 +6,8 @@ pub mod gestures;
 pub mod sunlight;
 
 #[cfg(all(feature = "viewer", target_arch = "wasm32"))]
+mod growing;
+#[cfg(all(feature = "viewer", target_arch = "wasm32"))]
 mod land;
 #[cfg(all(feature = "viewer", target_arch = "wasm32"))]
 mod viewer;
