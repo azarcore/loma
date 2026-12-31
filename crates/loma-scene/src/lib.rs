@@ -8,6 +8,7 @@ mod house;
 mod lines;
 mod noise;
 mod surfaces;
+mod textures;
 
 use kurbo::Rect;
 use loma_core::geometry::Point;
@@ -18,6 +19,7 @@ use loma_core::model::{
 use loma_editor::render::default_style;
 
 pub use surfaces::flat_polygon;
+pub use textures::{Pattern, Texture, on_surface, pattern, texture};
 
 /// sRGB colour, 0..1 per channel.
 pub type Rgba = [f32; 4];
