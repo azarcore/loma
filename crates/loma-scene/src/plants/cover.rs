@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::f32::consts::TAU;
 
 use super::leaves::{Chance, Growing, PlantShape, UP, V};
+use crate::noise::smooth;
 use crate::{MeshData, Rgba, SurfaceKind};
 
 /// Leaves or blades in one colour, in metres, where they stand.
@@ -172,7 +173,10 @@ fn hedge_leaf(g: &mut Growing, r: &mut Chance, on: &Piece, long: f32) {
     let highest = (along.dot(n).max(0.0)).max(along.dot(n) * 0.45 + half);
     let out = r.between(-0.02, 0.02).min(OUT_M - highest);
     let foot = on.anywhere(r) - along * 0.5 + n * (0.5 * along.dot(n) + out);
-    let c = r.between(0.72, 1.12);
+    // lighter and darker clumps, a hand or two across
+    let at = |v: f32| f64::from(v) / 0.22;
+    let clump = smooth(at(foot.0 + 0.7 * foot.1), at(foot.2 + 0.7 * foot.1), 95);
+    let c = r.between(0.66, 1.1) * (0.48 + 0.92 * clump);
     let paint = V(c * r.between(0.85, 1.1), c, c * 0.85);
     g.leaf(
         foot,

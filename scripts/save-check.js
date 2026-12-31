@@ -176,6 +176,68 @@ async function pan(page, dx, dy) {
   await sleep(100);
 }
 
+/** A page to look at 3D in: one on a phone, for the lighter settings, as this browser may have no graphics chip. */
+async function in3d(context) {
+  const phone = await context.browser().newContext({ viewport: { width: 1360, height: 830 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
+  phone.setDefaultTimeout(60000);
+  const page = await visit(phone);
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.setViewportSize({ width: 800, height: 600 });
+  const opened = async () => {
+    await page.locator(".view3d-close").waitFor();
+    await until("3D to open", () => page.evaluate(() => !document.querySelector(".view3d-status")), 60000);
+  };
+  const close = () => page.locator(".view3d-close").click();
+  const isReady = () => page.evaluate(async () => (window.is3d ??= await import(new URL("loma3d/loma_3d.js", document.baseURI))).is_settled());
+  const ready = () => until("3D to settle", isReady, 60000);
+  /** Average colour, and how many colours, of a part of the picture (shares of its size). */
+  const look = async (x, y, w, h) => {
+    await sleep(300);
+    const png = (await page.locator("#loma-3d").screenshot()).toString("base64");
+    return page.evaluate(
+      async ([png, x, y, w, h]) => {
+        const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+        const c = new OffscreenCanvas(image.width, image.height).getContext("2d");
+        c.drawImage(image, 0, 0);
+        const [W, H] = [image.width, image.height];
+        const px = c.getImageData(x * W, y * H, Math.max(1, w * W), Math.max(1, h * H)).data;
+        const sum = [0, 0, 0];
+        const colours = new Set();
+        for (let i = 0; i < px.length; i += 4) {
+          for (const k of [0, 1, 2]) sum[k] += px[i + k];
+          colours.add(px[i] * 65536 + px[i + 1] * 256 + px[i + 2]);
+        }
+        const light = [];
+        let purple = 0;
+        for (let i = 0; i < px.length; i += 4) {
+          light.push(px[i] + px[i + 1] + px[i + 2]);
+          if (px[i + 2] > px[i + 1] + 12 && px[i] > px[i + 1] + 4) purple++;
+        }
+        light.sort((a, b) => a - b);
+        const n = light.length;
+        // `dark` and `light`: how bright its darkest and brightest tenth are
+        return { mean: sum.map((v) => v / n), colours: colours.size, purple: purple / n, dark: light[Math.floor(n / 10)], light: light[Math.floor(n * 0.9)] };
+      },
+      [png, x, y, w, h],
+    );
+  };
+  const at = async (minute) => {
+    await page.locator(".view3d input[type=range]").first().evaluate((el, v) => ((el.value = v), el.dispatchEvent(new Event("input", { bubbles: true }))), minute);
+    await ready();
+  };
+  return { page, errors, opened, close, isReady, ready, look, at };
+}
+
+/** Something flat or standing on a rectangle (mm), for a design file. */
+function onRect(file, n, type, area_type, x, y, w, h, fill) {
+  const line = (x, y) => ({ type: "line", to: { x, y } });
+  const shape = { start: { x, y }, segments: [line(x + w, y), line(x + w, y + h), line(x, y + h), line(x, y)], closed: true, hint: null };
+  const style = { fill: fill || null, stroke: null, material: null };
+  const kind = type === "structure" ? { type, kind: "shed", footprint: shape, height: 2200 } : type === "area" ? { type, area_type, shape } : { type, shape };
+  return { ...file.objects[0], id: `aaaaaaaa-3c67-4bed-978b-966ddd620ae${n}`, name: type, storey: undefined, style, kind };
+}
+
 const checks = {
   /** The Import button reads the file, and says so when it can't. */
   async import(context) {
@@ -952,21 +1014,9 @@ const checks = {
 
   /** 3D has a sky, grass that isn't one flat green, the person's own colours, and a night. */
   async natural(context) {
-    // as a phone, for the lighter settings: this browser may have no graphics chip
-    const phone = await context.browser().newContext({ viewport: { width: 1360, height: 830 }, hasTouch: true, isMobile: true, serviceWorkers: "block" });
-    phone.setDefaultTimeout(60000);
-    const page = await visit(phone);
-    const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await page.setViewportSize({ width: 800, height: 600 });
+    const { page, errors, opened, close, isReady, ready, look, at } = await in3d(context);
     const file = JSON.parse(design("3D"));
-    const area = (n, type, area_type, x, y, w, h, fill) => {
-      const line = (x, y) => ({ type: "line", to: { x, y } });
-      const shape = { start: { x, y }, segments: [line(x + w, y), line(x + w, y + h), line(x, y + h), line(x, y)], closed: true, hint: null };
-      const style = { fill: fill || null, stroke: null, material: null };
-      const kind = type === "structure" ? { type, kind: "shed", footprint: shape, height: 2200 } : type === "area" ? { type, area_type, shape } : { type, shape };
-      return { ...file.objects[0], id: `aaaaaaaa-3c67-4bed-978b-966ddd620ae${n}`, name: type, storey: undefined, style, kind };
-    };
+    const area = (...a) => onRect(file, ...a);
     const garden = (fill) =>
       JSON.stringify({
         ...file,
@@ -984,39 +1034,6 @@ const checks = {
     const show = async (fill) => {
       await drop(page, garden(fill));
       await page.keyboard.press("3");
-    };
-    const opened = async () => {
-      await page.locator(".view3d-close").waitFor();
-      await until("3D to open", () => page.evaluate(() => !document.querySelector(".view3d-status")), 60000);
-    };
-    const close = () => page.locator(".view3d-close").click();
-    const isReady = () => page.evaluate(async () => (window.is3d ??= await import(new URL("loma3d/loma_3d.js", document.baseURI))).is_settled());
-    const ready = () => until("3D to settle", isReady, 60000);
-    /** Average colour, and how many colours, of a part of the picture (shares of its size). */
-    const look = async (x, y, w, h) => {
-      await sleep(300);
-      const png = (await page.locator("#loma-3d").screenshot()).toString("base64");
-      return page.evaluate(
-        async ([png, x, y, w, h]) => {
-          const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
-          const c = new OffscreenCanvas(image.width, image.height).getContext("2d");
-          c.drawImage(image, 0, 0);
-          const [W, H] = [image.width, image.height];
-          const px = c.getImageData(x * W, y * H, Math.max(1, w * W), Math.max(1, h * H)).data;
-          const sum = [0, 0, 0];
-          const colours = new Set();
-          for (let i = 0; i < px.length; i += 4) {
-            for (const k of [0, 1, 2]) sum[k] += px[i + k];
-            colours.add(px[i] * 65536 + px[i + 1] * 256 + px[i + 2]);
-          }
-          return { mean: sum.map((v) => v / (px.length / 4)), colours: colours.size };
-        },
-        [png, x, y, w, h],
-      );
-    };
-    const at = async (minute) => {
-      await page.locator(".view3d input[type=range]").first().evaluate((el, v) => ((el.value = v), el.dispatchEvent(new Event("input", { bubbles: true }))), minute);
-      await ready();
     };
     // plain it has some 60 colours, with grass some 280
     const lawn = () => look(0.42, 0.4, 0.16, 0.12);
@@ -1068,6 +1085,77 @@ const checks = {
     await ready();
     const red = await lawn();
     check("a lawn the person made red is red", red.mean[0] > 2 * red.mean[1] && red.mean[0] > 2 * red.mean[2], red);
+    check("no errors", errors.length === 0, errors);
+  },
+  /** Plants in 3D have leaves, flowers in their own colour and dappled shade, whatever is opened when. */
+  async plants(context) {
+    const { page, errors, opened, close, ready, look } = await in3d(context);
+    const file = JSON.parse(design("Plants"));
+    const plant = (n, category, symbol, x, y, spread, height, catalog_id = null) => {
+      const kind = { type: "plant", position: { x, y }, spread, height, symbol, category, catalog_id };
+      return { ...onRect(file, n, "plot_boundary", null, 0, 0, 1, 1), name: category, kind };
+    };
+    const line = (n, kind) => {
+      const shape = { start: { x: kind.from[0], y: kind.from[1] }, segments: [{ type: "line", to: { x: kind.to[0], y: kind.to[1] } }], closed: false, hint: null };
+      const { from, to, ...rest } = kind;
+      return { ...onRect(file, n, "plot_boundary", null, 0, 0, 1, 1), name: "line", kind: { ...rest, shape } };
+    };
+    const garden = (objects) =>
+      JSON.stringify({ ...file, storeys: [], location: undefined, objects: [onRect(file, 1, "plot_boundary", null, 0, 0, 8000, 8000), onRect(file, 2, "area", "lawn", 500, 500, 7000, 7000), ...objects] });
+    const first = garden([
+      line(3, { type: "path", from: [5000, 500], to: [5000, 7000], width: 600 }),
+      plant(4, "tree", "round", 2200, 2600, 3000, 4000),
+      plant(5, "tree", "conifer", 6400, 1800, 2000, 3500),
+      plant(6, "shrub", "spiky", 3800, 5600, 1400, 1000, "lavender"),
+      line(7, { type: "linear", kind: "hedge", from: [600, 7200], to: [7400, 7200], thickness: 500, height: 700 }),
+    ]);
+    const second = garden([plant(4, "shrub", "round", 2200, 2600, 3000, 2500), plant(5, "tree", "round", 5600, 2600, 2400, 3500)]);
+    /** The part of the picture that shows this place (metres), `size` metres across. */
+    const around = async (x, y, z, size) => {
+      const box = await page.locator("#loma-3d").boundingBox();
+      const [far, up] = [1.2 * Math.hypot(8, 8), 0.6];
+      const [dx, dy, dz] = [x - 4, y - Math.sin(up) * far, z - 4 - Math.cos(up) * far];
+      const deep = -(dy * Math.sin(up) + dz * Math.cos(up));
+      const high = dy * Math.cos(up) - dz * Math.sin(up);
+      const k = 1 / (2 * Math.tan(Math.PI / 8) * deep);
+      const [w, h] = [(size * k * box.height) / box.width, size * k];
+      return look(0.5 + (dx * k * box.height) / box.width - w / 2, 0.5 - high * k - h / 2, w, h);
+    };
+    const show = async (json) => {
+      await drop(page, json);
+      await page.keyboard.press("3");
+      await opened();
+    };
+    const crown = () => around(2.2, 2.6, 2.6, 1);
+    // a smooth ball's darkest and brightest parts differ by a seventh
+    const uneven = ({ dark, light }) => light > 1.35 * dark;
+    const leafy = (seen) => seen.mean[1] > seen.mean[0] && seen.mean[1] > seen.mean[2] && uneven(seen);
+
+    await show(first);
+    await ready();
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    const hedge = await around(3, 0.4, 7.45, 0.4);
+    check("a hedge isn't a flat box", hedge.light > 1.12 * hedge.dark, hedge);
+    check("a tree has leaves", leafy(await crown()), await crown());
+    check("so has a conifer", leafy(await around(6.4, 1.2, 1.8, 0.8)), await around(6.4, 1.2, 1.8, 0.8));
+    const lavender = await around(3.8, 0.8, 5.6, 0.7);
+    check("lavender is purple", lavender.purple > 0.08, lavender);
+    const shade = await around(3.6, 0, 1.6, 1.2);
+    check("light comes through a tree", shade.light > 1.5 * shade.dark, shade);
+
+    // one design after the other, while plants are still growing
+    await close();
+    for (let i = 0; i < 5; i++) {
+      await show(i % 2 ? first : second);
+      await close();
+    }
+    await show(first);
+    await ready();
+    check("the first garden's tree is there", leafy(await crown()), await crown());
+    await close();
+    await show(second);
+    await ready();
+    check("and the second's shrub", leafy(await around(2.2, 1.5, 2.6, 1)), await around(2.2, 1.5, 2.6, 1));
     check("no errors", errors.length === 0, errors);
   },
   /** What is selected slides out from under its panel, and nothing else does. */
@@ -1424,9 +1512,9 @@ function serve() {
   };
   const chosen = Object.entries(checks).filter(([name]) => !only.length || only.includes(name));
   // 3D keeps every processor busy without a graphics chip, and the others count on quick answers
-  const last = ([name]) => name === "natural";
+  const last = ([name]) => name === "natural" || name === "plants";
   await Promise.all(chosen.filter((c) => !last(c)).map(one));
-  await Promise.all(chosen.filter(last).map(one));
+  for (const c of chosen.filter(last)) await one(c);
   await browser.close();
   server.close();
   process.exit(failed ? 1 : 0);

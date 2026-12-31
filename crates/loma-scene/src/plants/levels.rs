@@ -15,8 +15,8 @@ fn cost(look: &PlantLook, level: Level) -> u32 {
 /// The level for a plant that looks this tall, budget aside.
 fn wanted(size: f32) -> Level {
     match size {
-        s if s >= 0.25 => Level::Full,
-        s if s >= 0.07 => Level::Half,
+        s if s >= 0.12 => Level::Full,
+        s if s >= 0.03 => Level::Half,
         _ => Level::Low,
     }
 }
@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn near_plants_get_the_leaves() {
         let trees = many(Foliage::Tree, 3);
-        let got = choose_levels(&trees, &[0.1, 0.5, 0.02], &[], 1_500_000);
+        let got = choose_levels(&trees, &[0.06, 0.5, 0.01], &[], 1_500_000);
         assert_eq!(got, [Half, Full, Low]);
     }
 
@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn levels_dont_flicker() {
         let tree = many(Foliage::Tree, 1);
-        for border in [0.25, 0.07] {
+        for border in [0.12, 0.03] {
             let mut at = choose_levels(&tree, &[border * 1.1], &[], 1_500_000);
             let mut changes = 0;
             for k in 0..50 {
@@ -134,7 +134,7 @@ mod tests {
             assert!(changes <= 1, "{changes}");
         }
         // far past the border it does change
-        let next = choose_levels(&tree, &[0.02], &[Full], 1_500_000);
+        let next = choose_levels(&tree, &[0.01], &[Full], 1_500_000);
         assert_eq!(next, [Low]);
     }
 

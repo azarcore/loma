@@ -47,7 +47,7 @@ impl Pattern {
 /// The pattern on a kind of surface, and how many metres one repeat covers.
 pub fn pattern(kind: SurfaceKind) -> Option<(Pattern, f32)> {
     Some(match kind {
-        SurfaceKind::Lawn => (Pattern::Turf, 1.6),
+        SurfaceKind::Lawn => (Pattern::Turf, 2.8),
         SurfaceKind::Ground => (Pattern::Turf, 5.0),
         SurfaceKind::Plot => (Pattern::Turf, 3.0),
         SurfaceKind::Bed => (Pattern::Soil, 1.0),
@@ -153,7 +153,7 @@ fn rough(size: usize, n: usize, octaves: i32, seed: i32) -> Layer {
 
 /// The layer without its slow changes: every part as light as the next.
 fn even(layer: &Layer, size: usize) -> Layer {
-    let wide = (size / 64).max(2);
+    let wide = (size / 32).max(2);
     let mean = layer.iter().sum::<f32>() / layer.len() as f32;
     // average along one direction, going round at the edges
     let blur = |from: &Layer, step: usize, line: usize| {
@@ -286,7 +286,13 @@ fn recipe(p: Pattern, n: usize) -> (Vec<[f32; 3]>, Layer, f32) {
     match p {
         Pattern::Turf => {
             let patches = rough(n, 4, 4, 1);
-            let blades = [(300, 190, 0.5), (210, 330, 0.3), (90, 80, 0.2)];
+            // single blades, and tufts that still show some way off
+            let blades = [
+                (300, 190, 0.4),
+                (210, 330, 0.25),
+                (90, 80, 0.3),
+                (44, 50, 0.25),
+            ];
             let mut fine = vec![0.0; n * n];
             for (k, (nx, ny, share)) in blades.into_iter().enumerate() {
                 let layer = noise(n, nx.min(n / 2), ny.min(n / 2), 10 + k as i32);
@@ -562,14 +568,16 @@ mod tests {
         // seen small, where a lawn's repeats lie side by side
         for size in [256, 512] {
             let t = texture(Pattern::Turf, size);
-            let before: u32 = (0..4).map(|k| (size >> k) * (size >> k) * 4).sum();
-            let n = size / 16;
-            let small = &t.color[before as usize..(before + n * n * 4) as usize];
-            for c in 0..3 {
-                let light = |p: &[u8]| to_linear(f32::from(p[c]) / 255.0);
-                let off = small.chunks(4).map(|p| (light(p) / t.mean[c] - 1.0).abs());
-                let most = off.fold(0.0, f32::max);
-                assert!(most <= 0.04, "{size} {c}: {most}");
+            for (across, allowed) in [(16, 0.04), (32, 0.10)] {
+                let steps = (size / across).ilog2();
+                let before: u32 = (0..steps).map(|k| (size >> k) * (size >> k) * 4).sum();
+                let small = &t.color[before as usize..(before + across * across * 4) as usize];
+                for c in 0..3 {
+                    let light = |p: &[u8]| to_linear(f32::from(p[c]) / 255.0);
+                    let off = small.chunks(4).map(|p| (light(p) / t.mean[c] - 1.0).abs());
+                    let most = off.fold(0.0, f32::max);
+                    assert!(most <= allowed, "{size} {across} {c}: {most}");
+                }
             }
         }
     }

@@ -167,7 +167,7 @@ fn leaf_count(foliage: Foliage) -> [usize; 3] {
     match foliage {
         Foliage::Tree => [145, 2_200, 7_200],
         Foliage::Conifer => [165, 1_400, 4_200],
-        _ => [96, 780, 2_600],
+        _ => [92, 780, 2_600],
     }
 }
 
@@ -220,7 +220,7 @@ impl Crown {
                     let out = V::around(turn + i as f32 * 2.4) * (0.15 - 0.06 * up);
                     lumps.push((out + UP * (0.13 + 0.73 * up), V(s, 0.15, s)));
                 }
-                (0.45, 0.10)
+                (0.45, 0.12)
             }
             _ => {
                 lumps = vec![(V(0.0, 0.52, 0.0), V(0.32, 0.42, 0.32))];
@@ -230,9 +230,13 @@ impl Crown {
                     let at = V::around(a) * 0.25 + UP * r.between(0.24, 0.62);
                     lumps.push((at, V(s, s * 1.25, s)));
                 }
-                (0.40, 0.10)
+                (0.40, 0.12)
             }
         };
+        if foliage != Foliage::Tree {
+            // leaves down to the ground
+            lumps.push((V(0.0, 0.17, 0.0), V(0.33, 0.2, 0.33)));
+        }
         // few leaves on a tall or flat plant would hide its shape
         let few = longer(leaf_count(foliage), count);
         let surface = more_surface(if few > 2.0 { tall.min(1.3) } else { tall });
@@ -256,13 +260,17 @@ impl Crown {
         }
     }
 
-    /// The `i`th place on the crown's outside, and the way it faces there.
-    fn place(&self, i: usize, r: &mut Chance) -> (V, V) {
+    /// The next place on the crown's outside, all spread evenly, and the way
+    /// it faces there. `i` counts the places tried.
+    fn place(&self, i: &mut usize) -> (V, V) {
         let sizes = self.lumps.iter().map(|(_, s)| s.0 * (s.0 + s.1));
         let total: f32 = sizes.clone().sum();
-        for go in 0..60 {
-            // evenly over the lumps, and over each lump
-            let mut left = spread(i * 60 + go, 0.3) * total;
+        for _ in 0..200 {
+            *i += 1;
+            // three numbers that together fill space evenly
+            let [u, v, w] = [0.819_172_5, 0.671_043_6, 0.549_700_5]
+                .map(|step: f64| (0.5 + step * *i as f64).fract() as f32);
+            let mut left = u * total;
             let mut lump = self.lumps[0];
             for (l, s) in self.lumps.iter().zip(sizes.clone()) {
                 lump = *l;
@@ -271,11 +279,11 @@ impl Crown {
                     break;
                 }
             }
-            let d = r.direction();
+            let d = V::towards(v, w);
             let p = lump.0 + d.times(lump.1);
             let buried = |(at, s): &(V, V)| {
                 let q = p - *at;
-                V(q.0 / s.0, q.1 / s.1, q.2 / s.2).length() < 0.62
+                V(q.0 / s.0, q.1 / s.1, q.2 / s.2).length() < 0.8
             };
             if p.1 > 0.0 && !self.lumps.iter().any(buried) {
                 return (p, d);
@@ -289,22 +297,19 @@ impl Crown {
         // from afar the lumps show between the few leaves: not too dark then
         // a flat plant is lighter: more of its top shows
         let flat = self.tall.recip().clamp(1.0, 4.0).powf(0.2);
-        let lighter = if to_ground { 1.55 * flat } else { 2.05 };
+        let lighter = if to_ground { 1.95 * flat } else { 2.05 };
         let dark = V(0.24, 0.27, 0.20) * level.pick([lighter, 1.15, 1.0]);
-        let inner = level.pick([1.12, 0.87, 0.8]);
+        let inner = level.pick([1.15, 0.82, 0.74]);
         for (at, size) in &self.lumps {
             g.lump(*at, *size * inner, faces, dark);
         }
-        if to_ground {
-            let low = V(0.28, 0.2 * self.tall, 0.28);
-            g.lump(UP * low.1, low, faces, dark);
-        }
         let sunk = level.pick([0.35, 0.05, 0.0]);
-        let each = level.pick([1, 6, 12]);
-        for (i, first) in (0..count).step_by(each).enumerate() {
-            let (p, d) = self.place(i, r);
+        let each = level.pick([1, 3, 5]);
+        let mut place = 0;
+        for first in (0..count).step_by(each) {
+            let (p, d) = self.place(&mut place);
             let q = p - self.middle;
-            let p = p - d * (self.tuft * (sunk + r.between(0.0, 0.5)));
+            let p = p - d * (self.tuft * (sunk + r.between(-0.3, 0.5)));
             let out = q.unit() * 0.6 + d * 0.7 + UP * 0.15;
             let face = d + r.direction() * 0.55;
             let deep = (V(q.0, q.1 / self.tall, q.2).length() / 0.5).clamp(0.4, 1.0);
@@ -341,18 +346,27 @@ fn needles(g: &mut Growing, r: &mut Chance, tall: f32, level: Level) {
             }
         }
     }
-    g.lump(
-        UP * (0.42 * tall),
-        V(0.17, 0.34 * tall, 0.17) * level.pick([1.5, 1.05, 1.0]),
-        level.pick([(5, 3), (6, 4), (8, 5)]),
-        V(0.2, 0.25, 0.2) * level.pick([1.4, 1.15, 1.0]),
-    );
-    let bigger = more_surface(tall) * (counts[2] as f32 / count as f32).powf(0.55);
+    // the shade inside narrows to the top as the tree does
+    let lumps = level.pick([2, 4, 5]);
+    for i in 0..lumps {
+        let k = (i as f32 + 0.35) / lumps as f32;
+        let thick = 0.22 * (1.0 - k).powf(0.85) * level.pick([1.75, 1.1, 1.0]);
+        let long = 0.75 * tall / lumps as f32;
+        g.lump(
+            UP * (tall * (0.10 + 0.82 * k)),
+            V(thick, long, thick),
+            level.pick([(5, 3), (6, 4), (8, 5)]),
+            V(0.24, 0.29, 0.24) * level.pick([1.1, 1.0, 1.0]),
+        );
+    }
+    // a flat one has little else to be seen
+    let fewer = if tall < 0.3 { 0.82 } else { 0.55 };
+    let bigger = more_surface(tall) * (counts[2] as f32 / count as f32).powf(fewer);
     let (n, mut done) = (sprigs.len(), 0);
     for (i, (p, d, f, k)) in sprigs.into_iter().enumerate() {
         let upto = count * (i + 1) / n;
         let c = (0.42 + 0.58 * f) * r.between(0.8, 1.08);
-        let size = (0.055 + 0.055 * (1.0 - k)) * bigger;
+        let size = (0.075 + 0.08 * (1.0 - k)) * bigger;
         let face = UP + d * 0.5 + r.direction() * 0.35;
         let paint = V(c * 0.92, c, c);
         g.tuft(r, (p, face, size), upto - done, 0.4, d + UP * 0.7, paint);
@@ -388,7 +402,7 @@ fn cushion(g: &mut Growing, r: &mut Chance, tall: f32, level: Level) {
     let wide = 0.024 * (counts[2] as f32 / count as f32).powf(0.85);
     let faces = level.pick([(5, 3), (6, 4), (8, 5)]);
     let dark = V(0.18, 0.2, 0.15) * level.pick([1.2, 1.1, 1.0]);
-    g.lump(UP * 0.0, V(0.30, 0.45 * tall, 0.30), faces, dark);
+    g.lump(UP * 0.0, V(0.18, 0.28 * tall, 0.18), faces, dark);
     for i in 0..count {
         let d = V::around(i as f32 * 2.4 + r.between(-0.3, 0.3));
         let out = spread(i, 0.5).sqrt();
@@ -410,11 +424,14 @@ fn broad(g: &mut Growing, r: &mut Chance, tall: f32, level: Level) {
     let counts = [14, 26, 40];
     let count = level.pick(counts);
     let rise = tall.min(1.0);
-    let wide = 0.15 * more_surface(tall) * (counts[2] as f32 / count as f32).powf(0.8);
+    let wide = 0.15
+        * more_surface(tall)
+        * (counts[2] as f32 / count as f32).powf(if tall > 1.3 { 0.5 } else { 0.8 });
     let faces = level.pick([(5, 3), (6, 4), (8, 5)]);
     let dark = V(0.2, 0.22, 0.16) * level.pick([1.2, 1.1, 1.0]);
-    let low = V(0.16, 0.42 * tall, 0.16);
-    g.lump(UP * low.1, low, faces, dark);
+    g.lump(UP * 0.0, V(0.22, 0.16 * rise, 0.22), faces, dark);
+    let stem = (UP * 0.0, UP * (tall - 0.4 * rise));
+    g.limb((stem.0, 0.022), (stem.1, 0.012), 4);
     for i in 0..count {
         let d = V::around(i as f32 * 2.4 + r.between(-0.2, 0.2));
         // the outer ones lie lower
@@ -426,13 +443,13 @@ fn broad(g: &mut Growing, r: &mut Chance, tall: f32, level: Level) {
             d * (0.30 + 0.17 * k),
             wide.min(0.5) * r.between(0.85, 1.1),
             level.pick([3, 4, 5]),
-            V(0.95, 1.0, 0.9) * (c * level.pick([0.84, 0.94, 1.0])),
+            V(0.95, 1.0, 0.9) * (c * level.pick([0.97, 0.98, 1.0])),
         );
     }
 }
 
 /// Flower stalks by level.
-const STALKS: [usize; 3] = [22, 45, 80];
+const STALKS: [usize; 3] = [26, 60, 100];
 
 /// The first `count` flower stalks above a plant's leaves: foot and tip.
 fn stalks(tall: f32, seed: u32, count: usize) -> impl Iterator<Item = (V, V)> {
@@ -467,13 +484,13 @@ fn blooms(g: &mut Growing, bloom: Bloom, foliage: Foliage, tall: f32, seed: u32,
         Bloom::Fruit => [28, 50, 90],
         _ => STALKS,
     });
-    let bigger = (80.0 / count.min(80) as f32).sqrt();
+    let bigger = (100.0 / count.min(100) as f32).sqrt();
     // small on a tree, large on a flower bed's plants
     let size = bigger
         * match foliage {
-            Foliage::Tree | Foliage::Conifer => 0.018,
-            Foliage::Climber | Foliage::Shrub => 0.045,
-            _ => 0.055,
+            Foliage::Tree | Foliage::Conifer => 0.0125,
+            Foliage::Climber | Foliage::Shrub => 0.042,
+            _ => 0.052,
         };
     if on_stalks(foliage, bloom) {
         for (foot, tip) in stalks(tall, seed, count) {
@@ -504,14 +521,15 @@ fn blooms(g: &mut Growing, bloom: Bloom, foliage: Foliage, tall: f32, seed: u32,
         _ => Foliage::Shrub,
     };
     let crown = Crown::new(whole, tall, seed, level.pick(leaf_count(whole)));
-    for i in 0..count {
-        let (mut at, mut d) = crown.place(i, &mut r);
+    let mut place = 7;
+    for _ in 0..count {
+        let (mut at, mut d) = crown.place(&mut place);
         // flowers look for the light
         for _ in 0..8 {
             if d.1 > -0.2 || bloom == Bloom::Fruit {
                 break;
             }
-            (at, d) = crown.place(i, &mut r);
+            (at, d) = crown.place(&mut place);
         }
         on_surface(g, &mut r, bloom, at, d, size, level);
     }
@@ -537,7 +555,7 @@ fn on_surface(g: &mut Growing, r: &mut Chance, bloom: Bloom, at: V, d: V, size: 
 
 /// Small flowers one above the other from `foot`, `along` in all.
 fn spike(g: &mut Growing, r: &mut Chance, foot: V, along: V, wide: f32, level: Level) {
-    let count = level.pick([1, 3, 5]);
+    let count = level.pick([1, 2, 4]);
     let c = r.between(0.78, 1.1);
     let step = along.length() / count as f32;
     for k in 0..count {
@@ -553,7 +571,7 @@ fn head(g: &mut Growing, r: &mut Chance, at: V, d: V, size: f32, level: Level) {
     let c = V(1.0, 1.0, 1.0) * r.between(0.8, 1.1);
     let core = size * level.pick([0.9, 0.6, 0.5]);
     g.lump(at, V(core, core, core), (4, 2), c * 0.75);
-    let petals = level.pick([0, 8, 16]);
+    let petals = level.pick([0, 5, 13]);
     if petals > 0 {
         g.tuft(r, (at, d, 1.2 * size), petals, 0.75, d, c);
     }
@@ -562,7 +580,7 @@ fn head(g: &mut Growing, r: &mut Chance, at: V, d: V, size: f32, level: Level) {
 /// Petals round a yellow middle.
 fn daisy(g: &mut Growing, r: &mut Chance, at: V, d: V, size: f32, level: Level) {
     let c = V(1.0, 1.0, 1.0) * r.between(0.85, 1.1);
-    let petals = level.pick([5, 6, 6]);
+    let petals = level.pick([4, 5, 6]);
     let (a, turn) = (d.aside(), r.between(0.0, TAU));
     let b = d.cross(a);
     for i in 0..petals {
@@ -841,8 +859,16 @@ mod tests {
             assert_eq!(plant_shape(key), plant_shape(key));
         }
         // and three different ones of each kind
-        let key = every_part()[0];
-        let of = |variant| plant_shape(ShapeKey { variant, ..key });
-        assert!(of(0) != of(1) && of(1) != of(2));
+        for foliage in Foliage::ALL {
+            let of = |variant| {
+                plant_shape(ShapeKey {
+                    part: Part::Leaves(foliage, false),
+                    tall: Proportion::ALL[3],
+                    variant,
+                    level: Level::Full,
+                })
+            };
+            assert!(of(0) != of(1) && of(1) != of(2), "{foliage:?}");
+        }
     }
 }

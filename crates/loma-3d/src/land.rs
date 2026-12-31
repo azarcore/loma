@@ -9,7 +9,9 @@ use bevy::math::Affine2;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use loma_scene::{MeshData, Pattern, Rgba, SurfaceKind, Texture, on_surface, pattern, texture};
+use loma_scene::{
+    MeshData, Pattern, PlantShape, Rgba, SurfaceKind, Texture, on_surface, pattern, texture,
+};
 
 /// A surface that gets (or has) a pattern.
 #[derive(Component)]
@@ -132,6 +134,8 @@ impl Patterns {
             perceptual_roughness,
             base_color_texture: Some(self.plain.0.clone()),
             normal_map_texture: Some(self.plain.1.clone()),
+            // a leaf is seen from both sides, and what one thing needs all have
+            cull_mode: None,
             ..default()
         }
     }
@@ -172,9 +176,10 @@ impl Covered {
 fn mesh(at: Vec<[f32; 3]>, facing: Vec<[f32; 3]>, paint: Vec<[f32; 4]>, corners: Indices) -> Mesh {
     let both = at.iter().zip(&facing);
     let (uvs, tangents): (Vec<_>, Vec<_>) = both.map(|(p, n)| on_surface(*p, *n)).unzip();
+    // only the graphics card keeps them
     Mesh::new(
         PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
+        RenderAssetUsages::RENDER_WORLD,
     )
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, facing)
@@ -196,19 +201,16 @@ pub fn to_mesh(m: &MeshData) -> Mesh {
     )
 }
 
-/// One of Bevy's own shapes, with the same numbers at its corners as the rest.
-pub fn shape(from: Mesh) -> Mesh {
-    let numbers = |a| {
-        let found = from.attribute(a).and_then(|v| v.as_float3());
-        found.unwrap_or_default().to_vec()
-    };
-    let (at, facing) = (
-        numbers(Mesh::ATTRIBUTE_POSITION),
-        numbers(Mesh::ATTRIBUTE_NORMAL),
-    );
-    let corners = from.indices().cloned().unwrap_or(Indices::U32(vec![]));
-    let paint = vec![[1.0; 4]; at.len()];
-    mesh(at, facing, paint, corners)
+/// A plant, or what covers a hedge or lawn.
+pub fn grown(s: &PlantShape) -> Mesh {
+    let paint = s.paint.iter().map(|[r, g, b]| [*r, *g, *b, 1.0]);
+    let corners = Indices::U32(s.indices.clone());
+    mesh(
+        s.positions.clone(),
+        s.normals.clone(),
+        paint.collect(),
+        corners,
+    )
 }
 
 /// The sky is a ball this far away: past the haze, and before the camera
@@ -237,7 +239,10 @@ pub fn sky_ball() -> Mesh {
     let corners = squares.flat_map(|a| [a, a + 1, a + row, a + 1, a + row + 1, a + row]);
     let inwards = at.iter().map(|p| p.map(|c| -c / SKY_RADIUS)).collect();
     let paint = vec![[0.0, 0.0, 0.0, 1.0]; at.len()];
-    mesh(at, inwards, paint, Indices::U32(corners.collect()))
+    let mut ball = mesh(at, inwards, paint, Indices::U32(corners.collect()));
+    // painted anew with each hour
+    ball.asset_usage = RenderAssetUsages::default();
+    ball
 }
 
 /// Colour the sky from where it meets the land (`haze`) to overhead.

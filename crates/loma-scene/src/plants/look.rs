@@ -91,7 +91,10 @@ pub fn plant_look(
         foliage,
         leaf: (own.filter(|_| flower.is_none() || bloom == Bloom::Fruit))
             .unwrap_or(natural_leaf(foliage)),
-        bloom: flower.map(|c| (bloom, on_flowers.unwrap_or(petal(c)))),
+        bloom: flower.map(|c| {
+            let stronger = if bloom == Bloom::Fruit { 1.2 } else { 1.6 };
+            (bloom, on_flowers.unwrap_or(petal(c, stronger)))
+        }),
     }
 }
 
@@ -101,10 +104,10 @@ fn solid(c: Color) -> Rgba {
 }
 
 /// The plan's pale ink as petals: the same colour, stronger.
-fn petal(c: Color) -> Rgba {
+fn petal(c: Color, stronger: f32) -> Rgba {
     let [r, g, b, _] = rgba(c);
     let most = r.max(g).max(b);
-    let strong = |v: f32| (most - (most - v) * 1.6).max(0.0);
+    let strong = |v: f32| (most - (most - v) * stronger).max(0.0);
     [strong(r), strong(g), strong(b), 1.0]
 }
 
@@ -116,8 +119,8 @@ pub(crate) fn natural_leaf(foliage: Foliage) -> Rgba {
         Foliage::Shrub => [0.50, 0.59, 0.36],
         Foliage::Climber => [0.50, 0.62, 0.32],
         Foliage::Blades => [0.74, 0.72, 0.42],
-        Foliage::Tuft => [0.55, 0.61, 0.48],
-        Foliage::Broad => [0.50, 0.70, 0.30],
+        Foliage::Tuft => [0.48, 0.59, 0.36],
+        Foliage::Broad => [0.42, 0.57, 0.28],
     };
     [r, g, b, 1.0]
 }

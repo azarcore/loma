@@ -1,13 +1,13 @@
 //! Bevy app: ground, surfaces, walls, buildings and plants from a
 //! `loma_scene::Scene`, with an orbit camera. View only.
 
-use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::gestures::{Finger, Gesture, Taps, gesture};
-use crate::land::{Covered, Patterns, paint_sky, shape, sky_ball, to_mesh};
+use crate::growing::{FULL_BUDGET, Garden, LIGHT_BUDGET};
+use crate::land::{Covered, Patterns, paint_sky, sky_ball, to_mesh};
 use crate::sunlight::{Light, default_light, haze_range, light_for, shadow_reach};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
@@ -20,7 +20,7 @@ use bevy::window::RequestRedraw;
 use bevy::winit::{
     EventLoopProxy, EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent,
 };
-use loma_scene::{CameraStart, Foliage, PlantInstance, Scene};
+use loma_scene::{CameraStart, Growth, Scene};
 use wasm_bindgen::prelude::*;
 
 /// The next scene to show, handed over from JavaScript, and whether the
@@ -37,6 +37,8 @@ static TAPS: Mutex<Option<Taps>> = Mutex::new(None);
 static RESET: AtomicBool = AtomicBool::new(false);
 /// Whether the Bevy app is already running.
 static STARTED: AtomicBool = AtomicBool::new(false);
+/// Set for phones and tablets: smaller pictures, fewer leaves.
+static LIGHT_WORK: AtomicBool = AtomicBool::new(false);
 /// The next lighting to show (a new sun position), handed over from JavaScript.
 static PENDING_LIGHT: Mutex<Option<Light>> = Mutex::new(None);
 
@@ -46,7 +48,6 @@ static SETTLED: AtomicBool = AtomicBool::new(false);
 /// How far from the garden the sun light sits (it's directional; only the
 /// direction matters).
 const SUN_DISTANCE: f32 = 60.0;
-const TRUNK: Color = Color::srgb(0.43, 0.31, 0.22);
 const MIN_RADIUS: f32 = 2.0;
 const MAX_RADIUS: f32 = 400.0;
 /// Keep the camera this far above the horizon (radians) so it never goes underground.
@@ -60,8 +61,12 @@ const SETTLE_FRAMES: u8 = 10;
 const PLAIN_FRAMES: u8 = 3;
 /// Shadow and pattern pictures, in pixels: for computers, and for phones and
 /// tablets.
-const FULL_WORK: (usize, u32) = (4096, 512);
-const LIGHT_WORK: (usize, u32) = (2048, 256);
+const FULL_PX: (usize, u32) = (4096, 512);
+const LIGHT_PX: (usize, u32) = (2048, 256);
+
+fn light_work() -> bool {
+    LIGHT_WORK.load(Ordering::SeqCst)
+}
 
 /// Hand a new scene to the viewer and wake it so it shows straight away.
 fn hand_over(scene: Scene, same_view: bool) {
@@ -92,24 +97,27 @@ fn remember_waker(proxy: Res<EventLoopProxyWrapper>) {
 fn parse(design_json: &str) -> Result<Scene, JsValue> {
     let doc = loma_core::io::from_json(design_json)
         .map_err(|e| JsValue::from_str(&format!("Couldn't read the design: {e}")))?;
-    Ok(loma_scene::build(&doc))
+    let growth = if light_work() {
+        Growth::LIGHT
+    } else {
+        Growth::FULL
+    };
+    Ok(loma_scene::build_with(&doc, growth))
 }
 
 /// Start the viewer in the canvas matching `canvas_selector` (once), showing
 /// `design_json`. `light_work` spares phones and tablets.
 #[wasm_bindgen]
 pub fn open(canvas_selector: &str, design_json: &str, light_work: bool) -> Result<(), JsValue> {
+    LIGHT_WORK.store(light_work, Ordering::SeqCst);
     hand_over(parse(design_json)?, false);
     if !STARTED.swap(true, Ordering::SeqCst) {
-        start(
-            canvas_selector,
-            if light_work { LIGHT_WORK } else { FULL_WORK },
-        );
+        start(canvas_selector, if light_work { LIGHT_PX } else { FULL_PX });
     }
     Ok(())
 }
 
-/// True when all patterns are made and nothing is left to draw.
+/// True when all patterns and leaves are made and nothing is left to draw.
 #[wasm_bindgen]
 pub fn is_settled() -> bool {
     SETTLED.load(Ordering::SeqCst)
@@ -313,6 +321,11 @@ fn start(canvas_selector: &str, (shadow_px, pattern_px): (usize, u32)) {
     // the light from all around comes from the sky instead
     .insert_resource(GlobalAmbientLight::NONE)
     .insert_resource(PatternSize(pattern_px))
+    .insert_resource(Garden::new(if light_work() {
+        LIGHT_BUDGET
+    } else {
+        FULL_BUDGET
+    }))
     .add_systems(Startup, (setup, remember_waker))
     .init_resource::<Settling>()
     .init_resource::<PlainFrames>()
@@ -327,6 +340,7 @@ fn start(canvas_selector: &str, (shadow_px, pattern_px): (usize, u32)) {
             orbit_controls,
             touch_controls,
             follow_camera,
+            grow_plants,
             make_patterns,
             keep_drawing,
         )
@@ -345,8 +359,9 @@ fn start(canvas_selector: &str, (shadow_px, pattern_px): (usize, u32)) {
 #[derive(Resource, Default)]
 struct Settling(u8);
 
-/// Frames of a new design still to show before making its patterns. New
-/// light doesn't count, or none would come while the time is dragged.
+/// Frames of a new design still to show before making its leaves and
+/// patterns. New light doesn't count, or none would come while the time is
+/// dragged.
 #[derive(Resource, Default)]
 struct PlainFrames(u8);
 
@@ -357,6 +372,7 @@ struct PatternSize(u32);
 fn keep_drawing(
     mut settling: ResMut<Settling>,
     patterns: Option<Res<Patterns>>,
+    garden: Res<Garden>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     if settling.0 > 0 {
@@ -365,8 +381,26 @@ fn keep_drawing(
         return;
     }
     let shown = PENDING.lock().is_ok_and(|p| p.is_none());
-    if shown && patterns.is_some_and(|p| p.all_made()) {
+    if shown && garden.all_grown() && patterns.is_some_and(|p| p.all_made()) {
         SETTLED.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Give the plants more or fewer leaves as the camera moves. New ones are made
+/// once the design has been on show for a moment.
+fn grow_plants(
+    mut garden: ResMut<Garden>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut pieces: Query<&mut Mesh3d>,
+    camera: Query<&Transform, With<Orbit>>,
+    plain: Res<PlainFrames>,
+    mut settling: ResMut<Settling>,
+) {
+    let Ok(at) = camera.single() else { return };
+    let now = (at.translation, plain.0 == 0);
+    if garden.grow(now, &mut meshes, &mut pieces) {
+        settling.0 = SETTLE_FRAMES;
+        SETTLED.store(false, Ordering::SeqCst);
     }
 }
 
@@ -377,12 +411,16 @@ fn make_patterns(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     surfaces: Query<(&Covered, &MeshMaterial3d<StandardMaterial>)>,
+    garden: Res<Garden>,
     mut plain: ResMut<PlainFrames>,
     mut settling: ResMut<Settling>,
 ) {
     let Some(mut patterns) = patterns else { return };
     if plain.0 > 0 {
         plain.0 -= 1;
+        return;
+    }
+    if !garden.all_grown() {
         return;
     }
     let Some(made) = patterns.make_one(&mut images) else {
@@ -443,7 +481,7 @@ fn shadows_up_to(maximum_distance: f32) -> CascadeShadowConfig {
 }
 
 /// Everything built from a scene, removed when the next one arrives.
-#[derive(Component)]
+#[derive(Component, Clone, Copy)]
 struct GardenPart;
 
 /// Where the camera looks from: around `target`, `radius` metres away.
@@ -493,15 +531,6 @@ impl Orbit {
         *t = Transform::from_translation(self.target + dir * self.radius)
             .looking_at(self.target, Vec3::Y);
     }
-}
-
-/// Unit-sized shapes shared by every plant (scaled per plant).
-#[derive(Resource)]
-struct PlantShapes {
-    sphere: Handle<Mesh>,
-    cylinder: Handle<Mesh>,
-    cone: Handle<Mesh>,
-    trunk: Handle<StandardMaterial>,
 }
 
 fn setup(
@@ -556,12 +585,6 @@ fn setup(
     if let Ok(mut light) = PENDING_LIGHT.lock() {
         light.get_or_insert_with(default_light);
     }
-    commands.insert_resource(PlantShapes {
-        sphere: meshes.add(shape(Sphere::new(0.5).mesh().uv(24, 16))),
-        cylinder: meshes.add(shape(Cylinder::new(0.5, 1.0).into())),
-        cone: meshes.add(shape(Cone::new(0.5, 1.0).into())),
-        trunk: materials.add(patterns.plain_material(TRUNK, 0.95)),
-    });
     commands.insert_resource(patterns);
 }
 
@@ -572,17 +595,15 @@ fn apply_pending(
     parts: Query<Entity, With<GardenPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    shapes: Option<Res<PlantShapes>>,
     patterns: Option<ResMut<Patterns>>,
+    mut garden: ResMut<Garden>,
     mut extent: ResMut<Extent>,
     mut camera: Query<(&mut Orbit, &mut Transform)>,
     mut settling: ResMut<Settling>,
     mut plain: ResMut<PlainFrames>,
     mut start_view: ResMut<StartView>,
 ) {
-    let (Some(shapes), Some(mut patterns)) = (shapes, patterns) else {
-        return;
-    };
+    let Some(mut patterns) = patterns else { return };
     let Some((scene, same_view)) = PENDING.lock().ok().and_then(|mut p| p.take()) else {
         return;
     };
@@ -611,79 +632,19 @@ fn apply_pending(
             surface.insert(covered);
         }
     }
-    let mut plant_materials: HashMap<[u8; 4], Handle<StandardMaterial>> = HashMap::new();
-    for p in &scene.plants {
-        let key = p.look.leaf.map(|v| (v * 255.0).round() as u8);
-        let material = plant_materials
-            .entry(key)
-            .or_insert_with(|| {
-                let [r, g, b, _] = p.look.leaf;
-                materials.add(patterns.plain_material(Color::srgb(r, g, b), 0.95))
-            })
-            .clone();
-        spawn_plant(&mut commands, &shapes, material, p);
-    }
+    garden.show(
+        (&scene.plants, &scene.cover),
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &patterns,
+        GardenPart,
+    );
     if !same_view && let (Some(start), Ok((mut orbit, mut t))) = (scene.camera, camera.single_mut())
     {
         start_view.0 = Some(start);
         *orbit = Orbit::from_start(start);
         orbit.place(&mut t);
-    }
-}
-
-/// A plant as simple shapes: trees get a trunk and a round (or conical)
-/// crown, grasses a cone, everything else a mound.
-fn spawn_plant(
-    commands: &mut Commands,
-    shapes: &PlantShapes,
-    material: Handle<StandardMaterial>,
-    p: &PlantInstance,
-) {
-    let base = Vec3::from_array(p.position);
-    let (s, h) = (p.spread.max(0.05), p.height.max(0.05));
-    let mut part =
-        |mesh: &Handle<Mesh>, mat: Handle<StandardMaterial>, centre_y: f32, size: Vec3| {
-            commands.spawn((
-                Mesh3d(mesh.clone()),
-                MeshMaterial3d(mat),
-                Transform::from_translation(base + Vec3::Y * centre_y).with_scale(size),
-                GardenPart,
-            ));
-        };
-    match p.look.foliage {
-        Foliage::Tree | Foliage::Conifer => {
-            let trunk_h = 0.35 * h;
-            let trunk_w = (0.12 * s).min(0.5);
-            part(
-                &shapes.cylinder,
-                shapes.trunk.clone(),
-                trunk_h / 2.0,
-                Vec3::new(trunk_w, trunk_h, trunk_w),
-            );
-            if p.look.foliage == Foliage::Conifer {
-                part(
-                    &shapes.cone,
-                    material,
-                    h - 0.4 * h,
-                    Vec3::new(s, 0.8 * h, s),
-                );
-            } else {
-                part(
-                    &shapes.sphere,
-                    material,
-                    h - 0.35 * h,
-                    Vec3::new(s, 0.7 * h, s),
-                );
-            }
-        }
-        Foliage::Blades => part(&shapes.cone, material, h / 2.0, Vec3::new(s, h, s)),
-        Foliage::Shrub | Foliage::Climber => {
-            part(&shapes.sphere, material, h / 2.0, Vec3::new(s, h, s));
-        }
-        Foliage::Tuft | Foliage::Broad => {
-            // a mound: the lower part of the shape sits below the ground
-            part(&shapes.sphere, material, 0.35 * h, Vec3::new(s, 1.3 * h, s));
-        }
     }
 }
 

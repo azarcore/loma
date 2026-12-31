@@ -184,6 +184,7 @@ impl Growing {
 
     /// A blade from `foot` to a point `rise` higher and `reach` further out,
     /// bending over. Takes `2 * bends - 1` triangles.
+    #[allow(clippy::too_many_arguments)]
     pub fn blade(&mut self, foot: V, rise: f32, reach: V, wide: f32, bends: u32, low: V, high: V) {
         let start = self.shape.indices.len();
         let away = if reach.length() > 1e-4 {
