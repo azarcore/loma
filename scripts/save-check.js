@@ -1085,6 +1085,21 @@ const checks = {
     await ready();
     const red = await lawn();
     check("a lawn the person made red is red", red.mean[0] > 2 * red.mean[1] && red.mean[0] > 2 * red.mean[2], red);
+    // nothing changes now, so nothing is drawn: it would only empty a phone's battery
+    await sleep(1500);
+    const drawn = await page.evaluate(async () => {
+      let n = 0;
+      for (const k of ["drawElements", "drawElementsInstanced"]) {
+        const draw = WebGL2RenderingContext.prototype[k];
+        WebGL2RenderingContext.prototype[k] = function (...a) {
+          n++;
+          return draw.apply(this, a);
+        };
+      }
+      await new Promise((r) => setTimeout(r, 2500));
+      return n;
+    });
+    check("it rests when nothing changes", drawn === 0, drawn);
     check("no errors", errors.length === 0, errors);
   },
   /** Plants in 3D have leaves, flowers in their own colour and dappled shade, whatever is opened when. */
@@ -1499,6 +1514,8 @@ function serve() {
   base = `http://127.0.0.1:${server.address().port}/`;
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   let failed = 0;
+  // 3D keeps every processor busy without a graphics chip, and the others count on quick answers
+  const last = ([name]) => name === "natural" || name === "plants";
   const one = async ([name, run]) => {
     const context = await browser.newContext({ viewport: { width: 1360, height: 830 }, serviceWorkers: "block" });
     context.setDefaultTimeout(8000);
@@ -1509,10 +1526,10 @@ function serve() {
       failed++;
       console.log(`FAIL  ${name}: ${String(e.message).split("\n")[0]}`);
     }
+    // a 3D page left open would go on drawing beside the next check
+    if (last([name])) await Promise.all(browser.contexts().map((c) => c.close()));
   };
   const chosen = Object.entries(checks).filter(([name]) => !only.length || only.includes(name));
-  // 3D keeps every processor busy without a graphics chip, and the others count on quick answers
-  const last = ([name]) => name === "natural" || name === "plants";
   await Promise.all(chosen.filter((c) => !last(c)).map(one));
   for (const c of chosen.filter(last)) await one(c);
   await browser.close();

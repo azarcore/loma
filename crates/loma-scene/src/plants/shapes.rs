@@ -167,7 +167,7 @@ fn leaf_count(foliage: Foliage) -> [usize; 3] {
     match foliage {
         Foliage::Tree => [145, 2_200, 7_200],
         Foliage::Conifer => [165, 1_400, 4_200],
-        _ => [92, 780, 2_600],
+        _ => [92, 795, 2_600],
     }
 }
 
@@ -184,7 +184,13 @@ fn more_surface(tall: f32) -> f32 {
 
 /// The `i`th of many numbers 0..1 spread evenly.
 fn spread(i: usize, start: f32) -> f32 {
-    (start + i as f32 * 0.618_034).fract()
+    (start + i as f32 * 0.754_877_7).fract()
+}
+
+/// The `i`th of many angles that together with `spread` fill a circle: from
+/// the same steps they'd lie along one curve.
+fn spread_angle(i: usize) -> f32 {
+    (i as f32 * 0.569_840_3).fract() * TAU
 }
 
 /// A round crown: lumps that the leaves cover.
@@ -298,13 +304,13 @@ impl Crown {
         // a flat plant is lighter: more of its top shows
         let flat = self.tall.recip().clamp(1.0, 4.0).powf(0.2);
         let lighter = if to_ground { 1.95 * flat } else { 2.05 };
-        let dark = V(0.24, 0.27, 0.20) * level.pick([lighter, 1.15, 1.0]);
-        let inner = level.pick([1.15, 0.82, 0.74]);
+        let dark = V(0.24, 0.27, 0.20) * level.pick([lighter, 1.0, 1.0]);
+        let inner = level.pick([1.15, 0.76, 0.74]);
         for (at, size) in &self.lumps {
             g.lump(*at, *size * inner, faces, dark);
         }
         let sunk = level.pick([0.35, 0.05, 0.0]);
-        let each = level.pick([1, 3, 5]);
+        let each = level.pick([1, 2, 5]);
         let mut place = 0;
         for first in (0..count).step_by(each) {
             let (p, d) = self.place(&mut place);
@@ -380,7 +386,7 @@ fn blades(g: &mut Growing, r: &mut Chance, tall: f32, level: Level) {
     let count = level.pick(counts);
     let wide = 0.013 * (counts[2] as f32 / count as f32).powf(0.82);
     for i in 0..count {
-        let d = V::around(i as f32 * 2.4 + r.between(-0.3, 0.3));
+        let d = V::around(spread_angle(i) + r.between(-0.3, 0.3));
         let out = spread(i, 0.5).sqrt();
         let c = r.between(0.7, 1.1);
         g.blade(
@@ -404,7 +410,7 @@ fn cushion(g: &mut Growing, r: &mut Chance, tall: f32, level: Level) {
     let dark = V(0.18, 0.2, 0.15) * level.pick([1.2, 1.1, 1.0]);
     g.lump(UP * 0.0, V(0.18, 0.28 * tall, 0.18), faces, dark);
     for i in 0..count {
-        let d = V::around(i as f32 * 2.4 + r.between(-0.3, 0.3));
+        let d = V::around(spread_angle(i) + r.between(-0.3, 0.3));
         let out = spread(i, 0.5).sqrt();
         let c = r.between(0.65, 1.05);
         g.blade(
@@ -426,14 +432,14 @@ fn broad(g: &mut Growing, r: &mut Chance, tall: f32, level: Level) {
     let rise = tall.min(1.0);
     let wide = 0.15
         * more_surface(tall)
-        * (counts[2] as f32 / count as f32).powf(if tall > 1.3 { 0.5 } else { 0.8 });
+        * (counts[2] as f32 / count as f32).powf(if tall > 1.3 { 0.56 } else { 0.8 });
     let faces = level.pick([(5, 3), (6, 4), (8, 5)]);
     let dark = V(0.2, 0.22, 0.16) * level.pick([1.2, 1.1, 1.0]);
-    g.lump(UP * 0.0, V(0.22, 0.16 * rise, 0.22), faces, dark);
+    g.lump(UP * 0.0, V(0.12, 0.10 * rise, 0.12), faces, dark);
     let stem = (UP * 0.0, UP * (tall - 0.4 * rise));
     g.limb((stem.0, 0.022), (stem.1, 0.012), 4);
     for i in 0..count {
-        let d = V::around(i as f32 * 2.4 + r.between(-0.2, 0.2));
+        let d = V::around(spread_angle(i) + r.between(-0.2, 0.2));
         // the outer ones lie lower
         let k = spread(i, 0.5);
         let c = r.between(0.75, 1.08);
@@ -456,7 +462,7 @@ fn stalks(tall: f32, seed: u32, count: usize) -> impl Iterator<Item = (V, V)> {
     let mut r = Chance::new(seed + 50);
     let turn = r.between(0.0, TAU);
     (0..count).map(move |i| {
-        let d = V::around(turn + i as f32 * 2.4 + r.between(-0.3, 0.3));
+        let d = V::around(turn + spread_angle(i) + r.between(-0.3, 0.3));
         let out = spread(i, 0.05).sqrt();
         let high = tall * (1.0 - 0.26 * out * out - r.between(0.0, 0.10));
         (
@@ -510,7 +516,7 @@ fn blooms(g: &mut Growing, bloom: Bloom, foliage: Foliage, tall: f32, seed: u32,
         // as cones among the outer needles
         for i in 0..count {
             let up = 0.15 + 0.7 * spread(i, 0.4);
-            let d = V::around(i as f32 * 2.4);
+            let d = V::around(spread_angle(i));
             let at = d * (0.42 * (1.0 - up).powf(0.85)) + UP * (up * tall);
             on_surface(g, &mut r, bloom, at, d, size, level);
         }
@@ -818,6 +824,18 @@ mod tests {
             let paint = s.paint.iter().flatten();
             assert!(paint.into_iter().all(|c| (0.1..=1.3).contains(c)));
         }
+    }
+
+    #[test]
+    fn flowers_stand_all_over_a_plant() {
+        // in each quarter, both near the middle and further out
+        let mut seen = [0; 8];
+        for (_, tip) in stalks(1.0, 1, 60) {
+            let quarter = usize::from(tip.0 > 0.0) + 2 * usize::from(tip.2 > 0.0);
+            let outer = tip.0.hypot(tip.2) > 0.43 * 0.5_f32.sqrt();
+            seen[quarter + 4 * usize::from(outer)] += 1;
+        }
+        assert!(seen.iter().all(|n| *n >= 4), "{seen:?}");
     }
 
     #[test]

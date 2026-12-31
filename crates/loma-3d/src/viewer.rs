@@ -59,6 +59,8 @@ const MAX_PITCH: f32 = 1.5;
 const SETTLE_FRAMES: u8 = 10;
 /// Frames to show of a new design before making its patterns.
 const PLAIN_FRAMES: u8 = 3;
+/// The longest time without a frame.
+const IDLE: Duration = Duration::from_secs(60);
 /// Shadow and pattern pictures, in pixels: for computers, and for phones and
 /// tablets.
 const FULL_PX: (usize, u32) = (4096, 512);
@@ -311,11 +313,11 @@ fn start(canvas_selector: &str, (shadow_px, pattern_px): (usize, u32)) {
                 ..default()
             }),
     )
-    // Redraw on input only (and now and then, to pick up a new snapshot),
-    // so a closed 3D view costs next to nothing.
+    // Redraw on input, and when woken for a new snapshot or light: a view
+    // where nothing changes costs next to nothing.
     .insert_resource(WinitSettings {
-        focused_mode: UpdateMode::reactive(Duration::from_millis(500)),
-        unfocused_mode: UpdateMode::reactive_low_power(Duration::from_secs(1)),
+        focused_mode: UpdateMode::reactive(IDLE),
+        unfocused_mode: UpdateMode::reactive_low_power(IDLE),
     })
     .insert_resource(DirectionalLightShadowMap { size: shadow_px })
     // the light from all around comes from the sky instead
