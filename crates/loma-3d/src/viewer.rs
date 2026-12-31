@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::gestures::{Finger, Gesture, Taps, gesture};
-use crate::land::{Covered, Patterns, paint_sky, sky_ball, to_mesh};
+use crate::land::{Covered, Patterns, paint_sky, shape, sky_ball, to_mesh};
 use crate::sunlight::{Light, default_light, haze_range, light_for, shadow_reach};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit};
@@ -504,6 +504,7 @@ fn setup(
     mut images: ResMut<Assets<Image>>,
     pattern_size: Res<PatternSize>,
 ) {
+    let patterns = Patterns::new(pattern_size.0, &mut images);
     let orbit = Orbit {
         target: Vec3::ZERO,
         radius: 20.0,
@@ -526,8 +527,7 @@ fn setup(
         MeshMaterial3d(materials.add(StandardMaterial {
             unlit: true,
             fog_enabled: false,
-            cull_mode: None,
-            ..default()
+            ..patterns.plain_material(Color::WHITE, 1.0)
         })),
         Transform::default(),
         Sky,
@@ -549,17 +549,13 @@ fn setup(
     if let Ok(mut light) = PENDING_LIGHT.lock() {
         light.get_or_insert_with(default_light);
     }
-    commands.insert_resource(Patterns::new(pattern_size.0, &mut images));
     commands.insert_resource(PlantShapes {
-        sphere: meshes.add(Sphere::new(0.5).mesh().uv(24, 16)),
-        cylinder: meshes.add(Cylinder::new(0.5, 1.0)),
-        cone: meshes.add(Cone::new(0.5, 1.0)),
-        trunk: materials.add(StandardMaterial {
-            base_color: TRUNK,
-            perceptual_roughness: 0.95,
-            ..default()
-        }),
+        sphere: meshes.add(shape(Sphere::new(0.5).mesh().uv(24, 16))),
+        cylinder: meshes.add(shape(Cylinder::new(0.5, 1.0).into())),
+        cone: meshes.add(shape(Cone::new(0.5, 1.0).into())),
+        trunk: materials.add(patterns.plain_material(TRUNK, 0.95)),
     });
+    commands.insert_resource(patterns);
 }
 
 /// Take a new scene if one is waiting and rebuild everything from it.
@@ -613,11 +609,7 @@ fn apply_pending(
             .entry(key)
             .or_insert_with(|| {
                 let [r, g, b, _] = p.color;
-                materials.add(StandardMaterial {
-                    base_color: Color::srgb(r, g, b),
-                    perceptual_roughness: 0.95,
-                    ..default()
-                })
+                materials.add(patterns.plain_material(Color::srgb(r, g, b), 0.95))
             })
             .clone();
         spawn_plant(&mut commands, &shapes, material, p);

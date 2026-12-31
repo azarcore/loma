@@ -125,14 +125,21 @@ impl Patterns {
         mat.normal_map_texture = Some(made.normal.clone());
     }
 
+    /// The material of something in one colour.
+    pub fn plain_material(&self, base_color: Color, perceptual_roughness: f32) -> StandardMaterial {
+        StandardMaterial {
+            base_color,
+            perceptual_roughness,
+            base_color_texture: Some(self.plain.0.clone()),
+            normal_map_texture: Some(self.plain.1.clone()),
+            ..default()
+        }
+    }
+
     /// The material for a surface, and what it is covered with.
     pub fn material(&self, m: &MeshData) -> (StandardMaterial, Option<Covered>) {
         let [r, g, b, a] = m.color;
-        let mut mat = StandardMaterial {
-            base_color: Color::srgba(r, g, b, a),
-            perceptual_roughness: 0.9,
-            ..default()
-        };
+        let mut mat = self.plain_material(Color::srgba(r, g, b, a), 0.9);
         if m.kind == SurfaceKind::Water {
             mat.reflectance = 0.6;
         }
@@ -141,8 +148,6 @@ impl Patterns {
         };
         mat.perceptual_roughness = roughness(pattern);
         mat.uv_transform = Affine2::from_scale(Vec2::splat(1.0 / metres));
-        mat.base_color_texture = Some(self.plain.0.clone());
-        mat.normal_map_texture = Some(self.plain.1.clone());
         let surface = Covered {
             pattern,
             color: m.color,
@@ -158,25 +163,52 @@ impl Covered {
     }
 }
 
-pub fn to_mesh(m: &MeshData) -> Mesh {
-    let mut mesh = Mesh::new(
+/// A mesh from its corners, the way each corner faces and what it is painted.
+///
+/// Everything in the view has the same kinds of numbers at its corners, and a
+/// material with the same kinds of pictures (`Patterns::plain_material`): the
+/// graphics card then prepares once for all of it. Each other combination
+/// would freeze the page for a fifth of a second when 3D opens.
+fn mesh(at: Vec<[f32; 3]>, facing: Vec<[f32; 3]>, paint: Vec<[f32; 4]>, corners: Indices) -> Mesh {
+    let both = at.iter().zip(&facing);
+    let (uvs, tangents): (Vec<_>, Vec<_>) = both.map(|(p, n)| on_surface(*p, *n)).unzip();
+    Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
     )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, m.positions.clone())
-    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, m.normals.clone())
-    .with_inserted_indices(Indices::U32(m.indices.clone()));
-    if pattern(m.kind).is_some() {
-        let corners = m.positions.iter().zip(&m.normals);
-        let (uvs, tangents): (Vec<_>, Vec<_>) = corners.map(|(p, n)| on_surface(*p, *n)).unzip();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
-    }
-    if !m.tints.is_empty() {
-        let shades: Vec<[f32; 4]> = m.tints.iter().map(|t| [*t, *t, *t, 1.0]).collect();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, shades);
-    }
-    mesh
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, facing)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_TANGENT, tangents)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, paint)
+    .with_inserted_indices(corners)
+}
+
+pub fn to_mesh(m: &MeshData) -> Mesh {
+    let shade = |i: usize| m.tints.get(i).copied().unwrap_or(1.0);
+    let paint = (0..m.positions.len()).map(|i| [shade(i), shade(i), shade(i), 1.0]);
+    let corners = Indices::U32(m.indices.clone());
+    mesh(
+        m.positions.clone(),
+        m.normals.clone(),
+        paint.collect(),
+        corners,
+    )
+}
+
+/// One of Bevy's own shapes, with the same numbers at its corners as the rest.
+pub fn shape(from: Mesh) -> Mesh {
+    let numbers = |a| {
+        let found = from.attribute(a).and_then(|v| v.as_float3());
+        found.unwrap_or_default().to_vec()
+    };
+    let (at, facing) = (
+        numbers(Mesh::ATTRIBUTE_POSITION),
+        numbers(Mesh::ATTRIBUTE_NORMAL),
+    );
+    let corners = from.indices().cloned().unwrap_or(Indices::U32(vec![]));
+    let paint = vec![[1.0; 4]; at.len()];
+    mesh(at, facing, paint, corners)
 }
 
 /// The sky is a ball this far away: past the haze, and before the camera
@@ -201,15 +233,11 @@ pub fn sky_ball() -> Mesh {
     }
     let row = AROUND + 1;
     let squares = (0..UPWARDS).flat_map(|j| (0..AROUND).map(move |i| j * row + i));
+    // seen from inside
     let corners = squares.flat_map(|a| [a, a + 1, a + row, a + 1, a + row + 1, a + row]);
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    )
-    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, at)
-    .with_inserted_indices(Indices::U32(corners.collect()));
-    paint_sky(&mut mesh, Color::BLACK, Color::BLACK);
-    mesh
+    let inwards = at.iter().map(|p| p.map(|c| -c / SKY_RADIUS)).collect();
+    let paint = vec![[0.0, 0.0, 0.0, 1.0]; at.len()];
+    mesh(at, inwards, paint, Indices::U32(corners.collect()))
 }
 
 /// Colour the sky from where it meets the land (`haze`) to overhead.
