@@ -294,13 +294,10 @@ mod tests {
         let f = s
             .meshes
             .iter()
-            .find(|m| m.kind == SurfaceKind::Floor)
+            .find(|m| m.kind == SurfaceKind::FloorTile)
             .expect("a floor");
         assert!(near(crate::tests::tri_area(f), 12.0));
-        assert_eq!(
-            f.color,
-            crate::rgba(loma_editor::house::floor_color(FloorFinish::Tile))
-        );
+        assert_eq!(Some(f.color), crate::natural_color(SurfaceKind::FloorTile));
         let w = walls(&wall_doc(None, 0.));
         assert_eq!(w.color, crate::rgba(WALL_COLOR));
     }
@@ -598,6 +595,7 @@ mod tests {
         build(&loma_core::io::from_json(text).unwrap())
             .meshes
             .iter()
+            .filter(|m| m.kind != SurfaceKind::Ground) // the land around it
             .map(|m| {
                 let sum: f64 = (m.positions.iter().zip(&m.normals))
                     .flat_map(|(p, n)| [p[0] + 2. * p[1] + 3. * p[2], n[0] + 5. * n[1] + 7. * n[2]])
@@ -613,15 +611,14 @@ mod tests {
         let got = meshes_of(include_str!(
             "../../loma-core/tests/fixtures/house_v5.loma.json"
         ));
-        use SurfaceKind::{Floor, Ground, HouseWall};
+        use SurfaceKind::{Floor, FloorTile, HouseWall};
         let want = [
-            (Ground, 6, 82.68),
             (HouseWall, 30, 252.13),
             (HouseWall, 30, 454.01),
             (HouseWall, 30, 502.47),
             (HouseWall, 30, 309.39),
             (HouseWall, 96, 1023.6),
-            (Floor, 6, 74.04),
+            (FloorTile, 6, 74.04),
             (Floor, 6, 89.06),
             (HouseWall, 144, 1482.45),
             (HouseWall, 36, 681.67),
@@ -637,15 +634,14 @@ mod tests {
             "../../loma-core/tests/fixtures/house_v4.loma.json"
         ));
         // as before there were floors
-        use SurfaceKind::{Floor, Ground, HouseWall};
+        use SurfaceKind::{Floor, FloorTile, HouseWall};
         let want = [
-            (Ground, 6, 82.68),
             (HouseWall, 30, 252.13),
             (HouseWall, 30, 454.01),
             (HouseWall, 30, 502.47),
             (HouseWall, 30, 309.39),
             (HouseWall, 96, 1023.6),
-            (Floor, 6, 74.04),
+            (FloorTile, 6, 74.04),
             (Floor, 6, 89.06),
         ];
         assert_eq!(got, want);
