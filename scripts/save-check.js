@@ -972,25 +972,26 @@ const checks = {
         ...file,
         storeys: [],
         // where noon is noon on this computer's clock
-        location: { lat: 50, lon: -new Date().getTimezoneOffset() / 4 },
+        location: { lat: 50, lon: ((-new Date(new Date().getFullYear(), 2, 21).getTimezoneOffset() / 4 + 540) % 360) - 180 },
         objects: [
           area(1, "plot_boundary", null, 0, 0, 12000, 12000),
           area(2, "area", "lawn", 1000, 1000, 10000, 10000, fill),
           area(3, "area", "gravel", 1000, 0, 10000, 900),
           area(4, "structure", null, 100, 100, 1500, 1500),
+          ...(fill ? ["paving", "water", "bed"].map((kind, i) => area(5 + i, "area", kind, 11100, 1000 + 2000 * i, 800, 1500)) : []),
         ],
       });
     const show = async (fill) => {
       await drop(page, garden(fill));
       await page.keyboard.press("3");
     };
+    const opened = async () => {
+      await page.locator(".view3d-close").waitFor();
+      await until("3D to open", () => page.evaluate(() => !document.querySelector(".view3d-status")), 60000);
+    };
     const close = () => page.locator(".view3d-close").click();
-    const ready = () =>
-      until(
-        "3D to settle",
-        () => page.evaluate(() => (window.is3d ? is3d.is_settled() : void import(new URL("loma3d/loma_3d.js", document.baseURI)).then((m) => (window.is3d = m)))),
-        60000,
-      );
+    const isReady = () => page.evaluate(async () => (window.is3d ??= await import(new URL("loma3d/loma_3d.js", document.baseURI))).is_settled());
+    const ready = () => until("3D to settle", isReady, 60000);
     /** Average colour, and how many colours, of a part of the picture (shares of its size). */
     const look = async (x, y, w, h) => {
       await sleep(300);
@@ -1017,21 +1018,30 @@ const checks = {
       await page.locator(".view3d input[type=range]").first().evaluate((el, v) => ((el.value = v), el.dispatchEvent(new Event("input", { bubbles: true }))), minute);
       await ready();
     };
+    // plain it has some 60 colours, with grass some 280
     const lawn = () => look(0.42, 0.4, 0.16, 0.12);
     const bright = ({ mean }) => mean[0] + mean[1] + mean[2];
 
+    // the patterns come even while the time is being dragged
+    await page.evaluate(() => {
+      let n = 0;
+      window.dragging = setInterval(() => {
+        const time = document.querySelector(".view3d input[type=range]");
+        if (time) ((time.value = 700 + (n++ % 20) * 5), time.dispatchEvent(new Event("input", { bubbles: true })));
+      }, 20);
+    });
     await show(null);
-    // close it and come back before all the patterns are made
-    await page.locator(".view3d-close").waitFor();
-    await until("3D to open", () => page.evaluate(() => !document.querySelector(".view3d-status")), 60000);
-    await close();
-    await page.keyboard.press("3");
+    await opened();
+    await until("patterns while the time is dragged", async () => (await lawn()).colours > 150, 30000);
+    await page.evaluate(() => clearInterval(dragging));
     await ready();
     await page.locator(".view3d input[type=range]").nth(1).evaluate((el) => ((el.value = 80), el.dispatchEvent(new Event("input", { bubbles: true }))));
     await at(13 * 60);
     const day = await lawn();
     check("grass is green", day.mean[1] > day.mean[0] && day.mean[1] > day.mean[2] + 20, day);
-    check("grass isn't one flat colour", day.colours > 30, day);
+    check("grass isn't one flat colour", day.colours > 150, day);
+    const [shade, open] = [await look(0.345, 0.3, 0.015, 0.02), await look(0.5, 0.3, 0.1, 0.02)];
+    check("the shed has a shadow", bright(shade) < 0.6 * bright(open), [shade, open]);
     // tilt down to the horizon
     const box = await page.locator("#loma-3d").boundingBox();
     await page.mouse.move(box.x + 240, box.y + 160);
@@ -1050,7 +1060,11 @@ const checks = {
     check("but you can see the land", bright(field) > 60, field);
     await close();
 
+    // another design, with new patterns; close it and come back before they are made
     await show([200, 30, 30, 255]);
+    check("the patterns aren't made yet", !(await isReady()), true);
+    await close();
+    await page.keyboard.press("3");
     await ready();
     const red = await lawn();
     check("a lawn the person made red is red", red.mean[0] > 2 * red.mean[1] && red.mean[0] > 2 * red.mean[2], red);

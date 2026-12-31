@@ -146,9 +146,9 @@ pub fn shadow_reach(radius: f32, reach: f32) -> f32 {
 
 /// Where the haze starts and where it hides everything (metres from the camera).
 pub fn haze_range(radius: f32, reach: f32) -> (f32, f32) {
-    let start = (radius + reach) * 1.05 + 5.0;
-    let end = (start * 2.5).clamp(350.0, 900.0);
-    (start, end.max(start + 100.0))
+    // a far or very wide view is hazy itself, or the land's end would show
+    let start = ((radius + reach) * 1.05 + 5.0).min(800.0);
+    (start, (start * 2.5).clamp(350.0, 900.0))
 }
 
 #[cfg(test)]
@@ -257,6 +257,17 @@ mod tests {
         // close up on a corner of a large plot: what is near stays sharp
         assert_eq!(shadow_reach(5.0, 140.0), 30.0);
         assert!(shadow_reach(1.0, 0.0) > 0.0);
+    }
+
+    #[test]
+    fn haze_always_hides_where_the_land_ends() {
+        for (radius, reach) in [(400.0, 700.0), (400.0, 5_000.0), (50.0, 1_000.0)] {
+            let (start, end) = haze_range(radius, reach);
+            assert!(
+                start < end && end <= 900.0,
+                "{radius} {reach}: {start} {end}"
+            );
+        }
     }
 
     #[test]

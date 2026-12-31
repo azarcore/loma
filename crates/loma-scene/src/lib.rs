@@ -261,8 +261,8 @@ pub(crate) fn fill_color(o: &Object, fallback: Color) -> Rgba {
 /// The colour the person chose for a surface (a line's own colour is its
 /// stroke, as in 2D), else what it looks like in nature, else the plan's.
 fn surface_color(o: &Object, kind: SurfaceKind) -> Rgba {
-    let filled = default_style(&o.kind).0.is_some();
-    let line = o.style.stroke.filter(|_| !filled);
+    let is_line = matches!(o.kind, ObjectKind::Path { .. } | ObjectKind::Linear { .. });
+    let line = o.style.stroke.filter(|_| is_line);
     (o.style.fill.or(line).map(rgba))
         .or(natural_color(kind))
         .unwrap_or_else(|| fill_color(o, PLOT_COLOR))
@@ -1122,7 +1122,13 @@ mod tests {
             stroke: Some(red),
             ..Default::default()
         };
-        assert_eq!(alone(path, stroke, SurfaceKind::Path).color, rgba(red));
+        assert_eq!(
+            alone(path, stroke.clone(), SurfaceKind::Path).color,
+            rgba(red)
+        );
+        // a room's outline isn't its floor
+        let floor = alone(room(FloorFinish::Tile), stroke, SurfaceKind::FloorTile);
+        assert_eq!(Some(floor.color), natural_color(SurfaceKind::FloorTile));
     }
 
     #[test]

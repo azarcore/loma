@@ -316,6 +316,7 @@ fn start(canvas_selector: &str, (shadow_px, pattern_px): (usize, u32)) {
     .insert_resource(PatternSize(pattern_px))
     .add_systems(Startup, (setup, remember_waker))
     .init_resource::<Settling>()
+    .init_resource::<PlainFrames>()
     .init_resource::<StartView>()
     .init_resource::<Extent>()
     .init_resource::<LastFingers>()
@@ -341,9 +342,14 @@ fn start(canvas_selector: &str, (shadow_px, pattern_px): (usize, u32)) {
     app.run();
 }
 
-/// Redraws still owed after the last new scene.
+/// Redraws still owed after the last new scene or light.
 #[derive(Resource, Default)]
 struct Settling(u8);
+
+/// Frames of a new design still to show before making its patterns. New
+/// light doesn't count, or none would come while the time is dragged.
+#[derive(Resource, Default)]
+struct PlainFrames(u8);
 
 /// Size of the patterns' pictures (px).
 #[derive(Resource)]
@@ -372,10 +378,12 @@ fn make_patterns(
     mut images: ResMut<Assets<Image>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     surfaces: Query<(&Covered, &MeshMaterial3d<StandardMaterial>)>,
+    mut plain: ResMut<PlainFrames>,
     mut settling: ResMut<Settling>,
 ) {
     let Some(mut patterns) = patterns else { return };
-    if patterns.all_made() || settling.0 > SETTLE_FRAMES - PLAIN_FRAMES {
+    if plain.0 > 0 {
+        plain.0 -= 1;
         return;
     }
     let Some(made) = patterns.make_one(&mut images) else {
@@ -386,7 +394,7 @@ fn make_patterns(
             patterns.cover(surface, &mut material);
         }
     }
-    settling.0 = SETTLE_FRAMES - PLAIN_FRAMES;
+    settling.0 = SETTLE_FRAMES;
 }
 
 /// The design's middle on the ground, and how far it reaches from there.
@@ -570,6 +578,7 @@ fn apply_pending(
     mut extent: ResMut<Extent>,
     mut camera: Query<(&mut Orbit, &mut Transform)>,
     mut settling: ResMut<Settling>,
+    mut plain: ResMut<PlainFrames>,
     mut start_view: ResMut<StartView>,
 ) {
     let (Some(shapes), Some(mut patterns)) = (shapes, patterns) else {
@@ -579,6 +588,7 @@ fn apply_pending(
         return;
     };
     settling.0 = SETTLE_FRAMES;
+    plain.0 = PLAIN_FRAMES;
     for e in &parts {
         commands.entity(e).despawn();
     }
