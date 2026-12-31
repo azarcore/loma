@@ -151,6 +151,29 @@ fn rough(size: usize, n: usize, octaves: i32, seed: i32) -> Layer {
     sum
 }
 
+/// The layer without its slow changes: every part as light as the next.
+fn even(layer: &Layer, size: usize) -> Layer {
+    let wide = (size / 64).max(2);
+    let mean = layer.iter().sum::<f32>() / layer.len() as f32;
+    // average along one direction, going round at the edges
+    let blur = |from: &Layer, step: usize, line: usize| {
+        let mut out = vec![0.0; from.len()];
+        for l in 0..size {
+            let at = |k: usize| l * line + (k % size) * step;
+            let start = size - wide / 2;
+            let mut sum: f32 = (0..wide).map(|k| from[at(start + k)]).sum();
+            for k in 0..size {
+                out[at(k)] = sum / wide as f32;
+                sum += from[at(start + k + wide)] - from[at(start + k)];
+            }
+        }
+        out
+    };
+    let slow = blur(&blur(layer, 1, size), size, 1);
+    let both = layer.iter().zip(slow);
+    both.map(|(v, slow)| v - slow + mean).collect()
+}
+
 /// Pebbles, `n` across: how near each pixel is to the edge of its pebble
 /// (0 at the edge), how far from its middle, and a number per pebble.
 fn pebbles(size: usize, n: i32, seed: i32) -> Vec<(f32, f32, f32)> {
@@ -262,7 +285,6 @@ fn recipe(p: Pattern, n: usize) -> (Vec<[f32; 3]>, Layer, f32) {
     };
     match p {
         Pattern::Turf => {
-            // faint: from far away strong patches would show as a grid
             let patches = rough(n, 4, 4, 1);
             let blades = [(300, 190, 0.5), (210, 330, 0.3), (90, 80, 0.2)];
             let mut fine = vec![0.0; n * n];
@@ -272,11 +294,12 @@ fn recipe(p: Pattern, n: usize) -> (Vec<[f32; 3]>, Layer, f32) {
                     .zip(layer)
                     .for_each(|(f, v)| *f += share * v);
             }
-            let both = patches.iter().zip(&fine);
-            let color = both.clone().map(|(&big, &f)| {
-                let v = 0.74 + 0.05 * (big - 0.5) + 0.40 * (f - 0.5);
-                [v * (0.97 + 0.06 * big), v, v * 0.92]
+            // from far away lighter and darker patches would show as a grid
+            let color = even(&fine, n).into_iter().map(|f| {
+                let v = 0.74 + 0.40 * (f - 0.5);
+                [v, v, v * 0.92]
             });
+            let both = patches.iter().zip(&fine);
             (
                 color.collect(),
                 both.map(|(b, f)| f + 0.3 * b).collect(),
@@ -531,6 +554,23 @@ mod tests {
             };
             let bumpy = n * n - (0..n * n).filter(level).count() as u32;
             assert!(bumpy > n * n / 20, "{p:?} {bumpy}");
+        }
+    }
+
+    #[test]
+    fn turf_has_no_marks_to_repeat() {
+        // seen small, where a lawn's repeats lie side by side
+        for size in [256, 512] {
+            let t = texture(Pattern::Turf, size);
+            let before: u32 = (0..4).map(|k| (size >> k) * (size >> k) * 4).sum();
+            let n = size / 16;
+            let small = &t.color[before as usize..(before + n * n * 4) as usize];
+            for c in 0..3 {
+                let light = |p: &[u8]| to_linear(f32::from(p[c]) / 255.0);
+                let off = small.chunks(4).map(|p| (light(p) / t.mean[c] - 1.0).abs());
+                let most = off.fold(0.0, f32::max);
+                assert!(most <= 0.04, "{size} {c}: {most}");
+            }
         }
     }
 

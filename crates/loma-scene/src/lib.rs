@@ -90,6 +90,8 @@ pub struct CameraStart {
 pub struct Scene {
     pub meshes: Vec<MeshData>,
     pub plants: Vec<PlantInstance>,
+    /// Leaves on hedges, and grass on lawns.
+    pub cover: Vec<Cover>,
     pub camera: Option<CameraStart>,
     /// From the design's middle to its furthest corner, its height included (metres).
     pub reach: f32,
@@ -273,6 +275,11 @@ fn surface_color(o: &Object, kind: SurfaceKind) -> Rgba {
 
 /// Turn a design into 3D geometry. Hidden layers, labels and dimensions are left out.
 pub fn build(doc: &Document) -> Scene {
+    build_with(doc, Growth::FULL)
+}
+
+/// `build`, with no more leaves on hedges and grass on lawns than `growth`.
+pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     let mut scene = Scene::default();
     let mut bounds: Option<Rect> = None;
     // How many flat surfaces came before: each sits a hair above the last.
@@ -407,6 +414,12 @@ pub fn build(doc: &Document) -> Scene {
         match built {
             Some((kind, color)) if !mb.is_empty() => scene.meshes.push(mb.finish(kind, color)),
             _ => scene.skipped += 1,
+        }
+    }
+    scene.cover = plants::cover(&scene.meshes, growth);
+    for m in &mut scene.meshes {
+        if m.kind == SurfaceKind::Hedge {
+            m.tints = vec![plants::BEHIND; m.positions.len()];
         }
     }
     for o in plants {
