@@ -240,7 +240,12 @@ pub fn facts(doc: &Document, object: &Object) -> Facts {
             .replace("{height}", &length(plan.rise)),
     ];
     if doc.storeys.last().map(|s| s.id) == object.storey {
-        lines.push(EN.stairs_no_floor.to_string());
+        let advice = if crate::floors::room_for_a_floor(doc) {
+            EN.stairs_no_floor
+        } else {
+            EN.stairs_top_floor
+        };
+        lines.push(advice.to_string());
     }
     Facts {
         lines,
@@ -643,6 +648,21 @@ mod tests {
         let top = place(&mut s, 2500., 3700., ALT);
         assert_eq!(says(&s, top).lines[1], EN.stairs_no_floor);
         assert_eq!(says(&s, top).lines.len(), 2);
+    }
+
+    #[test]
+    fn stairs_on_the_highest_floor_say_so() {
+        let (mut s, _) = house();
+        while s.add_floor(1) {}
+        let top = s.doc().storeys.last().unwrap().id;
+        s.set_floor(Some(top));
+        let id = place(&mut s, 2500., 3700., ALT);
+        assert_eq!(facts(s.doc(), get(&s, id)).lines[1], EN.stairs_top_floor);
+        // one floor fewer, and there is room for another again
+        let mut doc = s.doc().clone();
+        doc.storeys.remove(0);
+        let stairs = doc.object(id).unwrap();
+        assert_eq!(facts(&doc, stairs).lines[1], EN.stairs_no_floor);
     }
 
     #[test]

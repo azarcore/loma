@@ -31,6 +31,11 @@ pub fn floor_name(doc: &Document, floor: Option<StoreyId>) -> String {
     }
 }
 
+/// Whether the design may have one more floor.
+pub(crate) fn room_for_a_floor(doc: &Document) -> bool {
+    doc.storeys.len() + 1 < MAX_FLOORS
+}
+
 fn name_by_place(n: usize) -> String {
     match n {
         1 => EN.floor_first.into(),
@@ -265,7 +270,7 @@ impl EditorState {
     }
 
     pub fn can_add_floor(&self) -> bool {
-        self.doc().storeys.len() + 1 < MAX_FLOORS
+        room_for_a_floor(self.doc())
     }
 
     /// Add a floor on top, with the outer walls of the one below, and go

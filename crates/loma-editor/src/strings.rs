@@ -557,6 +557,7 @@ pub struct Strings {
     /// {limit}: a length
     pub stairs_steep: &'static str,
     pub stairs_no_floor: &'static str,
+    pub stairs_top_floor: &'static str,
     /// On the plan, at the arrow.
     pub stairs_up: &'static str,
     pub stairs_down: &'static str,
@@ -1273,6 +1274,7 @@ pub static EN: Strings = Strings {
     stairs_steps_high: "{n} steps, each {height} high",
     stairs_steep: "Steep for a home: steps are usually at most {limit} high and at least {limit} deep. Check your local rules.",
     stairs_no_floor: "Add a floor above for these stairs to lead to.",
+    stairs_top_floor: "This is the highest floor Loma allows, so these stairs lead nowhere.",
     stairs_up: "Up",
     stairs_down: "Down",
     list_stairs_detail: "{n} steps, {width} wide",
