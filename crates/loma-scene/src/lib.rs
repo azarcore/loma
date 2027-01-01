@@ -407,7 +407,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                 footprint, height, ..
             } => {
                 if let Some(made) = structures::structure(o) {
-                    beds.extend(structures::soil(o));
+                    beds.extend(structures::planting(o));
                     parts::merge(&mut furnishings, made);
                     continue;
                 }

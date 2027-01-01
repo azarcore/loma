@@ -1,5 +1,5 @@
-//! The house in 3D: walls with real door and window openings, room floors,
-//! and furniture as simple blocks.
+//! The house in 3D: walls with real door and window openings, the floors of
+//! rooms and doorways, and stairs.
 
 use kurbo::Vec2;
 use loma_core::geometry::{Point, Shape, StairPlan, WallOutline};
@@ -16,7 +16,6 @@ pub(crate) const FLOOR_M: f64 = 0.02;
 
 pub(crate) const WALL_COLOR: Color = Color(236, 232, 224, 255);
 pub(crate) const FURNITURE_COLOR: Color = Color(176, 160, 140, 255);
-/// Oak, a little darker than a wooden floor so the steps stand out on it.
 /// How far a step reaches below the top of the one before it (mm).
 const STEP_DEPTH: f64 = 200.0;
 

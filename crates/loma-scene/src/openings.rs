@@ -464,4 +464,16 @@ mod tests {
         let oak = [0, 1, 2].map(|i| crate::textures::to_linear(OAK[i]));
         assert!(m.paint.iter().all(|p| *p == oak));
     }
+
+    #[test]
+    fn nothing_flickers() {
+        for style in [DoorStyle::Single, DoorStyle::Double, DoorStyle::Sliding] {
+            let mut d = Document::new("g", 0);
+            let w = add(&mut d, wall((0., 0.), (6000., 0.)));
+            add(&mut d, door(w, style, 1600., (false, false)));
+            add(&mut d, window(w, 4000., 1800., 900., 2100.));
+            let found = crate::parts::flicker(&openings(&d, &d.objects[0]));
+            assert_eq!(found, None, "{style:?}");
+        }
+    }
 }

@@ -123,11 +123,11 @@ impl Piece {
     fn chair(&mut self, cover: Rgba) {
         let (h, x, z) = (self.h, self.x, self.z);
         let leg = (0.1 * self.small()).min(0.04);
-        self.legs(Timber, OAK, 0.48 * h, leg, 0.0);
+        self.legs(Timber, OAK, 0.47 * h, leg, 0.0);
         self.block(Fabric, cover, [-x, x], [0.47 * h, 0.55 * h], [-z, z], 0.02);
         for s in [-1.0, 1.0] {
             let post = [s * x, s * (x - leg)];
-            self.block(Timber, OAK, post, [0.5 * h, h], [-z, leg - z], 0.006);
+            self.block(Timber, OAK, post, [0.55 * h, h], [-z, leg - z], 0.006);
         }
         let between = [leg * 0.5 - x, x - leg * 0.5];
         let boards = [0.15 * leg - z, 0.85 * leg - z];
@@ -153,7 +153,9 @@ impl Piece {
             back,
             0.035,
         );
-        self.block(Metal, DARK, [-bar, bar], [0.45 * h, 0.7 * h], back, 0.0);
+        // up inside the back
+        let inside = [-0.45 * d, -0.39 * d];
+        self.block(Metal, DARK, [-bar, bar], [0.45 * h, 0.7 * h], inside, 0.0);
     }
 
     fn table(&mut self, wood: Rgba) {
@@ -163,7 +165,7 @@ impl Piece {
         let leg = (0.14 * self.small()).min(0.065);
         self.block(Timber, wood, [-x, x], [h - top, h], [-z, z], 0.008);
         self.legs(Timber, wood, h - top, leg, inset);
-        let rail = [0.84 * h, h - top];
+        let rail = [0.84 * h, h - 0.5 * top];
         let i = inset + 0.2 * leg;
         self.block(
             Timber,
@@ -181,7 +183,7 @@ impl Piece {
         let post = (0.09 * self.small()).min(0.06);
         self.p.post(Timber, wood, [0.0; 2], [h - top, h], [x, z]);
         self.p
-            .post(Timber, wood, [0.0; 2], [0.0, h - top], [post; 2]);
+            .post(Timber, wood, [0.0; 2], [0.5 * top, h - top], [post; 2]);
         let foot = [0.45 * x, 0.45 * z];
         self.p
             .post(Timber, darker(wood), [0.0; 2], [0.0, top], foot);
@@ -865,6 +867,40 @@ mod tests {
             let made = furniture(&o, 0., true);
             let n = if id == "round-table" { 92 } else { 12 };
             assert_eq!(triangles(&made), n, "{id}");
+        }
+    }
+
+    #[test]
+    fn nothing_flickers() {
+        let found: Vec<_> = (all_ids().into_iter())
+            .filter_map(|id| {
+                let made = furniture(&make(id, 0., None, None), 0., false);
+                crate::parts::flicker(&made).map(|f| (id, f))
+            })
+            .collect();
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn furniture_faces_the_way_the_plan_draws_it() {
+        // the back is up the plan, where the marks for it are
+        let at = |id: &str, which: fn(&MeshData, [f32; 3]) -> bool| {
+            let o = make(id, 0., None, None);
+            let made = furniture(&o, 0., false);
+            let all = (made.iter()).flat_map(|m| m.positions.iter().map(move |p| (m, *p)));
+            let z: Vec<f64> = (all.filter(|(m, p)| which(m, *p)))
+                .map(|(_, p)| f64::from(p[2]) - 3.)
+                .collect();
+            assert!(!z.is_empty(), "{id}");
+            z.iter().sum::<f64>() / z.len() as f64
+        };
+        for id in ["sofa-3", "bed-double", "chair", "office-chair", "wc"] {
+            let top = at(id, |_, p| p[1] > 0.7);
+            assert!(top < -0.1, "{id} {top}");
+        }
+        for id in ["wardrobe", "drawers", "fridge", "base-unit"] {
+            let handles = at(id, |m, _| m.kind == crate::SurfaceKind::Metal);
+            assert!(handles > 0.1, "{id} {handles}");
         }
     }
 }

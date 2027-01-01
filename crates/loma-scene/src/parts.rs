@@ -368,6 +368,62 @@ fn kind(s: Stuff) -> SurfaceKind {
     }
 }
 
+/// Two faces in one plane that look the same way, lie over each other and
+/// differ in colour or stuff: they would flicker. Where, and how much (m²).
+#[cfg(test)]
+pub(crate) fn flicker(meshes: &[MeshData]) -> Option<(V, f64)> {
+    let mut faces = vec![];
+    for m in meshes.iter().filter(|m| m.kind != SurfaceKind::Glass) {
+        for t in m.indices.chunks(3) {
+            let at = [t[0], t[1], t[2]].map(|i| m.positions[i as usize].map(f64::from));
+            let n = cross(minus(at[1], at[0]), minus(at[2], at[0]));
+            if dot(n, n) > 1e-14 {
+                let paint = m.paint.get(t[0] as usize).copied();
+                faces.push((at, unit(n), (m.kind, m.color, paint)));
+            }
+        }
+    }
+    for (i, (a, n, look)) in faces.iter().enumerate() {
+        for (b, o, other) in &faces[..i] {
+            let apart = b.iter().map(|p| dot(minus(*p, a[0]), *n).abs());
+            if look == other || dot(*n, *o) < 0.9999 || apart.fold(0.0, f64::max) > 2e-4 {
+                continue;
+            }
+            // what is left of `b` inside the edges of `a`
+            let mut left = b.to_vec();
+            for k in 0..3 {
+                let inward = cross(*n, minus(a[(k + 1) % 3], a[k]));
+                let deep = |p: V| dot(minus(p, a[k]), inward);
+                let mut kept = vec![];
+                for (j, p) in left.iter().enumerate() {
+                    let q = left[(j + 1) % left.len()];
+                    let (dp, dq) = (deep(*p), deep(q));
+                    if dp >= 0.0 {
+                        kept.push(*p);
+                    }
+                    if (dp > 0.0 && dq < 0.0) || (dp < 0.0 && dq > 0.0) {
+                        kept.push([0, 1, 2].map(|i| p[i] + (q[i] - p[i]) * dp / (dp - dq)));
+                    }
+                }
+                left = kept;
+            }
+            let area: f64 = (2..left.len())
+                .map(|k| {
+                    dot(
+                        cross(minus(left[k - 1], left[0]), minus(left[k], left[0])),
+                        *n,
+                    )
+                })
+                .sum::<f64>()
+                / 2.0;
+            if area > 2e-5 {
+                return Some((left[0], area));
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

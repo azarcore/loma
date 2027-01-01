@@ -5,7 +5,9 @@ use loma_core::model::{Object, ObjectKind, StructureKind};
 
 use crate::furniture::{PAINT, about, darker, grey};
 use crate::parts::{Parts, Stuff};
-use crate::{MeshBuilder, MeshData, Rgba, SurfaceKind, natural_color, surface_color, surfaces};
+use crate::{
+    MeshBuilder, MeshData, Rgba, SurfaceKind, natural_color, rgba, surface_color, surfaces,
+};
 use Stuff::{Painted, Timber};
 
 const ROOF: Rgba = grey(84, 82, 80);
@@ -27,7 +29,17 @@ struct Plot {
 
 /// The rectangle an outline is, if it is one.
 fn rectangle(shape: &Shape) -> Option<Plot> {
-    let p = surfaces::outline_m(shape);
+    let all = surfaces::outline_m(shape);
+    let n = all.len();
+    // a point on a straight side is no corner
+    let corner = |i: &usize| {
+        let (p, q, r) = (all[(i + n - 1) % n], all[*i], all[(i + 1) % n]);
+        let (v, w) = ([q[0] - p[0], q[1] - p[1]], [r[0] - q[0], r[1] - q[1]]);
+        let size = v[0].hypot(v[1]) * w[0].hypot(w[1]);
+        let ahead = v[0] * w[0] + v[1] * w[1] > 0.0;
+        !(ahead && (v[0] * w[1] - v[1] * w[0]).abs() < 1e-3 * size)
+    };
+    let p: Vec<[f64; 2]> = (0..n).filter(corner).map(|i| all[i]).collect();
     let [a, b, c, d] = p[..] else {
         return None;
     };
@@ -126,7 +138,7 @@ fn flat_shed(footprint: &Shape, height: f64, color: Rgba) -> Option<Vec<MeshData
     ])
 }
 
-fn greenhouse(r: &Plot, height: f64) -> Vec<MeshData> {
+fn greenhouse(r: &Plot, height: f64, color: Rgba) -> Vec<MeshData> {
     let roof = Roof::new(r, height);
     let bar = 0.04_f64.min(0.1 * r.z).min(0.05 * height);
     let mut p = Parts::new([r.at[0], 0.0, r.at[1]], r.turn);
@@ -139,29 +151,29 @@ fn greenhouse(r: &Plot, height: f64) -> Vec<MeshData> {
     for s in [-1.0, 1.0] {
         let along = [s * z, s * (z - bar)];
         for y in [[0.0, bar], [wall, eave]] {
-            p.block(Painted, PAINT, [-x, x], y, along, 0.0);
+            p.block(Painted, color, [-x, x], y, along, 0.0);
         }
         let end = [s * x, s * (x - bar)];
         for y in [[0.0, bar], [wall, eave]] {
-            p.block(Painted, PAINT, end, y, [-z, z], 0.0);
+            p.block(Painted, color, end, y, [-z, z], 0.0);
         }
         let n = about(2.0 * x, 0.6, 60);
         for i in 0..=n {
             let a = -x + (2.0 * x - bar) * i as f64 / n as f64;
-            p.block(Painted, PAINT, [a, a + bar], [0.0, eave], along, 0.0);
+            p.block(Painted, color, [a, a + bar], [0.0, eave], along, 0.0);
             let rafter = [
                 [a, roof.ridge, 0.0],
                 [a + bar, roof.ridge, 0.0],
                 [a + bar, roof.at(r, z), s * z],
                 [a, roof.at(r, z), s * z],
             ];
-            p.panel(Painted, PAINT, rafter, bar);
+            p.panel(Painted, color, rafter, bar);
         }
         let n = about(2.0 * z, 0.6, 30);
         for i in 1..n {
             let a = -z + (2.0 * z - bar) * i as f64 / n as f64;
             let up = roof.at(r, (a + bar / 2.0).abs() + bar / 2.0) - bar / 2.0;
-            p.block(Painted, PAINT, end, [0.0, up], [a, a + bar], 0.0);
+            p.block(Painted, color, end, [0.0, up], [a, a + bar], 0.0);
         }
         p.pane([-gx, gx], [bar / 2.0, eave], s * gz);
         let g = s * gx;
@@ -262,8 +274,8 @@ fn outline(pts: &[[f64; 2]]) -> Shape {
     Shape::polyline(&pts, true)
 }
 
-/// A raised bed's soil and how high it is (metres), for the plants in it.
-pub(crate) fn soil(o: &Object) -> Option<(Shape, f64)> {
+/// A raised bed's soil and how high it is (metres).
+fn soil(o: &Object) -> Option<(Shape, f64)> {
     let ObjectKind::Structure {
         kind: StructureKind::RaisedBed,
         footprint,
@@ -279,6 +291,14 @@ pub(crate) fn soil(o: &Object) -> Option<(Shape, f64)> {
     // only what can be filled
     surfaces::flat_polygon(&soil, top)?;
     Some((soil, top))
+}
+
+/// Where plants stand in a raised bed, up to its very edge, and how high.
+pub(crate) fn planting(o: &Object) -> Option<(Shape, f64)> {
+    let ObjectKind::Structure { footprint, .. } = &o.kind else {
+        return None;
+    };
+    soil(o).map(|(_, top)| (footprint.clone(), top))
 }
 
 fn raised_bed(o: &Object, footprint: &Shape, height: f64, color: Rgba) -> Option<Vec<MeshData>> {
@@ -319,7 +339,10 @@ pub(crate) fn structure(o: &Object) -> Option<Vec<MeshData>> {
     match (kind, plot) {
         (StructureKind::Shed, Some(r)) => Some(shed(&r, height, color)),
         (StructureKind::Shed, None) => flat_shed(footprint, height, color),
-        (StructureKind::Greenhouse, Some(r)) => Some(greenhouse(&r, height)),
+        (StructureKind::Greenhouse, Some(r)) => {
+            let frame = o.style.fill.map_or(PAINT, rgba);
+            Some(greenhouse(&r, height, frame))
+        }
         (StructureKind::Pergola, Some(r)) => Some(pergola(&r, height, color)),
         (StructureKind::RaisedBed, _) => raised_bed(o, footprint, height, color),
         _ => None,
@@ -535,5 +558,71 @@ mod tests {
             let s = build(&doc_with(vec![make(kind, round, 2000.)]));
             assert!(s.skipped == 0 && parts(&s).count() > 0, "{kind:?}");
         }
+    }
+
+    #[test]
+    fn nothing_flickers() {
+        use StructureKind::*;
+        for kind in [Shed, Greenhouse, Pergola, RaisedBed] {
+            let s = build(&doc_with(vec![make(kind, rect(3000., 2000., 0.), 2200.)]));
+            let made: Vec<MeshData> = parts(&s).cloned().collect();
+            assert_eq!(crate::parts::flicker(&made), None, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_greenhouse_keeps_the_colour_the_person_chose() {
+        let mut d = doc_with(vec![make(
+            StructureKind::Greenhouse,
+            rect(3000., 2000., 0.),
+            2200.,
+        )]);
+        let frame = |d: &_| {
+            let s = build(d);
+            let m = parts(&s).find(|m| m.kind == SurfaceKind::Painted).unwrap();
+            m.paint[0]
+        };
+        assert!(frame(&d)[1] > 0.5);
+        d.objects[0].style.fill = Some(loma_core::model::Color(255, 0, 0, 255));
+        assert_eq!(frame(&d), [1., 0., 0.]);
+    }
+
+    #[test]
+    fn a_point_on_a_side_changes_nothing() {
+        let p = |x, y| Point::new(x, y);
+        let five = [
+            p(0., 0.),
+            p(1500., 0.),
+            p(3000., 0.),
+            p(3000., 2000.),
+            p(0., 2000.),
+        ];
+        for kind in [
+            StructureKind::Shed,
+            StructureKind::Greenhouse,
+            StructureKind::Pergola,
+        ] {
+            let made = |pts: &[Point]| {
+                let s = build(&doc_with(vec![make(
+                    kind,
+                    Shape::polyline(pts, true),
+                    2200.,
+                )]));
+                parts(&s).cloned().collect::<Vec<_>>()
+            };
+            let four = [five[0], five[2], five[3], five[4]];
+            assert_eq!(made(&five), made(&four), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn plants_at_the_edge_of_a_raised_bed_stand_in_it() {
+        let s = build(&doc_with(vec![
+            make(StructureKind::RaisedBed, rect(2000., 1000., 0.), 400.),
+            plant_at(4020., 5000., 300.),
+            plant_at(3980., 5000., 300.),
+        ]));
+        assert!((s.plants[0].position[1] - 0.37).abs() < 1e-5);
+        assert_eq!(s.plants[1].position[1], 0.);
     }
 }
