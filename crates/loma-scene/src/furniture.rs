@@ -9,7 +9,7 @@ use crate::parts::{Parts, Stuff};
 use crate::{MeshData, Rgba, rgba};
 use Stuff::{Fabric, Metal, Painted, Timber};
 
-const fn grey(r: u8, g: u8, b: u8) -> Rgba {
+pub(crate) const fn grey(r: u8, g: u8, b: u8) -> Rgba {
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
 }
 pub(crate) const OAK: Rgba = grey(176, 128, 84);
@@ -31,12 +31,12 @@ const BOOKS: [Rgba; 5] = [
 ];
 
 /// How many of something fit: one for about every `each` metres.
-fn about(length: f64, each: f64, most: usize) -> usize {
+pub(crate) fn about(length: f64, each: f64, most: usize) -> usize {
     (length / each).round().clamp(1.0, most as f64) as usize
 }
 
 /// A colour a little darker.
-fn darker([r, g, b, a]: Rgba) -> Rgba {
+pub(crate) fn darker([r, g, b, a]: Rgba) -> Rgba {
     [r * 0.86, g * 0.86, b * 0.86, a]
 }
 

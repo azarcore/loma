@@ -8,8 +8,10 @@ mod ground;
 mod house;
 mod lines;
 mod noise;
+mod openings;
 mod parts;
 mod plants;
+mod structures;
 mod surfaces;
 mod textures;
 
@@ -301,7 +303,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     let mut surfaces_so_far = 0usize;
     // Raised beds (outline and top height), so plants in them stand on the soil.
     let mut furnishings = vec![];
-    let mut beds: Vec<(&loma_core::geometry::Shape, f64)> = Vec::new();
+    let mut beds: Vec<(loma_core::geometry::Shape, f64)> = Vec::new();
     let mut plants: Vec<&Object> = Vec::new();
     let walls = loma_core::query::house_outlines(doc);
     // where stairs come up through each floor
@@ -348,7 +350,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                     let top = BED_HEIGHT_M + lift;
                     let made = surfaces::add_prism(&mut mb, shape, 0.0, top).map(|_| (kind, color));
                     if made.is_some() {
-                        beds.push((shape, top));
+                        beds.push((shape.clone(), top));
                     }
                     made
                 } else {
@@ -388,14 +390,21 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
             }
             ObjectKind::Structure {
                 footprint, height, ..
-            } => surfaces::add_prism(&mut mb, footprint, 0.0, height.max(1.0) / 1000.0 + lift).map(
-                |_| {
-                    (
-                        SurfaceKind::Structure,
-                        surface_color(o, SurfaceKind::Structure),
-                    )
-                },
-            ),
+            } => {
+                if let Some(made) = structures::structure(o) {
+                    beds.extend(structures::soil(o));
+                    parts::merge(&mut furnishings, made);
+                    continue;
+                }
+                surfaces::add_prism(&mut mb, footprint, 0.0, height.max(1.0) / 1000.0 + lift).map(
+                    |_| {
+                        (
+                            SurfaceKind::Structure,
+                            surface_color(o, SurfaceKind::Structure),
+                        )
+                    },
+                )
+            }
             ObjectKind::Plant { .. } => {
                 plants.push(o); // placed once every bed is known
                 continue;
@@ -408,6 +417,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                     house::add_wall(&mut mb, doc, o, joined);
                     let floors = house::add_doorway_floors(doc, o, joined);
                     scene.meshes.extend(floors);
+                    parts::merge(&mut furnishings, openings::openings(doc, o));
                 }
                 Some((SurfaceKind::HouseWall, own_color(o, house::WALL_COLOR)))
             }
@@ -419,9 +429,19 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                 let kind = floor_kind(*floor);
                 made.map(|_| (kind, surface_color(o, kind)))
             }
-            ObjectKind::Stairs { .. } => loma_core::query::stairs_of(doc, o)
-                .and_then(|plan| house::add_stairs(&mut mb, &plan, doc.level(o.storey) / 1000.0))
-                .map(|_| (SurfaceKind::Stairs, own_color(o, house::STAIRS_COLOR))),
+            ObjectKind::Stairs { .. } => {
+                let tread = o.style.fill.map_or(furniture::OAK, rgba);
+                let level = doc.level(o.storey) / 1000.0;
+                let plan = loma_core::query::stairs_of(doc, o);
+                let made = plan.map(|p| house::stairs(&p, level, tread));
+                match made {
+                    Some(made) if !made.is_empty() => {
+                        scene.meshes.extend(made);
+                        continue;
+                    }
+                    _ => None,
+                }
+            }
             ObjectKind::Furniture { .. } => {
                 let level = doc.level(o.storey) / 1000.0;
                 let made = furniture::furniture(o, level, false);
@@ -873,7 +893,9 @@ mod tests {
             .iter()
             .find(|m| m.kind == SurfaceKind::Structure)
             .unwrap();
-        assert!(shed.positions.iter().any(|p| (p[1] - 2.2).abs() < 1e-4));
+        let roof = s.meshes.iter().find(|m| m.kind == SurfaceKind::Painted);
+        let tops = roof.unwrap().positions.iter().map(|p| p[1]);
+        assert!((tops.fold(0., f32::max) - 2.2).abs() < 1e-4);
         assert!(shed.normals.iter().any(|n| n[0].abs() > 0.99)); // has side walls
     }
 

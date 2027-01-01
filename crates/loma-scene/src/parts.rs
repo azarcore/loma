@@ -321,6 +321,16 @@ impl Parts {
         ]);
     }
 
+    /// Three corners of glass, as in the gable of a greenhouse.
+    pub fn gable(&mut self, corners: [V; 3]) {
+        let n = cross(minus(corners[1], corners[0]), minus(corners[2], corners[0]));
+        if dot(n, n).sqrt() < THINNEST * THINNEST {
+            return;
+        }
+        let corners = Self::flat(&corners, unit(n));
+        self.add(SurfaceKind::Glass, GLASS, &corners, &[[0, 1, 2]]);
+    }
+
     /// One mesh for each kind of stuff used, and one for glass.
     pub fn finish(self) -> Vec<MeshData> {
         self.made
@@ -330,7 +340,12 @@ impl Parts {
 /// Put `more` into the meshes of the same kind in `all`.
 pub(crate) fn merge(all: &mut Vec<MeshData>, more: Vec<MeshData>) {
     for m in more {
-        let same = (all.iter_mut()).find(|a| a.kind == m.kind && a.color == m.color);
+        let same = (all.iter_mut()).find(|a| {
+            a.kind == m.kind
+                && a.color == m.color
+                && a.paint.is_empty() == m.paint.is_empty()
+                && a.lay.is_empty() == m.lay.is_empty()
+        });
         let Some(a) = same else {
             all.push(m);
             continue;

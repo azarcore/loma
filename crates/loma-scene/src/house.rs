@@ -6,8 +6,9 @@ use loma_core::geometry::{Point, Shape, StairPlan, WallOutline};
 use loma_core::model::{Color, Document, FLOOR_MM, Object, ObjectKind, OpeningKind};
 use loma_core::query::{clamp_at, room_floor};
 
+use crate::furniture::PAINT;
 use crate::{
-    MeshBuilder, MeshData, SurfaceKind, floor_kind, natural_color, surface_color, surfaces,
+    MeshBuilder, MeshData, Rgba, SurfaceKind, floor_kind, natural_color, surface_color, surfaces,
 };
 
 /// Height of room floors above the ground (m); furniture stands on it.
@@ -16,7 +17,6 @@ pub(crate) const FLOOR_M: f64 = 0.02;
 pub(crate) const WALL_COLOR: Color = Color(236, 232, 224, 255);
 pub(crate) const FURNITURE_COLOR: Color = Color(176, 160, 140, 255);
 /// Oak, a little darker than a wooden floor so the steps stand out on it.
-pub(crate) const STAIRS_COLOR: Color = Color(201, 170, 126, 255);
 /// How far a step reaches below the top of the one before it (mm).
 const STEP_DEPTH: f64 = 200.0;
 
@@ -309,24 +309,47 @@ pub(crate) fn add_floor(
     })
 }
 
+/// How thick the board is that you step on (metres).
+const TREAD_M: f64 = 0.04;
+
 /// Stairs from the floor at `level` metres: every step a block, its underside
-/// a little below the step before it, so from below they climb too.
-pub(crate) fn add_stairs(b: &mut MeshBuilder, plan: &StairPlan, level: f64) -> Option<()> {
+/// a little below the step before it, so from below they climb too. Boards in
+/// the colour `tread` on white steps.
+pub(crate) fn stairs(plan: &StairPlan, level: f64, tread: Rgba) -> Vec<MeshData> {
     let floor = level + FLOOR_M;
     let mut before = 0.0;
+    let (mut boards, mut steps) = (MeshBuilder::default(), MeshBuilder::default());
     for t in &plan.treads {
         let shape = Shape::polyline(&t.outline, true);
         let bottom = floor + (before - STEP_DEPTH).max(0.0) / 1000.0;
-        surfaces::add_prism(b, &shape, bottom, floor + t.top / 1000.0)?;
-        surfaces::add_underside(b, &shape, bottom)?;
+        let top = floor + t.top / 1000.0;
+        let board = (top - TREAD_M).max(bottom);
+        let made = surfaces::add_prism(&mut boards, &shape, board, top);
+        let under = surfaces::add_underside(&mut steps, &shape, bottom);
+        if made.is_none() || under.is_none() {
+            return vec![];
+        }
+        surfaces::add_sides(
+            &mut steps,
+            &surfaces::outline_m(&shape),
+            bottom,
+            board,
+            true,
+        );
         before = t.top;
     }
-    Some(())
+    if boards.is_empty() {
+        return vec![];
+    }
+    vec![
+        boards.finish(SurfaceKind::Stairs, tread),
+        steps.finish(SurfaceKind::Painted, PAINT),
+    ]
 }
 
 #[cfg(test)]
 mod tests {
-    use super::WALL_COLOR;
+    use super::{PAINT, WALL_COLOR};
     use crate::{MeshData, SurfaceKind, build, rgba};
     use loma_core::command::Command;
     use loma_core::geometry::{Point, Shape};
@@ -755,7 +778,8 @@ mod tests {
         build(&loma_core::io::from_json(text).unwrap())
             .meshes
             .iter()
-            .filter(|m| m.kind != SurfaceKind::Ground) // the land around it
+            // without the land around it, and what stands in the openings
+            .filter(|m| m.kind != SurfaceKind::Ground && m.lay.is_empty())
             .map(|m| {
                 let sum: f64 = (m.positions.iter().zip(&m.normals))
                     .flat_map(|(p, n)| [p[0] + 2. * p[1] + 3. * p[2], n[0] + 5. * n[1] + 7. * n[2]])
@@ -897,6 +921,48 @@ mod tests {
         (a - b).abs() < 1e-4
     }
 
+    /// The stairs on floor `i`, boards and steps together.
+    fn whole_stairs(d: &Document, i: usize) -> MeshData {
+        let all = [SurfaceKind::Stairs, SurfaceKind::Painted].map(|k| of(d, k));
+        assert_eq!(
+            all.each_ref().map(Vec::len),
+            [2.min(all[0].len()), all[0].len()]
+        );
+        let (mut m, steps) = (all[0][i].clone(), &all[1][i]);
+        let base = m.positions.len() as u32;
+        m.positions.extend(&steps.positions);
+        m.normals.extend(&steps.normals);
+        m.indices.extend(steps.indices.iter().map(|k| k + base));
+        m
+    }
+
+    #[test]
+    fn stairs_have_oak_treads() {
+        let mut d = stacked(vec![stairs((2500., 3700.), StairStyle::L)], vec![]);
+        for own in [None, Some(Color(1, 2, 3, 255))] {
+            d.objects[0].style.fill = own;
+            let plan = loma_core::query::stairs_of(&d, &d.objects[0]).unwrap();
+            let (boards, steps) = (
+                &of(&d, SurfaceKind::Stairs)[0],
+                &of(&d, SurfaceKind::Painted)[0],
+            );
+            let area: f64 = (plan.treads.iter())
+                .map(|t| Shape::polyline(&t.outline, true).area().abs() / 1e6)
+                .sum();
+            assert!(near(area_facing(boards, [0., 1., 0.]), area));
+            assert_eq!(boards.color, own.map_or(crate::furniture::OAK, rgba));
+            assert_eq!(steps.color, PAINT);
+            for (i, t) in plan.treads.iter().enumerate() {
+                let at = t.outline[0].lerp(t.outline[2], 0.4);
+                let got = met(boards, at.x / 1000., at.y / 1000.);
+                assert!(
+                    got.len() == 1 && close(got[0].0, t.top / 1000. + 0.02),
+                    "{i}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn steps_climb_to_the_next_floor() {
         // 15 steps of 186.7 mm up 2.80 m: 14 to stand on, then the floor
@@ -916,8 +982,7 @@ mod tests {
             storeys,
         };
         d.apply(more, 0).unwrap();
-        let m = of(&d, SurfaceKind::Stairs);
-        assert_eq!(m.len(), 2);
+        let m = [0, 1].map(|i| whole_stairs(&d, i));
         for (m, level) in m.iter().zip([0., 2.8]) {
             for i in 0..14 {
                 let z = 3.7 - 0.25 * (f64::from(i) + 0.4);
@@ -946,7 +1011,7 @@ mod tests {
         for style in [StairStyle::Straight, StairStyle::L, StairStyle::U] {
             let d = stacked(vec![stairs((2500., 3700.), style)], vec![]);
             let plan = loma_core::query::stairs_of(&d, &d.objects[0]).unwrap();
-            let m = &of(&d, SurfaceKind::Stairs)[0];
+            let m = &whole_stairs(&d, 0);
             for (i, t) in plan.treads.iter().enumerate() {
                 let r = &t.outline;
                 let at = r[0].lerp(r[2], 0.4);

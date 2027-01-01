@@ -172,7 +172,13 @@ pub(crate) fn add_prism(b: &mut MeshBuilder, shape: &Shape, bottom: f64, top: f6
 }
 
 /// The upright sides along a closed outline, facing out of it, or into it.
-fn add_sides(b: &mut MeshBuilder, pts: &[[f64; 2]], bottom: f64, top: f64, outwards: bool) {
+pub(crate) fn add_sides(
+    b: &mut MeshBuilder,
+    pts: &[[f64; 2]],
+    bottom: f64,
+    top: f64,
+    outwards: bool,
+) {
     let ccw = (signed_area2(pts) > 0.0) == outwards;
     for i in 0..pts.len() {
         let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);

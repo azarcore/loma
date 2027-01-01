@@ -235,10 +235,14 @@ impl Above {
             if lowest > y + HEADROOM_M {
                 continue;
             }
+            // parts of many things share a mesh: there each counts by itself
+            let parts = !m.lay.is_empty();
             for p in pieces(m) {
                 let of = |f: fn(&V) -> f32| range(&p.corners, f);
                 let ((x0, x1), (z0, z1)) = (of(|p| p.0), of(|p| p.2));
-                let seen = p.facing.1 > 0.9 && of(|p| p.1).1 >= over;
+                let (low, high) = of(|p| p.1);
+                let flat = p.facing.1 > 0.9 || (parts && p.facing.1 < -0.9);
+                let seen = flat && high >= over && !(parts && low > y + HEADROOM_M);
                 let away = x1 < x.0 - CLEAR_M
                     || x0 > x.1 + CLEAR_M
                     || z1 < z.0 - CLEAR_M
