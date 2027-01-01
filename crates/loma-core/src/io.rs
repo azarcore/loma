@@ -6,13 +6,17 @@ use serde_json::Value;
 use crate::model::{Document, ObjectKind, PlantDef};
 
 /// Version of the JSON save format written by this build.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 
 /// The oldest version that can hold `doc`, so older apps still open files
 /// that don't use newer things: 1 for a garden, 3 with sensors, 4 with a house, 5 when it
-/// has floors above the ground, 6 with stairs.
+/// has floors above the ground, 6 with stairs, 7 with a
+/// roof.
 fn needed_version(doc: &Document) -> u32 {
-    if (doc.objects.iter()).any(|o| matches!(o.kind, ObjectKind::Stairs { .. })) {
+    let has = |f: fn(&ObjectKind) -> bool| doc.objects.iter().any(|o| f(&o.kind));
+    if has(|k| matches!(k, ObjectKind::Roof { .. })) {
+        7
+    } else if has(|k| matches!(k, ObjectKind::Stairs { .. })) {
         6
     } else if !doc.storeys.is_empty() {
         5
@@ -190,6 +194,7 @@ const MIGRATIONS: &[Migration] = &[
     crate::upgrade::walls_to_pieces,
     // 4 → 5: floors above the ground added; nothing in a version 4 file changes
     Ok, // 5 → 6: stairs added; nothing in a version 5 file changes
+    Ok, // 6 → 7: roofs added; nothing in a version 6 file changes
     Ok,
 ];
 

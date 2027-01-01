@@ -123,6 +123,29 @@ pub enum TurnSide {
     Right,
 }
 
+/// The shape of a piece of roof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoofStyle {
+    /// Two slopes up to a ridge, with a wall at each end.
+    Gable,
+    /// Slopes on all four sides.
+    Hip,
+    /// One slope.
+    Slope,
+    Flat,
+}
+
+/// What a roof is covered with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Covering {
+    Tiles,
+    Slate,
+    Metal,
+    Felt,
+}
+
 /// Where something sits on a house wall: `at` is the distance along it from
 /// its start. (What else hangs on walls later adds its own optional fields,
 /// such as a face or a height, here.)
@@ -239,6 +262,23 @@ pub enum ObjectKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         turn_after: Option<u32>,
     },
+    /// A rectangular piece of roof on the walls of its floor. How high it
+    /// stands and how it meets other pieces is worked out (see
+    /// `query::roofs`), never saved.
+    Roof {
+        center: Point,
+        /// Along the ridge, between the walls' outer faces, as is `width`.
+        length: f64,
+        width: f64,
+        /// At 0 the ridge runs across the plan and a single slope falls down it.
+        rotation: f64,
+        style: RoofStyle,
+        /// Degrees from level.
+        pitch: f64,
+        /// How far it goes on past the walls.
+        overhang: f64,
+        covering: Covering,
+    },
 }
 
 /// Anything placed in the design.
@@ -328,10 +368,25 @@ impl ObjectKind {
                 going,
                 ..
             } => pt(foot) && rotation.is_finite() && is_length(*width) && is_length(*going),
+            ObjectKind::Roof {
+                center,
+                length,
+                width,
+                rotation,
+                pitch,
+                overhang,
+                ..
+            } => {
+                pt(center)
+                    && rotation.is_finite()
+                    && [length, width, pitch, overhang]
+                        .into_iter()
+                        .all(|v| is_length(*v))
+            }
         }
     }
 
-    /// True for walls, openings, rooms, furniture and stairs.
+    /// True for walls, openings, rooms, furniture, stairs and roofs.
     pub fn is_house(&self) -> bool {
         matches!(
             self,
@@ -340,6 +395,7 @@ impl ObjectKind {
                 | ObjectKind::Room { .. }
                 | ObjectKind::Furniture { .. }
                 | ObjectKind::Stairs { .. }
+                | ObjectKind::Roof { .. }
         )
     }
 

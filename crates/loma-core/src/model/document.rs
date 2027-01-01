@@ -229,6 +229,7 @@ impl Document {
         }
         for object in &mut self.objects {
             changed |= crate::geometry::mend_stairs(&mut object.kind);
+            changed |= crate::geometry::mend_roof(&mut object.kind);
         }
         self.repair_floors() || changed
     }

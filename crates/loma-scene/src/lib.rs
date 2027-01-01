@@ -466,8 +466,8 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                 }
                 None
             }
-            // cut into their walls
-            ObjectKind::Opening { .. } => continue,
+            // cut into their walls; made together from all their pieces
+            ObjectKind::Opening { .. } | ObjectKind::Roof { .. } => continue,
         };
         match built {
             Some((kind, color)) if !mb.is_empty() => scene.meshes.push(mb.finish(kind, color)),

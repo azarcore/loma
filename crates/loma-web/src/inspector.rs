@@ -38,6 +38,8 @@ fn field_label(f: Field) -> &'static str {
         Field::Going => EN.field_going,
         Field::Steps => EN.field_steps,
         Field::TurnAfter => EN.field_turn_after,
+        Field::Pitch => EN.field_pitch,
+        Field::Overhang => EN.field_overhang,
     }
 }
 
@@ -466,6 +468,7 @@ fn drawn_with(kind: &ObjectKind) -> Option<ToolId> {
         ObjectKind::Room { .. } => ToolId::Room,
         ObjectKind::Furniture { .. } => ToolId::Furniture,
         ObjectKind::Stairs { .. } => ToolId::Stairs,
+        ObjectKind::Roof { .. } => ToolId::Roof,
         ObjectKind::Sensor { .. } => return None,
     })
 }

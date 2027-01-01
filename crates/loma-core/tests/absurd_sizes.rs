@@ -58,12 +58,15 @@ fn no_length_in_a_file_may_be_absurd() {
                 let mut file = whole.clone();
                 *file.pointer_mut(&at).unwrap() = mm.into();
                 let got = io::from_json(&file.to_string());
-                // ceilings and stairs are brought into range instead
+                // ceilings, stairs and roofs are brought into range instead
                 let stairs = at
                     .strip_suffix("/width")
                     .or(at.strip_suffix("/going"))
                     .is_some_and(|kind| whole.pointer(kind).unwrap()["type"] == "stairs");
-                if ok || stairs || at.contains("ceiling") {
+                let roof = at
+                    .rsplit_once('/')
+                    .is_some_and(|(kind, _)| whole.pointer(kind).unwrap()["type"] == "roof");
+                if ok || stairs || roof || at.contains("ceiling") {
                     assert!(got.is_ok(), "{path:?} {at} = {mm}: {got:?}");
                 } else {
                     let refused = matches!(got, Err(LoadError::TooBig));

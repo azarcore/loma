@@ -534,8 +534,55 @@ fn tidy(mut ring: Vec<Point>) -> Vec<Point> {
     ring
 }
 
+/// The outer edge of every group of walls that hang together, wherever it
+/// stands free: what walls inside one of them do changes nothing.
+pub fn outsides(outlines: &[WallOutline]) -> Vec<Vec<Point>> {
+    /// Between the walls and a frame round them (mm), and the frame itself.
+    const AWAY: f64 = 1000.0;
+    let mut solids = wall_solids(outlines);
+    let Some((lo, hi)) = (solids.iter())
+        .map(|s| (s.lo, s.hi))
+        .reduce(|(a, b), (c, d)| {
+            (
+                Point::new(a.x.min(c.x), a.y.min(c.y)),
+                Point::new(b.x.max(d.x), b.y.max(d.y)),
+            )
+        })
+    else {
+        return Vec::new();
+    };
+    // what is between the walls and the frame has the outer edges as holes
+    let (l, t, r, b) = (lo.x - AWAY, lo.y - AWAY, hi.x + AWAY, hi.y + AWAY);
+    let side = |x0: f64, y0: f64, x1: f64, y1: f64| {
+        Solid::new(vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ])
+    };
+    solids.extend([
+        side(l - AWAY, t - AWAY, r + AWAY, t),
+        side(l - AWAY, b, r + AWAY, b + AWAY),
+        side(l - AWAY, t - AWAY, l, b + AWAY),
+        side(r, t - AWAY, r + AWAY, b + AWAY),
+    ]);
+    let free = trace(&solids, |p| solids.iter().any(|s| s.contains(p)));
+    let corner = Point::new(l + AWAY / 2.0, t + AWAY / 2.0);
+    (free.into_iter())
+        .find(|s| contains(&s.outer, corner))
+        .map(|s| s.holes)
+        .unwrap_or_default()
+}
+
 /// The spaces the walls close off, largest first.
 pub fn spaces(outlines: &[WallOutline]) -> Vec<Space> {
+    let solids = wall_solids(outlines);
+    trace(&solids, |p| solids.iter().any(|s| s.contains(p)))
+}
+
+/// Walls as solids, with the gaps between them too narrow to see.
+fn wall_solids(outlines: &[WallOutline]) -> Vec<Solid> {
     let mut solids: Vec<Solid> = outlines
         .iter()
         .map(WallOutline::polygon)
@@ -544,7 +591,7 @@ pub fn spaces(outlines: &[WallOutline]) -> Vec<Space> {
         .collect();
     let gaps = hair_gaps(&solids);
     solids.extend(gaps);
-    trace(&solids, |p| solids.iter().any(|s| s.contains(p)))
+    solids
 }
 
 /// The spaces between `solids` where `wall` says there is none, largest first.

@@ -3,9 +3,11 @@
 mod floors;
 mod hit;
 mod house;
+mod roofs;
 mod snap;
 mod stairs;
 
+pub use crate::geometry::{LaidRoof, NoRoof};
 pub use floors::{floor_below, floor_view, outer_walls, up_to};
 pub use hit::{
     SENSOR_RADIUS, dimension_line, hit_test, hit_test_selectable, hit_test_selectable_where,
@@ -15,6 +17,7 @@ pub use house::{
     OpeningSpan, WallFrame, clamp_at, house_outlines, house_spaces, opening_span, wall_frame,
     wall_lines,
 };
+pub use roofs::{lay_roof, lay_roofs, roofs, shown_roofs};
 pub use snap::{SnapKind, SnapResult, SnapSettings, snap, snap_angle};
 pub use stairs::{climb, room_floor, stairs_of, stairwells};
 

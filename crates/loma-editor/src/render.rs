@@ -86,6 +86,7 @@ pub fn style_class(kind: &ObjectKind) -> &'static str {
         ObjectKind::Room { .. } => "room",
         ObjectKind::Furniture { .. } => "furniture",
         ObjectKind::Stairs { .. } => "stairs",
+        ObjectKind::Roof { .. } => "roof",
         ObjectKind::Sensor { .. } => "sensor",
     }
 }
@@ -145,7 +146,8 @@ pub fn default_style(kind: &ObjectKind) -> (Option<Color>, Option<Color>) {
         | ObjectKind::Opening { .. }
         | ObjectKind::Room { .. }
         | ObjectKind::Furniture { .. }
-        | ObjectKind::Stairs { .. } => (None, Some(INK)),
+        | ObjectKind::Stairs { .. }
+        | ObjectKind::Roof { .. } => (None, Some(INK)),
     }
 }
 
@@ -213,6 +215,13 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
         },
         ObjectKind::Furniture { .. } => {
             let c = kind.furniture_corners().unwrap_or_default();
+            RenderShape::Path {
+                d: Shape::polyline(&c, true).to_bez_path().to_svg(),
+                closed: true,
+            }
+        }
+        ObjectKind::Roof { .. } => {
+            let c = loma_core::geometry::roof_edge(kind).unwrap_or_default();
             RenderShape::Path {
                 d: Shape::polyline(&c, true).to_bez_path().to_svg(),
                 closed: true,
@@ -401,6 +410,8 @@ fn scene_all(doc: &Document, wells: &[Vec<Point>], selection: &[ObjectId]) -> Ve
                     items.extend(crate::stairs_drawing::items(o, &plan, seen, selected));
                 }
             }
+            // over everything, when all pieces are known
+            ObjectKind::Roof { .. } => {}
             // drawn last, over the walls they cut through
             ObjectKind::Opening { .. } => openings.push((o, selected)),
             ObjectKind::Dimension { from, to, offset } => {

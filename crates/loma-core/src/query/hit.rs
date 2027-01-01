@@ -1,8 +1,9 @@
 use kurbo::{Line, ParamCurveNearest};
 
 use super::house::{house_outlines, opening_span};
+use super::roofs::shown_roofs;
 use super::stairs::stairs_of;
-use crate::geometry::{Point, Shape, WallOutline};
+use crate::geometry::{Point, RoofPlan, Shape, WallOutline};
 use crate::model::{Document, Object, ObjectId, ObjectKind};
 
 pub(crate) fn segment_distance(a: Point, b: Point, p: Point) -> f64 {
@@ -37,8 +38,12 @@ pub(crate) fn object_shape(kind: &ObjectKind) -> Option<&Shape> {
     }
 }
 
-/// Wall outlines, worked out the first time a wall is tried.
-type Outlines = std::cell::OnceCell<std::collections::HashMap<ObjectId, WallOutline>>;
+/// What takes the whole design to work out, when it is first needed.
+#[derive(Default)]
+struct Outlines {
+    walls: std::cell::OnceCell<std::collections::HashMap<ObjectId, WallOutline>>,
+    roofs: std::cell::OnceCell<Vec<RoofPlan>>,
+}
 
 fn hits(doc: &Document, outlines: &Outlines, object: &Object, p: Point, tol: f64) -> bool {
     match &object.kind {
@@ -69,6 +74,7 @@ fn hits(doc: &Document, outlines: &Outlines, object: &Object, p: Point, tol: f64
             // its outline lies within its body, but for the corners' points
             let near = segment_distance(*start, *end, p) <= thickness * 10.0 + tol;
             near && outlines
+                .walls
                 .get_or_init(|| house_outlines(doc))
                 .get(&object.id)
                 .is_some_and(|o| {
@@ -91,6 +97,14 @@ fn hits(doc: &Document, outlines: &Outlines, object: &Object, p: Point, tol: f64
             let outline = Shape::polyline(&s.outline, true);
             outline.contains(p) || outline.distance_to(p) <= tol
         }),
+        // by its lines only: what is under it must stay within reach
+        ObjectKind::Roof { .. } => outlines
+            .roofs
+            .get_or_init(|| shown_roofs(doc))
+            .iter()
+            .filter(|r| r.id == object.id)
+            .flat_map(|r| &r.lines)
+            .any(|l| segment_distance(l.a.at, l.b.at, p) <= tol),
         ObjectKind::Opening { .. } => opening_span(doc, &object.kind)
             .is_some_and(|s| segment_distance(s.a, s.b, p) <= s.thickness / 2.0 + tol),
     }
@@ -127,15 +141,36 @@ fn hit(
     include_locked: bool,
     filter: impl Fn(&Object) -> bool,
 ) -> Option<ObjectId> {
-    let outlines = Outlines::new();
-    doc.objects
-        .iter()
-        .rev()
-        .filter(|o| filter(o))
-        .filter(|o| include_locked || !o.locked)
-        .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked))
-        .find(|o| hits(doc, &outlines, o, p, tolerance))
-        .map(|o| o.id)
+    topmost(doc, p, tolerance, |o| {
+        filter(o)
+            && (include_locked || !o.locked)
+            && doc.layer(o.layer).is_some_and(|l| l.visible && !l.locked)
+    })
+}
+
+fn topmost(
+    doc: &Document,
+    p: Point,
+    tolerance: f64,
+    counts: impl Fn(&Object) -> bool,
+) -> Option<ObjectId> {
+    let outlines = Outlines::default();
+    let find = |tolerance: f64, counts: &dyn Fn(&Object) -> bool| {
+        (doc.objects.iter().rev())
+            .filter(|o| counts(o))
+            .find(|o| hits(doc, &outlines, o, p, tolerance))
+    };
+    let top = find(tolerance, &counts)?;
+    if !matches!(top.kind, ObjectKind::Roof { .. }) {
+        return Some(top.id);
+    }
+    // a roof's line lies over the whole house: what is right at the point is meant
+    let solid = |o: &Object| {
+        counts(o)
+            && o.kind.is_house()
+            && !matches!(o.kind, ObjectKind::Roof { .. } | ObjectKind::Room { .. })
+    };
+    Some(find(0.0, &solid).unwrap_or(top).id)
 }
 
 /// The topmost object at `p` (within `tolerance` mm) that passes `filter`,
@@ -146,14 +181,9 @@ pub fn hit_test_where(
     tolerance: f64,
     filter: impl Fn(&Object) -> bool,
 ) -> Option<ObjectId> {
-    let outlines = Outlines::new();
-    doc.objects
-        .iter()
-        .rev()
-        .filter(|o| filter(o))
-        .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible))
-        .find(|o| hits(doc, &outlines, o, p, tolerance))
-        .map(|o| o.id)
+    topmost(doc, p, tolerance, |o| {
+        filter(o) && doc.layer(o.layer).is_some_and(|l| l.visible)
+    })
 }
 
 #[cfg(test)]

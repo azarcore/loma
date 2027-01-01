@@ -34,6 +34,7 @@ pub enum ToolId {
     Room,
     FillRoom,
     Stairs,
+    Roof,
     Furniture,
 }
 

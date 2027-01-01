@@ -69,10 +69,10 @@ fn sensor_is_hit_and_finite() {
 }
 
 #[test]
-fn version_7_is_refused() {
+fn version_8_is_refused() {
     let mut v: serde_json::Value =
         serde_json::from_str(&to_json(&Document::new("g", 0)).unwrap()).unwrap();
-    v["schema_version"] = 7.into();
+    v["schema_version"] = 8.into();
     assert!(from_json(&v.to_string()).is_err());
     v["schema_version"] = 4.into();
     assert!(from_json(&v.to_string()).is_ok());

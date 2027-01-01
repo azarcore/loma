@@ -1,8 +1,10 @@
 //! Which properties the inspector shows for an object, and how typed text is applied.
 
-use loma_core::geometry::{EdgeEditError, Segment, SegmentKind, Shape, mend_stairs, stair_plan};
+use loma_core::geometry::{
+    EdgeEditError, Segment, SegmentKind, Shape, mend_roof, mend_stairs, stair_plan,
+};
 use loma_core::model::{
-    Document, DoorStyle, FloorFinish, Object, ObjectKind, OpeningKind, StairStyle,
+    Document, DoorStyle, FloorFinish, Object, ObjectKind, OpeningKind, RoofStyle, StairStyle,
 };
 use loma_core::query::{climb, floor_view};
 use loma_core::units::{UnitSystem, format_area, format_length, parse_length};
@@ -30,6 +32,9 @@ pub enum Field {
     Steps,
     /// Steps before the turn of L stairs.
     TurnAfter,
+    /// Of a roof, in degrees from level.
+    Pitch,
+    Overhang,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +92,12 @@ pub fn inspector_fields(kind: &ObjectKind) -> Vec<Field> {
             ..
         } => vec![Name, Width, Going, Steps, TurnAfter, Rotation],
         ObjectKind::Stairs { .. } => vec![Name, Width, Going, Steps, Rotation],
+        // (a flat one has no pitch to show)
+        ObjectKind::Roof {
+            style: RoofStyle::Flat,
+            ..
+        } => vec![Name, Overhang, Length, Width, Rotation],
+        ObjectKind::Roof { .. } => vec![Name, Pitch, Overhang, Length, Width, Rotation],
     }
 }
 
@@ -112,7 +123,10 @@ fn length_slot(kind: &mut ObjectKind, field: Field) -> Option<&mut f64> {
         ) => Some(height),
         (ObjectKind::Opening { width, .. }, Field::Width)
         | (ObjectKind::Furniture { width, .. }, Field::Width)
-        | (ObjectKind::Stairs { width, .. }, Field::Width) => Some(width),
+        | (ObjectKind::Stairs { width, .. }, Field::Width)
+        | (ObjectKind::Roof { width, .. }, Field::Width) => Some(width),
+        (ObjectKind::Roof { length, .. }, Field::Length) => Some(length),
+        (ObjectKind::Roof { overhang, .. }, Field::Overhang) => Some(overhang),
         (ObjectKind::Stairs { going, .. }, Field::Going) => Some(going),
         (ObjectKind::Furniture { depth, .. }, Field::Depth) => Some(depth),
         (
@@ -167,6 +181,7 @@ pub fn measures(doc: &Document, object: &Object, units: UnitSystem) -> Vec<(&'st
         | ObjectKind::Opening { .. }
         | ObjectKind::Furniture { .. }
         | ObjectKind::Stairs { .. }
+        | ObjectKind::Roof { .. }
         | ObjectKind::Sensor { .. } => Vec::new(),
     }
 }
@@ -183,7 +198,15 @@ pub fn field_value(object: &Object, field: Field, units: UnitSystem) -> String {
         }
         (
             Field::Rotation,
-            ObjectKind::Furniture { rotation, .. } | ObjectKind::Stairs { rotation, .. },
+            ObjectKind::Furniture { rotation, .. }
+            | ObjectKind::Stairs { rotation, .. }
+            | ObjectKind::Roof { rotation, .. },
+        )
+        | (
+            Field::Pitch,
+            ObjectKind::Roof {
+                pitch: rotation, ..
+            },
         ) => {
             format!("{}°", round1(*rotation))
         }
@@ -245,14 +268,18 @@ pub fn apply_field(
                 _ => out.name = text.to_string(),
             }
         }
-        Field::Rotation => {
+        Field::Rotation | Field::Pitch => {
             let text = input.trim().trim_end_matches('°').trim();
             let degrees: f64 = text.parse().map_err(|_| FieldError::NotAnAngle)?;
             if !degrees.is_finite() {
                 return Err(FieldError::NotAnAngle);
             }
-            if let ObjectKind::Furniture { rotation, .. } | ObjectKind::Stairs { rotation, .. } =
-                &mut out.kind
+            if let (Field::Pitch, ObjectKind::Roof { pitch, .. }) = (field, &mut out.kind) {
+                *pitch = degrees;
+                mend_roof(&mut out.kind);
+            } else if let ObjectKind::Furniture { rotation, .. }
+            | ObjectKind::Stairs { rotation, .. }
+            | ObjectKind::Roof { rotation, .. } = &mut out.kind
             {
                 let r = loma_core::model::normalize_degrees(degrees);
                 *rotation = if (r - 360.0).abs() < 1e-9 { 0.0 } else { r };
@@ -278,13 +305,15 @@ pub fn apply_field(
         }
         _ => {
             let value = parse_length(input, units).map_err(|_| FieldError::NotALength)?;
-            if value <= 0.0 {
+            // a roof may end flush with its walls
+            if value < 0.0 || value == 0.0 && field != Field::Overhang {
                 return Err(FieldError::MustBePositive);
             }
             if let Some(slot) = length_slot(&mut out.kind, field) {
                 *slot = value;
             }
             mend_stairs(&mut out.kind);
+            mend_roof(&mut out.kind);
             if let (Field::Length, ObjectKind::Wall { start, end, .. }) = (field, &mut out.kind) {
                 let v = *end - *start;
                 if v.hypot() < 1e-6 {

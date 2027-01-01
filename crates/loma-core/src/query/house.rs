@@ -5,12 +5,22 @@ use std::collections::HashMap;
 use kurbo::Vec2;
 
 use crate::geometry::{Point, Space, WallLine, WallOutline, spaces, wall_outlines};
-use crate::model::{Document, Object, ObjectId, ObjectKind};
+use crate::model::{Document, Object, ObjectId, ObjectKind, StoreyId};
 
 /// Every house wall, as the joins see it. Give it one floor (`floor_view`):
 /// walls on different floors never meet.
 pub fn wall_lines(doc: &Document) -> Vec<WallLine> {
     lines_where(doc, |_| true)
+}
+
+/// The walls of `floor` with how high each is.
+pub(super) fn wall_lines_on(doc: &Document, floor: Option<StoreyId>) -> Vec<(WallLine, f64)> {
+    let on = |o: &Object| o.storey == floor && matches!(o.kind, ObjectKind::Wall { .. });
+    let heights = doc.objects.iter().filter(|o| on(o)).map(|o| match o.kind {
+        ObjectKind::Wall { height, .. } => height,
+        _ => 0.0,
+    });
+    lines_where(doc, on).into_iter().zip(heights).collect()
 }
 
 fn lines_where(doc: &Document, keep: impl Fn(&Object) -> bool) -> Vec<WallLine> {

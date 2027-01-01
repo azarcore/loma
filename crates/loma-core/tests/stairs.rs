@@ -311,7 +311,7 @@ fn files() {
     assert_eq!(from_json(&to_json(&d).unwrap()).unwrap(), d);
 
     let mut newer: serde_json::Value = serde_json::from_str(&json).unwrap();
-    newer["schema_version"] = 7.into();
+    newer["schema_version"] = 8.into();
     assert!(from_json(&newer.to_string()).is_err());
 }
 

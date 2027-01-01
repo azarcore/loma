@@ -128,6 +128,7 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             }
             ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
             }
+            ObjectKind::Roof { .. } => {}
             ObjectKind::Stairs { style, width, .. } => {
                 let Some(plan) = loma_core::query::stairs_of(doc, o) else {
                     continue;
