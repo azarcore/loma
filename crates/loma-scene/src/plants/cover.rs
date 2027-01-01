@@ -20,17 +20,21 @@ pub struct Cover {
 pub struct Growth {
     pub hedge_triangles: u32,
     pub blades: u32,
+    /// With more than this, all furniture is plain blocks.
+    pub furniture_triangles: u32,
 }
 
 impl Growth {
     pub const FULL: Growth = Growth {
         hedge_triangles: 200_000,
         blades: 60_000,
+        furniture_triangles: 300_000,
     };
     /// For phones and tablets.
     pub const LIGHT: Growth = Growth {
         hedge_triangles: 40_000,
         blades: 0,
+        furniture_triangles: 100_000,
     };
 }
 

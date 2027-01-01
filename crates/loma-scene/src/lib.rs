@@ -295,6 +295,20 @@ pub fn build(doc: &Document) -> Scene {
     build_with(doc, Growth::FULL)
 }
 
+/// Whether the furniture of a design, all in its own shapes, would be more
+/// than `growth` has room for.
+fn too_much_furniture(doc: &Document, growth: Growth) -> bool {
+    let shown = |o: &&Object| doc.layer(o.layer).is_some_and(|l| l.visible);
+    let mut left = growth.furniture_triangles as usize;
+    doc.objects.iter().filter(shown).any(|o| {
+        let made = furniture::furniture(o, 0.0, false);
+        let n: usize = made.iter().map(|m| m.indices.len() / 3).sum();
+        let over = n > left;
+        left = left.saturating_sub(n);
+        over
+    })
+}
+
 /// `build`, with no more leaves on hedges and grass on lawns than `growth`.
 pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     let mut scene = Scene::default();
@@ -313,6 +327,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     let wells_of = |floor: Option<StoreyId>| {
         (wells.iter().find(|(id, _)| Some(*id) == floor)).map_or(&[][..], |(_, w)| w)
     };
+    let plain = too_much_furniture(doc, growth);
     for o in &doc.objects {
         if !doc.layer(o.layer).is_some_and(|l| l.visible) {
             continue;
@@ -444,7 +459,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
             }
             ObjectKind::Furniture { .. } => {
                 let level = doc.level(o.storey) / 1000.0;
-                let made = furniture::furniture(o, level, false);
+                let made = furniture::furniture(o, level, plain);
                 if !made.is_empty() {
                     parts::merge(&mut furnishings, made);
                     continue;
@@ -1306,5 +1321,37 @@ mod tests {
         ]));
         assert!(tree.reach > 2.5);
         assert_eq!(build(&Document::new("g", 0)).reach, 10.0);
+    }
+
+    #[test]
+    fn too_much_furniture_is_plain() {
+        let sofas = |n: usize| {
+            let sofa = loma_editor::catalog::furniture_def("sofa-3").unwrap();
+            let at = |i: usize| Point::new(3000. * (i % 50) as f64, 2000. * (i / 50) as f64);
+            doc_with((0..n).map(|i| sofa.kind_at(at(i))).collect())
+        };
+        let triangles = |d: &loma_core::model::Document, growth| {
+            let s = build_with(d, growth);
+            let all = s.meshes.iter().filter(|m| m.kind != SurfaceKind::Ground);
+            all.map(|m| m.indices.len() / 3).sum::<usize>()
+        };
+        let few = triangles(&sofas(100), Growth::FULL);
+        assert!(few > 100 * 100 && few < 300_000, "{few}");
+        // all alike: 2,000 blocks
+        assert_eq!(triangles(&sofas(2000), Growth::FULL), 2000 * 12);
+        assert_eq!(triangles(&sofas(500), Growth::LIGHT), 500 * 12);
+        // hidden pieces don't count
+        let mut d = sofas(2000);
+        let hidden = loma_core::model::Layer {
+            id: loma_core::model::LayerId::new(),
+            visible: false,
+            ..d.layers[0].clone()
+        };
+        d.objects
+            .iter_mut()
+            .skip(100)
+            .for_each(|o| o.layer = hidden.id);
+        d.layers.push(hidden);
+        assert_eq!(triangles(&d, Growth::FULL), few);
     }
 }

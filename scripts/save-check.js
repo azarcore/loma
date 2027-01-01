@@ -226,7 +226,44 @@ async function in3d(context) {
     await page.locator(".view3d input[type=range]").first().evaluate((el, v) => ((el.value = v), el.dispatchEvent(new Event("input", { bubbles: true }))), minute);
     await ready();
   };
-  return { page, errors, opened, close, isReady, ready, look, at };
+  /** The part of the picture that shows a place (metres) in a design of 8 by 8 m, `size` metres across. */
+  const around = async (x, y, z, size) => {
+    const box = await page.locator("#loma-3d").boundingBox();
+    const [far, up] = [1.2 * Math.hypot(8, 8), 0.6];
+    const [dx, dy, dz] = [x - 4, y - Math.sin(up) * far, z - 4 - Math.cos(up) * far];
+    const deep = -(dy * Math.sin(up) + dz * Math.cos(up));
+    const high = dy * Math.cos(up) - dz * Math.sin(up);
+    const k = 1 / (2 * Math.tan(Math.PI / 8) * deep);
+    const [w, h] = [(size * k * box.height) / box.width, size * k];
+    return look(0.5 + (dx * k * box.height) / box.width - w / 2, 0.5 - high * k - h / 2, w, h);
+  };
+  /** Nothing is drawn while nothing changes: it would only empty a phone's battery. */
+  const rests = async () => {
+    await page.evaluate(() => {
+      if (window.draws !== undefined) return;
+      window.draws = 0;
+      for (const k of ["drawElements", "drawElementsInstanced"]) {
+        const draw = WebGL2RenderingContext.prototype[k];
+        WebGL2RenderingContext.prototype[k] = function (...a) {
+          window.draws++;
+          return draw.apply(this, a);
+        };
+      }
+    });
+    const draws = () => page.evaluate(() => window.draws);
+    await sleep(1500);
+    const before = await draws();
+    await sleep(2500);
+    const after = await draws();
+    check("it rests when nothing changes", after === before, after - before);
+    const box = await page.locator("#loma-3d").boundingBox();
+    await page.mouse.move(box.x + 400, box.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 430, box.y + 200, { steps: 3 });
+    await page.mouse.up();
+    await until("it to draw when turned", async () => (await draws()) > after, 5000);
+  };
+  return { page, errors, opened, close, isReady, ready, look, at, around, rests };
 }
 
 /** Something flat or standing on a rectangle (mm), for a design file. */
@@ -1014,7 +1051,7 @@ const checks = {
 
   /** 3D has a sky, grass that isn't one flat green, the person's own colours, and a night. */
   async natural(context) {
-    const { page, errors, opened, close, isReady, ready, look, at } = await in3d(context);
+    const { page, errors, opened, close, isReady, ready, look, at, rests } = await in3d(context);
     const file = JSON.parse(design("3D"));
     const area = (...a) => onRect(file, ...a);
     const garden = (fill) =>
@@ -1085,26 +1122,12 @@ const checks = {
     await ready();
     const red = await lawn();
     check("a lawn the person made red is red", red.mean[0] > 2 * red.mean[1] && red.mean[0] > 2 * red.mean[2], red);
-    // nothing changes now, so nothing is drawn: it would only empty a phone's battery
-    await sleep(1500);
-    const drawn = await page.evaluate(async () => {
-      let n = 0;
-      for (const k of ["drawElements", "drawElementsInstanced"]) {
-        const draw = WebGL2RenderingContext.prototype[k];
-        WebGL2RenderingContext.prototype[k] = function (...a) {
-          n++;
-          return draw.apply(this, a);
-        };
-      }
-      await new Promise((r) => setTimeout(r, 2500));
-      return n;
-    });
-    check("it rests when nothing changes", drawn === 0, drawn);
+    await rests();
     check("no errors", errors.length === 0, errors);
   },
   /** Plants in 3D have leaves, flowers in their own colour and dappled shade, whatever is opened when. */
   async plants(context) {
-    const { page, errors, opened, close, ready, look } = await in3d(context);
+    const { page, errors, opened, close, ready, around } = await in3d(context);
     const file = JSON.parse(design("Plants"));
     const plant = (n, category, symbol, x, y, spread, height, catalog_id = null) => {
       const kind = { type: "plant", position: { x, y }, spread, height, symbol, category, catalog_id };
@@ -1125,17 +1148,6 @@ const checks = {
       line(7, { type: "linear", kind: "hedge", from: [600, 7200], to: [7400, 7200], thickness: 500, height: 700 }),
     ]);
     const second = garden([plant(4, "shrub", "round", 2200, 2600, 3000, 2500), plant(5, "tree", "round", 5600, 2600, 2400, 3500)]);
-    /** The part of the picture that shows this place (metres), `size` metres across. */
-    const around = async (x, y, z, size) => {
-      const box = await page.locator("#loma-3d").boundingBox();
-      const [far, up] = [1.2 * Math.hypot(8, 8), 0.6];
-      const [dx, dy, dz] = [x - 4, y - Math.sin(up) * far, z - 4 - Math.cos(up) * far];
-      const deep = -(dy * Math.sin(up) + dz * Math.cos(up));
-      const high = dy * Math.cos(up) - dz * Math.sin(up);
-      const k = 1 / (2 * Math.tan(Math.PI / 8) * deep);
-      const [w, h] = [(size * k * box.height) / box.width, size * k];
-      return look(0.5 + (dx * k * box.height) / box.width - w / 2, 0.5 - high * k - h / 2, w, h);
-    };
     const show = async (json) => {
       await drop(page, json);
       await page.keyboard.press("3");
@@ -1171,6 +1183,43 @@ const checks = {
     await show(second);
     await ready();
     check("and the second's shrub", leafy(await around(2.2, 1.5, 2.6, 1)), await around(2.2, 1.5, 2.6, 1));
+    check("no errors", errors.length === 0, errors);
+  },
+  /** In 3D you look through a window, in by an open door, and see furniture in the person's colour. */
+  async home(context) {
+    const { page, errors, opened, ready, at, around, rests } = await in3d(context);
+    const file = JSON.parse(design("Home"));
+    const thing = (n, kind, fill) => ({ ...onRect(file, n, "plot_boundary", null, 0, 0, 1, 1, fill), name: kind.type, kind });
+    const wall = thing(3, { type: "wall", start: { x: 500, y: 4000 }, end: { x: 7500, y: 4000 }, thickness: 200, height: 2500 });
+    const opening = (n, at, kind) => thing(n, { type: "opening", on: { wall: wall.id, at }, width: 1400, kind });
+    const objects = [
+      onRect(file, 1, "plot_boundary", null, 0, 0, 8000, 8000),
+      onRect(file, 2, "area", "lawn", 0, 0, 8000, 8000),
+      wall,
+      opening(4, 1800, { type: "window", sill: 900, head: 2100 }),
+      opening(5, 4700, { type: "door", style: "single", height: 2100, flip_hinge: false, flip_side: true }),
+      thing(6, { type: "furniture", catalog_id: "sofa-3", center: { x: 2200, y: 5100 }, width: 2100, depth: 900, height: 800, rotation: 0 }, [200, 30, 30, 255]),
+    ];
+    const lon = ((-new Date(new Date().getFullYear(), 2, 21).getTimezoneOffset() / 4 + 540) % 360) - 180;
+    await drop(page, JSON.stringify({ ...file, storeys: [], location: { lat: 50, lon }, objects }));
+    await page.keyboard.press("3");
+    await opened();
+    await ready();
+    await page.locator(".view3d input[type=range]").nth(1).evaluate((el) => ((el.value = 80), el.dispatchEvent(new Event("input", { bubbles: true }))));
+    await at(13 * 60);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    // how much greener than grey, as a share
+    const green = ({ mean: [r, g, b] }) => (g - (r + b) / 2) / g;
+    // the same strip of lawn behind the wall, through the window and through the door
+    const [glass, air] = [await around(2.0, 1.6, 4, 0.25), await around(5.4, 1.6, 4, 0.25)];
+    check("the lawn shows through the window", green(glass) > 0.08, [glass, air]);
+    check("and there is glass in it", green(glass) < 0.85 * green(air), [glass, air]);
+    const [step, lawn] = [await around(5.3, 0.02, 4, 0.08), await around(6.5, 0, 6, 0.3)];
+    check("no grass in the doorway", green(step) < 0.3 * green(lawn), [step, lawn]);
+    const sofa = await around(2.2, 0.5, 5.1, 0.5);
+    check("the sofa is red", sofa.mean[0] > 2 * sofa.mean[1] && sofa.mean[0] > 2 * sofa.mean[2], sofa);
+    check("and not one flat red", sofa.colours > 120, sofa); // a plain block has 15
+    await rests();
     check("no errors", errors.length === 0, errors);
   },
   /** What is selected slides out from under its panel, and nothing else does. */
@@ -1515,7 +1564,7 @@ function serve() {
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   let failed = 0;
   // 3D keeps every processor busy without a graphics chip, and the others count on quick answers
-  const last = ([name]) => name === "natural" || name === "plants";
+  const last = ([name]) => ["natural", "plants", "home"].includes(name);
   const one = async ([name, run]) => {
     const context = await browser.newContext({ viewport: { width: 1360, height: 830 }, serviceWorkers: "block" });
     context.setDefaultTimeout(8000);
