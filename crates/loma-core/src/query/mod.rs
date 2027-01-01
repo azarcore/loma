@@ -17,7 +17,7 @@ pub use house::{
     OpeningSpan, WallFrame, clamp_at, house_outlines, house_spaces, opening_span, wall_frame,
     wall_lines,
 };
-pub use roofs::{lay_roof, lay_roofs, roofs, shown_roofs};
+pub use roofs::{houses, lay_roof, lay_roofs, roofs, shown_roofs};
 pub use snap::{SnapKind, SnapResult, SnapSettings, snap, snap_angle};
 pub use stairs::{climb, room_floor, stairs_of, stairwells};
 

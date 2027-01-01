@@ -24,13 +24,18 @@ const FURNITURE_STEP_DEG: f64 = 15.0;
 /// it if there is none yet. A hidden or locked House layer isn't used: the
 /// object goes on the active layer instead.
 fn house_layer(s: &EditorState) -> (LayerId, Option<Command>) {
-    match s.doc().layers.iter().find(|l| l.name == HOUSE_LAYER) {
+    layer_called(s, HOUSE_LAYER)
+}
+
+/// [`house_layer`] for any name.
+pub(crate) fn layer_called(s: &EditorState, name: &str) -> (LayerId, Option<Command>) {
+    match s.doc().layers.iter().find(|l| l.name == name) {
         Some(l) if l.visible && !l.locked => (l.id, None),
         Some(_) => (s.active_layer_id(), None),
         None => {
             let layer = Layer {
                 id: LayerId::new(),
-                name: HOUSE_LAYER.into(),
+                name: name.into(),
                 visible: true,
                 locked: false,
             };

@@ -273,11 +273,16 @@ pub fn outline(kind: &ObjectKind) -> RenderShape {
 
 /// Everything visible, bottom to top.
 pub fn scene(doc: &Document, selection: &[ObjectId]) -> Vec<RenderItem> {
-    scene_in(doc, &[], selection, None)
+    let roofs = loma_core::query::shown_roofs(doc);
+    let roofs = (roofs.iter()).flat_map(|r| crate::roof_drawing::items(r, selection));
+    let mut items = scene_in(doc, &[], selection, None);
+    items.extend(roofs);
+    items
 }
 
 /// Like [`scene`], with rooms open at `wells` (where stairs come up from the
-/// floor below) and objects outside `part` (when given) marked faded.
+/// floor below) and objects outside `part` (when given) marked faded. Roofs
+/// are left to the caller: how they meet takes the whole design.
 pub fn scene_in(
     doc: &Document,
     wells: &[Vec<Point>],
@@ -410,7 +415,7 @@ fn scene_all(doc: &Document, wells: &[Vec<Point>], selection: &[ObjectId]) -> Ve
                     items.extend(crate::stairs_drawing::items(o, &plan, seen, selected));
                 }
             }
-            // over everything, when all pieces are known
+            // see `roof_drawing`
             ObjectKind::Roof { .. } => {}
             // drawn last, over the walls they cut through
             ObjectKind::Opening { .. } => openings.push((o, selected)),

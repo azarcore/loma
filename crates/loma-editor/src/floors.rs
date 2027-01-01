@@ -120,7 +120,7 @@ impl EditorState {
         self.show_floor(floor);
     }
 
-    fn show_floor(&mut self, floor: Option<StoreyId>) {
+    pub(crate) fn show_floor(&mut self, floor: Option<StoreyId>) {
         self.floor = floor;
         self.selection.clear();
         self.notice = None;
@@ -205,12 +205,22 @@ impl EditorState {
                 .unwrap_or(items.len());
             items.splice(at..at, stairs);
         }
+        if self.part() == Part::House {
+            let roofs = loma_core::query::shown_roofs(self.doc());
+            let here = roofs.iter().filter(|r| r.floor == self.floor());
+            items.extend(here.flat_map(|r| crate::roof_drawing::items(r, selection)));
+        }
         items
     }
 
     /// The view, and the walls of the floor below to line up with.
     pub(crate) fn snap_view(&self) -> Cow<'_, Document> {
-        let view = self.view();
+        let mut view = self.view();
+        let roof = |o: &Object| matches!(o.kind, ObjectKind::Roof { .. });
+        if self.part() != Part::House && view.objects.iter().any(roof) {
+            // not drawn in Garden: nothing to line up with
+            view.to_mut().objects.retain(|o| !roof(o));
+        }
         let Some(floor) = self.floor() else {
             return view;
         };

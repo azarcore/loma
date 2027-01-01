@@ -574,6 +574,7 @@ fn handles_view(s: &EditorState) -> impl IntoView + use<> {
                     }
                     .into_any()
                 }
+                HandleKind::Side(_) => square("handle".into(), "move"),
                 HandleKind::Vertex(i) => {
                     let class = if selected == Some(i) { "handle vertex selected" } else { "handle vertex" };
                     square(class.into(), "move")

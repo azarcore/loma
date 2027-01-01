@@ -113,8 +113,8 @@ fn under(w: &WallLine, off: impl Fn(usize, Point) -> f64) -> bool {
     (to - from) * len >= RESTS.min(len / 2.0) && to > from
 }
 
-/// The outer edges of the houses on `floor`.
-fn houses(doc: &Document, floor: Option<StoreyId>) -> Vec<Vec<Point>> {
+/// The outer edges of the houses on `floor`, as roofs are laid on them.
+pub fn houses(doc: &Document, floor: Option<StoreyId>) -> Vec<Vec<Point>> {
     let lines: Vec<WallLine> = (wall_lines_on(doc, floor).into_iter())
         .map(|w| w.0)
         .collect();

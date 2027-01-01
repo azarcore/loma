@@ -243,6 +243,7 @@ fn house() -> Vec<ToolGroup> {
                     house_tool(H::FillRoom),
                 ),
                 entry(T::Stairs, EN.kind_stairs, 'S', house_tool(H::Stairs)),
+                entry(T::Roof, EN.kind_roof, 'P', house_tool(H::Roof)),
                 ToolEntry {
                     id: T::Furniture,
                     label: EN.tool_furniture,
@@ -377,6 +378,7 @@ mod tests {
                         ("Room", Some('R')),
                         ("Fill room", Some('F')),
                         ("Stairs", Some('S')),
+                        ("Roof", Some('P')),
                         ("Furniture", None)
                     ],
                 ),

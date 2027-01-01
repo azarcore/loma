@@ -3,8 +3,15 @@
 
 use kurbo::Vec2;
 use loma_core::command::Command;
-use loma_core::geometry::{Point, ROOF_SIDE_MAX, ROOF_SIDE_MIN, roof_corners};
-use loma_core::model::{Document, Object, ObjectId, ObjectKind, StoreyId, normalize_degrees};
+use loma_core::geometry::{Point, ROOF_SIDE_MAX, ROOF_SIDE_MIN, mend_roof, roof_corners};
+use loma_core::model::{
+    Covering, Document, Object, ObjectId, ObjectKind, RoofStyle, StoreyId, normalize_degrees,
+};
+use loma_core::units::{format_area, format_length};
+
+use crate::inspector::{Field, FieldError, apply_field, field_value, inspector_fields};
+use crate::state::EditorState;
+use crate::strings::EN;
 
 /// A side lies on a wall's face when it is this close (mm) and this much in
 /// line, for at least this long (mm).
@@ -289,16 +296,150 @@ pub(crate) fn moved_to(
         .collect()
 }
 
+/// A change made to every roof picked.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RoofChange {
+    Style(RoofStyle),
+    Pitch(f64),
+    Overhang(f64),
+    Covering(Covering),
+    /// A quarter turn in the same place.
+    TurnRidge,
+}
+
+fn changed(mut kind: ObjectKind, change: RoofChange) -> ObjectKind {
+    let ObjectKind::Roof {
+        length,
+        width,
+        rotation,
+        style,
+        pitch,
+        overhang,
+        covering,
+        ..
+    } = &mut kind
+    else {
+        return kind;
+    };
+    match change {
+        RoofChange::Style(to) => {
+            // tiles and slate can't lie flat; felt is for flat roofs
+            match (*style, to) {
+                (_, RoofStyle::Flat) if matches!(covering, Covering::Tiles | Covering::Slate) => {
+                    *covering = Covering::Felt;
+                }
+                (RoofStyle::Flat, RoofStyle::Gable | RoofStyle::Hip | RoofStyle::Slope)
+                    if *covering == Covering::Felt =>
+                {
+                    *covering = Covering::Tiles;
+                }
+                _ => {}
+            }
+            *style = to;
+        }
+        RoofChange::Pitch(to) => *pitch = to,
+        RoofChange::Overhang(to) => *overhang = to,
+        RoofChange::Covering(to) => {
+            if *style != RoofStyle::Flat || matches!(to, Covering::Metal | Covering::Felt) {
+                *covering = to;
+            }
+        }
+        RoofChange::TurnRidge => {
+            std::mem::swap(length, width);
+            *rotation = normalize_degrees(*rotation + 90.0);
+        }
+    }
+    mend_roof(&mut kind);
+    kind
+}
+
+/// What the panel says about the roofs picked.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RoofFacts {
+    /// How high the highest of them is above the ground (mm).
+    pub top: f64,
+    /// Along the slopes, where nothing lies over them (mm²).
+    pub area: f64,
+}
+
+pub fn facts(doc: &Document, ids: &[ObjectId]) -> RoofFacts {
+    let roofs = loma_core::query::roofs(doc);
+    let picked = || roofs.iter().filter(|r| ids.contains(&r.id));
+    RoofFacts {
+        top: picked().map(|r| r.top).fold(0.0, f64::max),
+        area: picked().flat_map(|r| &r.faces).map(|f| f.area).sum(),
+    }
+}
+
+/// [`facts`] in words.
+pub fn fact_lines(doc: &Document, ids: &[ObjectId]) -> [String; 2] {
+    let f = facts(doc, ids);
+    [
+        EN.roof_top
+            .replace("{height}", &format_length(f.top, doc.units)),
+        EN.roof_area
+            .replace("{area}", &format_area(f.area, doc.units)),
+    ]
+}
+
+impl EditorState {
+    /// Make one change to all these roofs, in one undo step.
+    pub fn set_roofs(&mut self, ids: &[ObjectId], change: RoofChange, now_ms: i64) {
+        let objects = (ids.iter().filter_map(|id| self.doc().object(*id)))
+            .map(|o| Object {
+                kind: changed(o.kind.clone(), change),
+                ..o.clone()
+            })
+            .collect();
+        self.replace_changed(objects, now_ms);
+    }
+
+    /// The selected objects, if all are roofs.
+    pub fn selected_roofs(&self) -> Option<Vec<&Object>> {
+        let all: Vec<_> = (self.selection.iter())
+            .filter_map(|id| self.doc().object(*id))
+            .collect();
+        let roofs = (all.iter()).all(|o| matches!(o.kind, ObjectKind::Roof { .. }));
+        (roofs && !all.is_empty()).then_some(all)
+    }
+
+    /// The pitch or overhang the selected roofs share ("" when they differ);
+    /// None when none has one.
+    pub fn shared_roof_value(&self, field: Field) -> Option<String> {
+        let units = self.doc().units;
+        let mut values = (self.selected_roofs()?.into_iter())
+            .filter(|o| inspector_fields(&o.kind).contains(&field))
+            .map(|o| field_value(o, field, units));
+        let first = values.next()?;
+        Some(if values.all(|v| v == first) {
+            first
+        } else {
+            String::new()
+        })
+    }
+
+    /// Set the pitch or overhang of every selected roof that has one, in one
+    /// undo step.
+    pub fn edit_roofs(&mut self, field: Field, input: &str, now_ms: i64) -> Result<(), FieldError> {
+        let units = self.doc().units;
+        let edited = (self.selected_roofs().unwrap_or_default().into_iter())
+            .filter(|o| inspector_fields(&o.kind).contains(&field))
+            .map(|o| apply_field(o, field, input, units))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.replace_changed(edited, now_ms);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use loma_core::geometry::Point;
-    use loma_core::model::{Covering, Layer, LayerId, RoofStyle};
+    use loma_core::model::{Layer, LayerId};
     use loma_core::query::roofs;
 
     use super::*;
     use crate::catalog::{HouseTool, house_tool};
     use crate::part::Part;
-    use crate::state::EditorState;
     use crate::test_util::{NO, click, state_with};
     use crate::tools::{Input, Key, Modifiers, ToolKind};
 

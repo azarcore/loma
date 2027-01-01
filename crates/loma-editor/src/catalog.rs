@@ -119,10 +119,11 @@ pub enum HouseTool {
     Room,
     FillRoom,
     Stairs,
+    Roof,
 }
 
 impl HouseTool {
-    pub const ALL: [HouseTool; 7] = [
+    pub const ALL: [HouseTool; 8] = [
         HouseTool::ExteriorWall,
         HouseTool::InteriorWall,
         HouseTool::Door,
@@ -130,6 +131,7 @@ impl HouseTool {
         HouseTool::Room,
         HouseTool::FillRoom,
         HouseTool::Stairs,
+        HouseTool::Roof,
     ];
 
     pub fn label(self) -> &'static str {
@@ -141,6 +143,7 @@ impl HouseTool {
             HouseTool::Room => EN.house_room,
             HouseTool::FillRoom => EN.house_fill_room,
             HouseTool::Stairs => EN.kind_stairs,
+            HouseTool::Roof => EN.kind_roof,
         }
     }
 }
@@ -186,6 +189,7 @@ pub fn house_tool(t: HouseTool) -> ToolKind {
         HouseTool::Room => ToolKind::Polygon(DrawTarget::Room(FloorFinish::Wood)),
         HouseTool::FillRoom => ToolKind::FillRoom,
         HouseTool::Stairs => ToolKind::Stairs,
+        HouseTool::Roof => ToolKind::Roof,
     }
 }
 
