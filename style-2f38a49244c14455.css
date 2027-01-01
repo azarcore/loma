@@ -4001,6 +4001,26 @@ svg.plan-key {
   font-weight: 600;
 }
 
+/* roofs: dashed, for what is over your head; the floor shows through. One
+   brick red reads on light floors and on dark ground */
+.obj.roof .surface,
+.obj.roof-lines .surface {
+  fill: none;
+}
+
+.obj.roof .rim,
+.obj.roof-lines .rim {
+  stroke: #b4613f;
+  stroke-width: 1.4px;
+  stroke-opacity: 1;
+  stroke-dasharray: 9 5;
+}
+
+.obj.roof-lines .rim {
+  stroke-width: 1.1px;
+  stroke-dasharray: 5 4;
+}
+
 /* room names sit on light floors in either theme: dark ink, light halo */
 .obj.room-name.lettering,
 .obj.room-area.lettering {
@@ -4028,19 +4048,22 @@ svg.plan-key {
   stroke-width: 1px;
 }
 
-.stairs-shape {
+.stairs-shape,
+.roof-shape {
   display: grid;
   gap: 8px;
   margin: 8px 0 10px;
 }
 
-.stairs-shape .segmented button {
+.stairs-shape .segmented button,
+.roof-shape .segmented button {
   flex: 1;
   padding: 6px 4px;
   white-space: nowrap;
 }
 
-.stairs-fact {
+.stairs-fact,
+.roof-fact {
   margin: 4px 0 6px;
   font-size: 12px;
   color: var(--muted);
@@ -5039,6 +5062,11 @@ svg.plan-key[data-style="line"] {
 svg[data-style="line"] .obj.path .edge,
 svg[data-style="line"] .obj.wall .edge,
 svg[data-style="line"] .obj.wall .body {
+  stroke: var(--plan-ink);
+}
+
+svg[data-style="line"] .obj.roof .rim,
+svg[data-style="line"] .obj.roof-lines .rim {
   stroke: var(--plan-ink);
 }
 
