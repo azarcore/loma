@@ -20,7 +20,7 @@ use bevy::window::RequestRedraw;
 use bevy::winit::{
     EventLoopProxy, EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent,
 };
-use loma_scene::{CameraStart, Growth, Scene};
+use loma_scene::{CameraStart, Growth, Scene, SurfaceKind};
 use wasm_bindgen::prelude::*;
 
 /// The next scene to show, handed over from JavaScript, and whether the
@@ -632,6 +632,9 @@ fn apply_pending(
         ));
         if let Some(covered) = covered {
             surface.insert(covered);
+        }
+        if m.kind == SurfaceKind::Glass {
+            surface.insert(NotShadowCaster);
         }
     }
     garden.show(

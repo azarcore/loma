@@ -46,12 +46,12 @@ fn lines(from: f64, to: f64) -> Vec<f64> {
 pub(crate) fn mesh(r: Rect) -> MeshData {
     let (xs, zs) = (lines(r.x0, r.x1), lines(r.y0, r.y1));
     let mut b = MeshBuilder::default();
-    let mut tints = Vec::with_capacity(xs.len() * zs.len());
+    let mut paint = Vec::with_capacity(xs.len() * zs.len());
     for &z in &zs {
         for &x in &xs {
             b.positions.push([x as f32, GROUND_Y as f32, z as f32]);
             b.normals.push([0.0, 1.0, 0.0]);
-            tints.push(shade(x, z));
+            paint.push([shade(x, z); 3]);
         }
     }
     let row = xs.len() as u32;
@@ -64,7 +64,7 @@ pub(crate) fn mesh(r: Rect) -> MeshData {
     }
     let color = natural_color(SurfaceKind::Ground).unwrap_or([0.5, 0.6, 0.4, 1.0]);
     MeshData {
-        tints,
+        paint,
         ..b.finish(SurfaceKind::Ground, color)
     }
 }

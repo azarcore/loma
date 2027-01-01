@@ -20,17 +20,21 @@ pub struct Cover {
 pub struct Growth {
     pub hedge_triangles: u32,
     pub blades: u32,
+    /// With more than this, all furniture is plain blocks.
+    pub furniture_triangles: u32,
 }
 
 impl Growth {
     pub const FULL: Growth = Growth {
         hedge_triangles: 200_000,
         blades: 60_000,
+        furniture_triangles: 300_000,
     };
     /// For phones and tablets.
     pub const LIGHT: Growth = Growth {
         hedge_triangles: 40_000,
         blades: 0,
+        furniture_triangles: 100_000,
     };
 }
 
@@ -235,10 +239,14 @@ impl Above {
             if lowest > y + HEADROOM_M {
                 continue;
             }
+            // parts of many things share a mesh: there each counts by itself
+            let parts = !m.lay.is_empty();
             for p in pieces(m) {
                 let of = |f: fn(&V) -> f32| range(&p.corners, f);
                 let ((x0, x1), (z0, z1)) = (of(|p| p.0), of(|p| p.2));
-                let seen = p.facing.1 > 0.9 && of(|p| p.1).1 >= over;
+                let (low, high) = of(|p| p.1);
+                let flat = p.facing.1 > 0.9 || (parts && p.facing.1 < -0.9);
+                let seen = flat && high >= over && !(parts && low > y + HEADROOM_M);
                 let away = x1 < x.0 - CLEAR_M
                     || x0 > x.1 + CLEAR_M
                     || z1 < z.0 - CLEAR_M
@@ -345,7 +353,7 @@ mod tests {
         assert!(any(&|p| p[1] > 1.51) && any(&|p| p[2] > 0.31) && any(&|p| p[2] < -0.31));
         // what's behind the leaves is darker
         let behind = s.meshes.iter().find(|m| m.kind == SurfaceKind::Hedge);
-        assert!(behind.unwrap().tints.iter().all(|t| *t < 0.8));
+        assert!(behind.unwrap().paint.iter().all(|t| t[0] < 0.8));
     }
 
     #[test]

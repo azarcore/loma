@@ -3,11 +3,15 @@
 //! plant instances and a starting camera. No graphics library here, so it is
 //! tested natively; `loma-3d` draws it.
 
+mod furniture;
 mod ground;
 mod house;
 mod lines;
 mod noise;
+mod openings;
+mod parts;
 mod plants;
+mod structures;
 mod surfaces;
 mod textures;
 
@@ -48,8 +52,13 @@ pub enum SurfaceKind {
     FloorCarpet,
     /// Stone and concrete.
     FloorStone,
-    Furniture,
     Stairs,
+    Fabric,
+    Timber,
+    /// Painted wood, china and the like.
+    Painted,
+    Metal,
+    Glass,
 }
 
 /// Triangles with one normal per vertex (flat shaded), in metres.
@@ -60,8 +69,11 @@ pub struct MeshData {
     pub indices: Vec<u32>,
     pub color: Rgba,
     pub kind: SurfaceKind,
-    /// How light each corner is (1 is as `color`), or empty.
-    pub tints: Vec<f32>,
+    /// What `color` is multiplied by at each corner (linear light), or empty.
+    pub paint: Vec<[f32; 3]>,
+    /// How the texture lies at each corner: where on it (metres), and the
+    /// way it runs with its handedness. Empty: as `on_surface` says.
+    pub lay: Vec<([f32; 2], [f32; 4])>,
 }
 
 /// A plant standing on the ground at its mature size (metres).
@@ -161,7 +173,8 @@ impl MeshBuilder {
             indices: self.indices,
             color,
             kind,
-            tints: Vec::new(),
+            paint: Vec::new(),
+            lay: Vec::new(),
         }
     }
 }
@@ -219,8 +232,12 @@ pub fn natural_color(kind: SurfaceKind) -> Option<Rgba> {
         SurfaceKind::FloorStone => [0.74, 0.73, 0.70],
         SurfaceKind::Wall
         | SurfaceKind::HouseWall
-        | SurfaceKind::Furniture
-        | SurfaceKind::Stairs => return None,
+        | SurfaceKind::Stairs
+        | SurfaceKind::Fabric
+        | SurfaceKind::Timber
+        | SurfaceKind::Painted
+        | SurfaceKind::Metal
+        | SurfaceKind::Glass => return None,
     };
     Some([r, g, b, 1.0])
 }
@@ -278,6 +295,20 @@ pub fn build(doc: &Document) -> Scene {
     build_with(doc, Growth::FULL)
 }
 
+/// Whether the furniture of a design, all in its own shapes, would be more
+/// than `growth` has room for.
+fn too_much_furniture(doc: &Document, growth: Growth) -> bool {
+    let shown = |o: &&Object| doc.layer(o.layer).is_some_and(|l| l.visible);
+    let mut left = growth.furniture_triangles as usize;
+    doc.objects.iter().filter(shown).any(|o| {
+        let made = furniture::furniture(o, 0.0, false);
+        let n: usize = made.iter().map(|m| m.indices.len() / 3).sum();
+        let over = n > left;
+        left = left.saturating_sub(n);
+        over
+    })
+}
+
 /// `build`, with no more leaves on hedges and grass on lawns than `growth`.
 pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     let mut scene = Scene::default();
@@ -285,7 +316,8 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     // How many flat surfaces came before: each sits a hair above the last.
     let mut surfaces_so_far = 0usize;
     // Raised beds (outline and top height), so plants in them stand on the soil.
-    let mut beds: Vec<(&loma_core::geometry::Shape, f64)> = Vec::new();
+    let mut furnishings = vec![];
+    let mut beds: Vec<(loma_core::geometry::Shape, f64)> = Vec::new();
     let mut plants: Vec<&Object> = Vec::new();
     let walls = loma_core::query::house_outlines(doc);
     // where stairs come up through each floor
@@ -295,6 +327,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     let wells_of = |floor: Option<StoreyId>| {
         (wells.iter().find(|(id, _)| Some(*id) == floor)).map_or(&[][..], |(_, w)| w)
     };
+    let plain = too_much_furniture(doc, growth);
     for o in &doc.objects {
         if !doc.layer(o.layer).is_some_and(|l| l.visible) {
             continue;
@@ -332,7 +365,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                     let top = BED_HEIGHT_M + lift;
                     let made = surfaces::add_prism(&mut mb, shape, 0.0, top).map(|_| (kind, color));
                     if made.is_some() {
-                        beds.push((shape, top));
+                        beds.push((shape.clone(), top));
                     }
                     made
                 } else {
@@ -372,14 +405,21 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
             }
             ObjectKind::Structure {
                 footprint, height, ..
-            } => surfaces::add_prism(&mut mb, footprint, 0.0, height.max(1.0) / 1000.0 + lift).map(
-                |_| {
-                    (
-                        SurfaceKind::Structure,
-                        surface_color(o, SurfaceKind::Structure),
-                    )
-                },
-            ),
+            } => {
+                if let Some(made) = structures::structure(o) {
+                    beds.extend(structures::planting(o));
+                    parts::merge(&mut furnishings, made);
+                    continue;
+                }
+                surfaces::add_prism(&mut mb, footprint, 0.0, height.max(1.0) / 1000.0 + lift).map(
+                    |_| {
+                        (
+                            SurfaceKind::Structure,
+                            surface_color(o, SurfaceKind::Structure),
+                        )
+                    },
+                )
+            }
             ObjectKind::Plant { .. } => {
                 plants.push(o); // placed once every bed is known
                 continue;
@@ -390,6 +430,9 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
             ObjectKind::Wall { .. } => {
                 if let Some(joined) = walls.get(&o.id) {
                     house::add_wall(&mut mb, doc, o, joined);
+                    let floors = house::add_doorway_floors(doc, o, joined);
+                    scene.meshes.extend(floors);
+                    parts::merge(&mut furnishings, openings::openings(doc, o));
                 }
                 Some((SurfaceKind::HouseWall, own_color(o, house::WALL_COLOR)))
             }
@@ -401,12 +444,27 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                 let kind = floor_kind(*floor);
                 made.map(|_| (kind, surface_color(o, kind)))
             }
-            ObjectKind::Stairs { .. } => loma_core::query::stairs_of(doc, o)
-                .and_then(|plan| house::add_stairs(&mut mb, &plan, doc.level(o.storey) / 1000.0))
-                .map(|_| (SurfaceKind::Stairs, own_color(o, house::STAIRS_COLOR))),
+            ObjectKind::Stairs { .. } => {
+                let tread = o.style.fill.map_or(furniture::OAK, rgba);
+                let level = doc.level(o.storey) / 1000.0;
+                let plan = loma_core::query::stairs_of(doc, o);
+                let made = plan.map(|p| house::stairs(&p, level, tread));
+                match made {
+                    Some(made) if !made.is_empty() => {
+                        scene.meshes.extend(made);
+                        continue;
+                    }
+                    _ => None,
+                }
+            }
             ObjectKind::Furniture { .. } => {
-                house::add_furniture(&mut mb, &o.kind, doc.level(o.storey) / 1000.0)
-                    .map(|_| (SurfaceKind::Furniture, own_color(o, house::FURNITURE_COLOR)))
+                let level = doc.level(o.storey) / 1000.0;
+                let made = furniture::furniture(o, level, plain);
+                if !made.is_empty() {
+                    parts::merge(&mut furnishings, made);
+                    continue;
+                }
+                None
             }
             // cut into their walls
             ObjectKind::Opening { .. } => continue,
@@ -416,10 +474,11 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
             _ => scene.skipped += 1,
         }
     }
+    scene.meshes.extend(furnishings);
     scene.cover = plants::cover(&scene.meshes, growth);
     for m in &mut scene.meshes {
         if m.kind == SurfaceKind::Hedge {
-            m.tints = vec![plants::BEHIND; m.positions.len()];
+            m.paint = vec![[plants::BEHIND; 3]; m.positions.len()];
         }
     }
     for o in plants {
@@ -849,7 +908,9 @@ mod tests {
             .iter()
             .find(|m| m.kind == SurfaceKind::Structure)
             .unwrap();
-        assert!(shed.positions.iter().any(|p| (p[1] - 2.2).abs() < 1e-4));
+        let roof = s.meshes.iter().find(|m| m.kind == SurfaceKind::Painted);
+        let tops = roof.unwrap().positions.iter().map(|p| p[1]);
+        assert!((tops.fold(0., f32::max) - 2.2).abs() < 1e-4);
         assert!(shed.normals.iter().any(|n| n[0].abs() > 0.99)); // has side walls
     }
 
@@ -1204,7 +1265,7 @@ mod tests {
             let g = &s.meshes[0];
             assert_eq!(g.kind, SurfaceKind::Ground);
             assert!(g.positions.len() < 6_000, "{} corners", g.positions.len());
-            assert_eq!(g.tints.len(), g.positions.len());
+            assert_eq!(g.paint.len(), g.positions.len());
             assert!(g.positions.iter().all(|p| p[1] == -0.01));
             for axis in [0, 2] {
                 let far = [w, 0.0, h][axis] as f32 / 1000.0;
@@ -1217,7 +1278,7 @@ mod tests {
                 .iter()
                 .find(|m| m.kind == SurfaceKind::Plot)
                 .unwrap();
-            assert!(plot.positions[0][1] > -0.01 && plot.tints.is_empty());
+            assert!(plot.positions[0][1] > -0.01 && plot.paint.is_empty());
         }
     }
 
@@ -1260,5 +1321,37 @@ mod tests {
         ]));
         assert!(tree.reach > 2.5);
         assert_eq!(build(&Document::new("g", 0)).reach, 10.0);
+    }
+
+    #[test]
+    fn too_much_furniture_is_plain() {
+        let sofas = |n: usize| {
+            let sofa = loma_editor::catalog::furniture_def("sofa-3").unwrap();
+            let at = |i: usize| Point::new(3000. * (i % 50) as f64, 2000. * (i / 50) as f64);
+            doc_with((0..n).map(|i| sofa.kind_at(at(i))).collect())
+        };
+        let triangles = |d: &loma_core::model::Document, growth| {
+            let s = build_with(d, growth);
+            let all = s.meshes.iter().filter(|m| m.kind != SurfaceKind::Ground);
+            all.map(|m| m.indices.len() / 3).sum::<usize>()
+        };
+        let few = triangles(&sofas(100), Growth::FULL);
+        assert!(few > 100 * 100 && few < 300_000, "{few}");
+        // all alike: 2,000 blocks
+        assert_eq!(triangles(&sofas(2000), Growth::FULL), 2000 * 12);
+        assert_eq!(triangles(&sofas(500), Growth::LIGHT), 500 * 12);
+        // hidden pieces don't count
+        let mut d = sofas(2000);
+        let hidden = loma_core::model::Layer {
+            id: loma_core::model::LayerId::new(),
+            visible: false,
+            ..d.layers[0].clone()
+        };
+        d.objects
+            .iter_mut()
+            .skip(100)
+            .for_each(|o| o.layer = hidden.id);
+        d.layers.push(hidden);
+        assert_eq!(triangles(&d, Growth::FULL), few);
     }
 }

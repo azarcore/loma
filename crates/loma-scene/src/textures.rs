@@ -62,7 +62,11 @@ pub fn pattern(kind: SurfaceKind) -> Option<(Pattern, f32)> {
         SurfaceKind::HouseWall => (Pattern::Plaster, 1.5),
         SurfaceKind::FloorCarpet => (Pattern::Weave, 0.5),
         SurfaceKind::Water => (Pattern::Ripples, 2.0),
-        SurfaceKind::Furniture | SurfaceKind::Hedge => return None,
+        SurfaceKind::Timber => (Pattern::Grain, 1.2),
+        SurfaceKind::Fabric => (Pattern::Weave, 0.4),
+        SurfaceKind::Hedge | SurfaceKind::Painted | SurfaceKind::Metal | SurfaceKind::Glass => {
+            return None;
+        }
     })
 }
 
@@ -440,7 +444,7 @@ fn to_srgb(c: f32) -> f32 {
     }
 }
 
-fn to_linear(c: f32) -> f32 {
+pub(crate) fn to_linear(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
