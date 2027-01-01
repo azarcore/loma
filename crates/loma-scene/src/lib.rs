@@ -406,6 +406,8 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
             ObjectKind::Wall { .. } => {
                 if let Some(joined) = walls.get(&o.id) {
                     house::add_wall(&mut mb, doc, o, joined);
+                    let floors = house::add_doorway_floors(doc, o, joined);
+                    scene.meshes.extend(floors);
                 }
                 Some((SurfaceKind::HouseWall, own_color(o, house::WALL_COLOR)))
             }

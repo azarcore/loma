@@ -1,11 +1,14 @@
 //! The house in 3D: walls with real door and window openings, room floors,
 //! and furniture as simple blocks.
 
+use kurbo::Vec2;
 use loma_core::geometry::{Point, Shape, StairPlan, WallOutline};
 use loma_core::model::{Color, Document, FLOOR_MM, Object, ObjectKind, OpeningKind};
 use loma_core::query::{clamp_at, room_floor};
 
-use crate::{MeshBuilder, surfaces};
+use crate::{
+    MeshBuilder, MeshData, SurfaceKind, floor_kind, natural_color, surface_color, surfaces,
+};
 
 /// Height of room floors above the ground (m); furniture stands on it.
 pub(crate) const FLOOR_M: f64 = 0.02;
@@ -17,36 +20,29 @@ pub(crate) const STAIRS_COLOR: Color = Color(201, 170, 126, 255);
 /// How far a step reaches below the top of the one before it (mm).
 const STEP_DEPTH: f64 = 200.0;
 
-/// A piece of wall: `outline` (mm on the plan) from `y0` to `y1` metres, with
-/// an underside when it hangs over an opening.
-fn wall_piece(b: &mut MeshBuilder, outline: &[Point], y0: f64, y1: f64) {
-    if outline.len() < 3 || y1 - y0 < 1e-9 {
-        return;
-    }
-    let shape = Shape::polyline(outline, true);
-    if surfaces::add_prism(b, &shape, y0, y1).is_some() && y0 > 0.0 {
-        surfaces::add_underside(b, &shape, y0);
-    }
+/// A hole cut in a wall: where along it (mm), and from and to what height
+/// (metres).
+pub(crate) struct Hole<'a> {
+    pub from: f64,
+    pub to: f64,
+    pub low: f64,
+    pub high: f64,
+    pub opening: &'a Object,
 }
 
-/// A house wall with its joins (`joined`, its outline) and its doors and
-/// windows cut out.
-pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joined: &WallOutline) {
+/// The holes a wall's doors and windows make, along the wall and never
+/// overlapping.
+pub(crate) fn holes<'a>(doc: &'a Document, wall: &Object) -> Vec<Hole<'a>> {
     let ObjectKind::Wall {
         start, end, height, ..
     } = &wall.kind
     else {
-        return;
+        return vec![];
     };
     let len = start.distance(*end);
-    // over the floor it stands on, up to the floor above
-    let (foot, top) = doc.reach(wall.storey, height.max(1.0));
-    let (foot, top) = (foot / 1000.0, top / 1000.0);
+    let top = doc.reach(wall.storey, height.max(1.0)).1 / 1000.0;
     let level = doc.level(wall.storey) / 1000.0;
-    // (from, to, hole bottom m, hole top m)
-    let mut holes: Vec<(f64, f64, f64, f64)> = doc
-        .objects
-        .iter()
+    let mut holes: Vec<Hole> = (doc.objects.iter())
         .filter_map(|o| match &o.kind {
             ObjectKind::Opening { on, width, kind } if on.wall == wall.id => {
                 let c = clamp_at(len, on.at, *width)?;
@@ -54,29 +50,233 @@ pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joine
                     OpeningKind::Door { height, .. } => (0.0, *height),
                     OpeningKind::Window { sill, head } => (*sill, *head),
                 };
-                let (lo, hi) = (
-                    (level + lo.max(0.0) / 1000.0).min(top),
-                    (level + hi.max(0.0) / 1000.0).min(top),
-                );
-                (hi > lo).then_some((c - width / 2.0, c + width / 2.0, lo, hi))
+                let up = |mm: f64| (level + mm.max(0.0) / 1000.0).min(top);
+                let (low, high) = (up(lo), up(hi));
+                (high > low).then_some(Hole {
+                    from: c - width / 2.0,
+                    to: c + width / 2.0,
+                    low,
+                    high,
+                    opening: o,
+                })
             }
             _ => None,
         })
         .collect();
-    holes.sort_by(|x, y| x.0.total_cmp(&y.0));
+    holes.sort_by(|x, y| x.from.total_cmp(&y.from));
     let mut from = f64::NEG_INFINITY;
-    for (h0, h1, lo, hi) in holes {
-        let h0 = h0.max(from);
-        if h1 <= h0 {
+    holes.retain_mut(|h| {
+        h.from = h.from.max(from);
+        let left = h.to > h.from;
+        from = from.max(h.to);
+        left
+    });
+    holes
+}
+
+/// Heights closer together than this (metres) are the same.
+const HAIR: f64 = 1e-9;
+/// A wall is cut across at every height where a hole starts or ends, so its
+/// pieces meet corner to corner. Not with more heights than this.
+const MOST_ROWS: usize = 32;
+
+/// A stretch of wall: its outline on the plan, and what is solid of it.
+struct Stretch {
+    outline: Vec<Point>,
+    solid: Vec<(f64, f64)>,
+}
+
+impl Stretch {
+    fn is_solid(&self, y: f64) -> bool {
+        self.solid.iter().any(|(a, b)| *a < y && y < *b)
+    }
+}
+
+/// A house wall with its joins (`joined`, its outline) and its doors and
+/// windows cut out: one skin, with nothing inside it.
+pub(crate) fn add_wall(b: &mut MeshBuilder, doc: &Document, wall: &Object, joined: &WallOutline) {
+    let ObjectKind::Wall { height, .. } = &wall.kind else {
+        return;
+    };
+    // over the floor it stands on, up to the floor above
+    let (foot, top) = doc.reach(wall.storey, height.max(1.0));
+    let (foot, top) = (foot / 1000.0, top / 1000.0);
+    let holes = holes(doc, wall);
+    let mut cuts = vec![f64::NEG_INFINITY];
+    let mut stretches = vec![];
+    let mut stretch = |from: f64, to: f64, solid: Vec<(f64, f64)>| {
+        if to <= from {
+            return;
+        }
+        let outline = joined.slice(from, to);
+        let some = |(a, b): &(f64, f64)| outline.len() > 2 && b - a > HAIR;
+        let solid = solid.into_iter().filter(some).collect();
+        stretches.push(Stretch { outline, solid });
+        cuts.push(to);
+    };
+    let mut from = f64::NEG_INFINITY;
+    for h in &holes {
+        stretch(from, h.from, vec![(foot, top)]);
+        stretch(h.from, h.to, vec![(foot, h.low), (h.high, top)]);
+        from = h.to;
+    }
+    stretch(from, f64::INFINITY, vec![(foot, top)]);
+
+    let in_order = |mut ys: Vec<f64>| {
+        ys.sort_by(f64::total_cmp);
+        ys.dedup_by(|a, b| (*a - *b).abs() <= HAIR);
+        ys
+    };
+    let ends = |s: &Stretch| {
+        s.solid
+            .iter()
+            .flat_map(|(a, b)| [*a, *b])
+            .collect::<Vec<_>>()
+    };
+    let rows = in_order(stretches.iter().flat_map(ends).collect());
+    let few = rows.len() <= MOST_ROWS;
+    let along = {
+        let v = joined.end - joined.start;
+        let way = v / v.hypot().max(1e-9);
+        move |p: Point| (p - joined.start).dot(way)
+    };
+    for (i, s) in stretches.iter().enumerate() {
+        if s.solid.is_empty() {
             continue;
         }
-        wall_piece(b, &joined.slice(from, h0), foot, top);
-        let over = joined.slice(h0, h1);
-        wall_piece(b, &over, foot, lo);
-        wall_piece(b, &over, hi, top);
-        from = h1;
+        let beside = [i.checked_sub(1), Some(i + 1)].map(|k| stretches.get(k?));
+        let own = if few {
+            rows.clone()
+        } else {
+            let near = beside.iter().flatten().flat_map(|n| ends(n));
+            in_order(ends(s).into_iter().chain(near).collect())
+        };
+        let n = s.outline.len();
+        let area: f64 = (0..n)
+            .map(|k| {
+                s.outline[k]
+                    .to_vec2()
+                    .cross(s.outline[(k + 1) % n].to_vec2())
+            })
+            .sum();
+        for k in 0..n {
+            let (p, q) = (s.outline[k], s.outline[(k + 1) % n]);
+            let edge = q - p;
+            if edge.hypot() < 1e-3 {
+                continue;
+            }
+            // where it was cut it has a face only against a hole
+            let cut = (0..2).find(|e| {
+                [p, q]
+                    .iter()
+                    .all(|p| (along(*p) - cuts[i + e]).abs() < 1e-6)
+            });
+            let out = edge / edge.hypot() * area.signum();
+            let out = [out.y, 0.0, -out.x];
+            for y in own.windows(2) {
+                let middle = (y[0] + y[1]) / 2.0;
+                let hidden = cut
+                    .and_then(|e| beside[e])
+                    .is_some_and(|n| n.is_solid(middle));
+                if !s.is_solid(middle) || hidden {
+                    continue;
+                }
+                let at = |p: Point, y: f64| [p.x / 1000.0, y, p.y / 1000.0];
+                b.quad(at(p, y[0]), at(q, y[0]), at(q, y[1]), at(p, y[1]), out);
+            }
+        }
+        let shape = Shape::polyline(&s.outline, true);
+        for (low, high) in &s.solid {
+            let _ = surfaces::add_top(b, &shape, *high);
+            if *low > 0.0 {
+                let _ = surfaces::add_underside(b, &shape, *low);
+            }
+        }
     }
-    wall_piece(b, &joined.slice(from, f64::INFINITY), foot, top);
+}
+
+/// The part of an outline on the left of a wall's middle line, or the right.
+fn half(outline: &[Point], start: Point, side: Vec2) -> Vec<Point> {
+    let mut kept = vec![];
+    for (i, a) in outline.iter().enumerate() {
+        let b = outline[(i + 1) % outline.len()];
+        let (da, db) = ((*a - start).dot(side), (b - start).dot(side));
+        if da >= 0.0 {
+            kept.push(*a);
+        }
+        if (da > 0.0 && db < 0.0) || (da < 0.0 && db > 0.0) {
+            kept.push(a.lerp(b, da / (da - db)));
+        }
+    }
+    kept
+}
+
+/// How far beyond a wall's face its room is looked for (mm).
+const BESIDE: f64 = 20.0;
+
+/// The floor in a wall's doorways: each half as the room on that side, or all
+/// of it as the only room there is, or a stone step.
+pub(crate) fn add_doorway_floors(
+    doc: &Document,
+    wall: &Object,
+    joined: &WallOutline,
+) -> Vec<MeshData> {
+    let ObjectKind::Wall {
+        start,
+        end,
+        thickness,
+        ..
+    } = &wall.kind
+    else {
+        return vec![];
+    };
+    let way = (*end - *start) / start.distance(*end).max(1e-9);
+    let left = Vec2::new(-way.y, way.x);
+    let level = doc.level(wall.storey) / 1000.0;
+    let floor_at = |p: Point| {
+        let rooms = (doc.objects.iter().rev())
+            .filter(|o| o.storey == wall.storey)
+            .filter(|o| doc.layer(o.layer).is_some_and(|l| l.visible));
+        rooms.into_iter().find_map(|o| match &o.kind {
+            ObjectKind::Room {
+                shape,
+                holes,
+                floor,
+                ..
+            } if shape.contains(p) && !holes.iter().any(|h| h.contains(p)) => {
+                let kind = floor_kind(*floor);
+                Some((kind, surface_color(o, kind)))
+            }
+            _ => None,
+        })
+    };
+    let mut made = vec![];
+    for h in holes(doc, wall) {
+        let ObjectKind::Opening {
+            kind: OpeningKind::Door { .. },
+            ..
+        } = h.opening.kind
+        else {
+            continue;
+        };
+        let middle = *start + way * ((h.from + h.to) / 2.0);
+        let out = left * (thickness / 2.0 + BESIDE);
+        let beside = [floor_at(middle + out), floor_at(middle - out)];
+        let step = natural_color(SurfaceKind::FloorStone).unwrap_or([0.7, 0.7, 0.7, 1.0]);
+        let other = beside[0]
+            .or(beside[1])
+            .unwrap_or((SurfaceKind::FloorStone, step));
+        let outline = joined.slice(h.from, h.to);
+        for (side, floor) in [left, -left].into_iter().zip(beside) {
+            let (kind, color) = floor.unwrap_or(other);
+            let mut b = MeshBuilder::default();
+            let shape = Shape::polyline(&half(&outline, *start, side), true);
+            if surfaces::add_prism(&mut b, &shape, level, level + FLOOR_M).is_some() {
+                made.push(b.finish(kind, color));
+            }
+        }
+    }
+    made
 }
 
 /// A room's floor without its holes and `wells`, where stairs come up through
@@ -611,16 +811,20 @@ mod tests {
         let got = meshes_of(include_str!(
             "../../loma-core/tests/fixtures/house_v5.loma.json"
         ));
-        use SurfaceKind::{Floor, FloorTile, HouseWall};
+        use SurfaceKind::{Floor, FloorStone, FloorTile, HouseWall};
         let want = [
             (HouseWall, 30, 252.13),
             (HouseWall, 30, 454.01),
             (HouseWall, 30, 502.47),
             (HouseWall, 30, 309.39),
-            (HouseWall, 96, 1023.6),
+            (FloorTile, 30, 194.97), // the doorway
+            (Floor, 30, 196.47),
+            (HouseWall, 120, 1318.8),
             (FloorTile, 6, 74.04),
             (Floor, 6, 89.06),
-            (HouseWall, 144, 1482.45),
+            (FloorStone, 30, 265.47),
+            (FloorStone, 30, 251.97),
+            (HouseWall, 192, 2084.47),
             (HouseWall, 36, 681.67),
             (HouseWall, 36, 752.4),
             (HouseWall, 36, 507.09),
@@ -633,14 +837,16 @@ mod tests {
         let got = meshes_of(include_str!(
             "../../loma-core/tests/fixtures/house_v4.loma.json"
         ));
-        // as before there were floors
+        // as on one floor
         use SurfaceKind::{Floor, FloorTile, HouseWall};
         let want = [
             (HouseWall, 30, 252.13),
             (HouseWall, 30, 454.01),
             (HouseWall, 30, 502.47),
             (HouseWall, 30, 309.39),
-            (HouseWall, 96, 1023.6),
+            (FloorTile, 30, 194.97), // the doorway
+            (Floor, 30, 196.47),
+            (HouseWall, 120, 1318.8),
             (FloorTile, 6, 74.04),
             (Floor, 6, 89.06),
         ];
@@ -868,5 +1074,202 @@ mod tests {
             assert_eq!(cut.len(), 1);
             assert_eq!(whole, cut, "{ground_ceiling:?}");
         }
+    }
+
+    /// The corners of each triangle, as whole tenths of a millimetre.
+    fn corners(m: &MeshData) -> Vec<[[i64; 3]; 3]> {
+        let at = |i: u32| m.positions[i as usize].map(|v| (f64::from(v) * 1e4).round() as i64);
+        m.indices
+            .chunks(3)
+            .map(|t| [at(t[0]), at(t[1]), at(t[2])])
+            .collect()
+    }
+
+    fn door(width: f64, at: f64, wall: ObjectId) -> ObjectKind {
+        ObjectKind::Opening {
+            on: loma_core::model::WallAnchor { wall, at },
+            width,
+            kind: OpeningKind::Door {
+                style: DoorStyle::Single,
+                height: 2100.,
+                flip_hinge: false,
+                flip_side: false,
+            },
+        }
+    }
+
+    fn window(at: f64, sill: f64, head: f64, wall: ObjectId) -> ObjectKind {
+        ObjectKind::Opening {
+            on: loma_core::model::WallAnchor { wall, at },
+            width: 600.,
+            kind: OpeningKind::Window { sill, head },
+        }
+    }
+
+    #[test]
+    fn a_wall_is_one_skin() {
+        let mut d = Document::new("g", 0);
+        let w = add(&mut d, piece((0., 0.), (6000., 0.), 200.));
+        add(&mut d, door(800., 1000., w));
+        add(&mut d, window(2500., 900., 2100., w));
+        add(&mut d, window(4000., 1200., 2500., w)); // up to the top
+        let m = walls(&d);
+        let all = corners(&m);
+        for (i, t) in all.iter().enumerate() {
+            let mut a = *t;
+            a.sort_unstable();
+            for u in &all[..i] {
+                let mut b = *u;
+                b.sort_unstable();
+                assert_ne!(a, b, "twice the same triangle");
+            }
+        }
+        // across the wall: its ends, and the sides of the three holes
+        let across = area_facing(&m, [1., 0., 0.]);
+        let want = 2. * 0.2 * (2.5 + 2.1 + 1.2 + 1.3);
+        assert!((across - want).abs() < 0.01, "{across} {want}");
+        // no corner lies halfway along another triangle's edge: that leaves
+        // pinholes where light comes through
+        let points: std::collections::BTreeSet<_> = all.iter().flatten().collect();
+        for t in &all {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                let ab = [0, 1, 2].map(|i| (b[i] - a[i]) as f64);
+                let len2: f64 = ab.iter().map(|v| v * v).sum();
+                for p in &points {
+                    let ap = [0, 1, 2].map(|i| (p[i] - a[i]) as f64);
+                    let along = (0..3).map(|i| ap[i] * ab[i]).sum::<f64>() / len2;
+                    let off: f64 = (0..3).map(|i| (ap[i] - along * ab[i]).powi(2)).sum();
+                    assert!(
+                        off.sqrt() > 2.0
+                            || along * len2.sqrt() < 2.0
+                            || (1. - along) * len2.sqrt() < 2.0,
+                        "{p:?} on {a:?} to {b:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_hundred_windows_are_quick() {
+        let mut d = Document::new("g", 0);
+        let w = add(&mut d, piece((0., 0.), (100_000., 0.), 200.));
+        let plain = area_facing(&walls(&d), SIDE);
+        for i in 0..100 {
+            let i = f64::from(i);
+            add(
+                &mut d,
+                window(500. + 1000. * i, 500. + i, 1500. + 2. * i, w),
+            );
+        }
+        let t = std::time::Instant::now();
+        let m = walls(&d);
+        assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+        let holes: f64 = (0..100).map(|i| 0.6 * (1.0 + 0.001 * f64::from(i))).sum();
+        assert!(near(area_facing(&m, SIDE), plain - 2. * holes));
+    }
+
+    fn room(x0: f64, y0: f64, x1: f64, y1: f64, floor: FloorFinish) -> ObjectKind {
+        ObjectKind::Room {
+            shape: Shape::rect(Point::new(x0, y0), x1 - x0, y1 - y0),
+            holes: vec![],
+            floor,
+            height: 2500.,
+            seed: None,
+        }
+    }
+
+    /// A wall along x with a door in it, 3 to 3.8 m, and these rooms.
+    fn doorway(rooms: Vec<ObjectKind>) -> Document {
+        let mut d = Document::new("g", 0);
+        let w = add(&mut d, piece((0., 0.), (6000., 0.), 200.));
+        add(&mut d, door(800., 3400., w));
+        rooms.into_iter().for_each(|r| {
+            add(&mut d, r);
+        });
+        d
+    }
+
+    /// Floor (m²) of a kind inside the wall, and how high it is.
+    fn in_wall(d: &Document, kind: SurfaceKind) -> (f64, f32) {
+        let mut out = (0.0, 0.0);
+        for mut m in of(d, kind) {
+            let inside = |i: u32| m.positions[i as usize][2].abs() < 0.1001;
+            let (ups, inside): (Vec<_>, Vec<_>) = (
+                m.normals.iter().map(|n| n[1] > 0.9).collect(),
+                (0..m.positions.len() as u32).map(inside).collect(),
+            );
+            let keep = |t: &&[u32]| t.iter().all(|i| ups[*i as usize] && inside[*i as usize]);
+            m.indices = m
+                .indices
+                .chunks(3)
+                .filter(keep)
+                .flatten()
+                .copied()
+                .collect();
+            if let Some(i) = m.indices.first() {
+                out.1 = m.positions[*i as usize][1];
+            }
+            out.0 += area_facing(&m, [0., 1., 0.]);
+        }
+        out
+    }
+
+    #[test]
+    fn a_doorway_has_the_rooms_floor() {
+        use FloorFinish::{Tile, Wood};
+        let d = doorway(vec![
+            room(0., 100., 6000., 3000., Tile),
+            room(0., -3000., 6000., -100., Wood),
+        ]);
+        for kind in [SurfaceKind::FloorTile, SurfaceKind::Floor] {
+            let (area, top) = in_wall(&d, kind);
+            assert!(near(area, 0.8 * 0.1), "{kind:?} {area}");
+            assert!((top - crate::house::FLOOR_M as f32).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn an_outside_door_has_the_inside_floor() {
+        let d = doorway(vec![room(0., 100., 6000., 3000., FloorFinish::Tile)]);
+        assert!(near(in_wall(&d, SurfaceKind::FloorTile).0, 0.8 * 0.2));
+        assert_eq!(in_wall(&d, SurfaceKind::FloorStone).0, 0.0);
+    }
+
+    #[test]
+    fn a_door_without_rooms_has_a_step() {
+        assert!(near(
+            in_wall(&doorway(vec![]), SurfaceKind::FloorStone).0,
+            0.8 * 0.2
+        ));
+    }
+
+    #[test]
+    fn a_doorway_upstairs_is_upstairs() {
+        let mut d = stacked(vec![], vec![piece((0., 0.), (6000., 0.), 200.)]);
+        let (w, storey) = (d.objects[0].id, d.objects[0].storey);
+        for k in [
+            door(800., 3400., w),
+            room(0., 100., 6000., 3000., FloorFinish::Tile),
+        ] {
+            add(&mut d, k);
+            d.objects.last_mut().unwrap().storey = storey;
+        }
+        let level = d.level(storey) / 1000.;
+        let (area, top) = in_wall(&d, SurfaceKind::FloorTile);
+        assert!(near(area, 0.16));
+        assert!((f64::from(top) - level - crate::house::FLOOR_M).abs() < 1e-4);
+        // a room on another floor doesn't count
+        d.objects.last_mut().unwrap().storey = None;
+        assert_eq!(in_wall(&d, SurfaceKind::FloorTile).0, 0.0);
+    }
+
+    #[test]
+    fn a_window_down_to_the_floor_is_no_doorway() {
+        let mut d = Document::new("g", 0);
+        let w = add(&mut d, piece((0., 0.), (6000., 0.), 200.));
+        add(&mut d, window(3000., 0., 2100., w));
+        assert_eq!(in_wall(&d, SurfaceKind::FloorStone).0, 0.0);
     }
 }
