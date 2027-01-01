@@ -351,7 +351,8 @@ fn format_angle(radians: f64) -> String {
 }
 
 pub(crate) fn format_degrees(degrees: f64) -> String {
-    let text = format!("{degrees:.1}");
+    // (adding 0 makes -0 into 0)
+    let text = format!("{:.1}", (degrees * 10.0).round() / 10.0 + 0.0);
     format!("{}°", text.strip_suffix(".0").unwrap_or(&text))
 }
 
@@ -863,6 +864,18 @@ mod tests {
             apply_edge_length(&o, 0, "0", UnitSystem::Metric),
             Err(FieldError::MustBePositive)
         );
+    }
+
+    #[test]
+    fn no_angle_is_minus_nothing() {
+        for (degrees, text) in [
+            (-0.0, "0°"),
+            (-0.04, "0°"),
+            (-30.0, "-30°"),
+            (12.54, "12.5°"),
+        ] {
+            assert_eq!(format_degrees(degrees), text);
+        }
     }
 
     #[test]

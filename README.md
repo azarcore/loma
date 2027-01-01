@@ -147,6 +147,8 @@ It downloads only when you open it, so the app itself stays quick to load.
 
 <img src="docs/screenshots/3d-house.png" alt="A furnished house in the 3D view from above: living room, kitchen, hall, bedroom, bathroom and study, with glass in the windows and the doors open" />
 
+<img src="docs/screenshots/3d-roof.png" alt="The same house in the 3D view with a tiled gable roof on it" />
+
 ### From plan to shopping list
 
 <table>
