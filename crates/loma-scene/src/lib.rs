@@ -3,6 +3,7 @@
 //! plant instances and a starting camera. No graphics library here, so it is
 //! tested natively; `loma-3d` draws it.
 
+mod furniture;
 mod ground;
 mod house;
 mod lines;
@@ -49,7 +50,6 @@ pub enum SurfaceKind {
     FloorCarpet,
     /// Stone and concrete.
     FloorStone,
-    Furniture,
     Stairs,
     Fabric,
     Timber,
@@ -230,7 +230,6 @@ pub fn natural_color(kind: SurfaceKind) -> Option<Rgba> {
         SurfaceKind::FloorStone => [0.74, 0.73, 0.70],
         SurfaceKind::Wall
         | SurfaceKind::HouseWall
-        | SurfaceKind::Furniture
         | SurfaceKind::Stairs
         | SurfaceKind::Fabric
         | SurfaceKind::Timber
@@ -301,6 +300,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     // How many flat surfaces came before: each sits a hair above the last.
     let mut surfaces_so_far = 0usize;
     // Raised beds (outline and top height), so plants in them stand on the soil.
+    let mut furnishings = vec![];
     let mut beds: Vec<(&loma_core::geometry::Shape, f64)> = Vec::new();
     let mut plants: Vec<&Object> = Vec::new();
     let walls = loma_core::query::house_outlines(doc);
@@ -423,8 +423,13 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                 .and_then(|plan| house::add_stairs(&mut mb, &plan, doc.level(o.storey) / 1000.0))
                 .map(|_| (SurfaceKind::Stairs, own_color(o, house::STAIRS_COLOR))),
             ObjectKind::Furniture { .. } => {
-                house::add_furniture(&mut mb, &o.kind, doc.level(o.storey) / 1000.0)
-                    .map(|_| (SurfaceKind::Furniture, own_color(o, house::FURNITURE_COLOR)))
+                let level = doc.level(o.storey) / 1000.0;
+                let made = furniture::furniture(o, level, false);
+                if !made.is_empty() {
+                    parts::merge(&mut furnishings, made);
+                    continue;
+                }
+                None
             }
             // cut into their walls
             ObjectKind::Opening { .. } => continue,
@@ -434,6 +439,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
             _ => scene.skipped += 1,
         }
     }
+    scene.meshes.extend(furnishings);
     scene.cover = plants::cover(&scene.meshes, growth);
     for m in &mut scene.meshes {
         if m.kind == SurfaceKind::Hedge {

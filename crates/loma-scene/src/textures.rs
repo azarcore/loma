@@ -64,11 +64,9 @@ pub fn pattern(kind: SurfaceKind) -> Option<(Pattern, f32)> {
         SurfaceKind::Water => (Pattern::Ripples, 2.0),
         SurfaceKind::Timber => (Pattern::Grain, 1.2),
         SurfaceKind::Fabric => (Pattern::Weave, 0.4),
-        SurfaceKind::Furniture
-        | SurfaceKind::Hedge
-        | SurfaceKind::Painted
-        | SurfaceKind::Metal
-        | SurfaceKind::Glass => return None,
+        SurfaceKind::Hedge | SurfaceKind::Painted | SurfaceKind::Metal | SurfaceKind::Glass => {
+            return None;
+        }
     })
 }
 

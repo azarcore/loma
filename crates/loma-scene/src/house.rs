@@ -324,42 +324,6 @@ pub(crate) fn add_stairs(b: &mut MeshBuilder, plan: &StairPlan, level: f64) -> O
     Some(())
 }
 
-/// A piece of furniture as a block on its (turned) footprint, standing at
-/// `level` metres.
-pub(crate) fn add_furniture(b: &mut MeshBuilder, kind: &ObjectKind, level: f64) -> Option<()> {
-    let ObjectKind::Furniture {
-        height,
-        catalog_id,
-        center,
-        width,
-        depth,
-        rotation,
-    } = kind
-    else {
-        return None;
-    };
-    let round = loma_editor::catalog::furniture_def(catalog_id)
-        .is_some_and(|f| f.symbol == loma_editor::catalog::FurnitureSymbol::RoundTable);
-    let outline: Vec<Point> = if round {
-        let (sn, c) = rotation.to_radians().sin_cos();
-        (0..24)
-            .map(|i| {
-                let t = std::f64::consts::TAU * i as f64 / 24.0;
-                let (x, y) = (width / 2.0 * t.cos(), depth / 2.0 * t.sin());
-                Point::new(center.x + x * c - y * sn, center.y + x * sn + y * c)
-            })
-            .collect()
-    } else {
-        kind.furniture_corners()?.to_vec()
-    };
-    surfaces::add_prism(
-        b,
-        &Shape::polyline(&outline, true),
-        level + FLOOR_M,
-        level + FLOOR_M + height.max(1.0) / 1000.0,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::WALL_COLOR;
@@ -517,13 +481,9 @@ mod tests {
             },
         );
         let s = build(&d);
-        let m = s
-            .meshes
-            .iter()
-            .find(|m| m.kind == SurfaceKind::Furniture)
-            .expect("furniture");
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-        for p in &m.positions {
+        let parts = (s.meshes.iter()).filter(|m| m.kind != SurfaceKind::Ground);
+        for p in parts.flat_map(|m| &m.positions) {
             for i in 0..3 {
                 lo[i] = lo[i].min(p[i]);
                 hi[i] = hi[i].max(p[i]);
@@ -698,7 +658,7 @@ mod tests {
         let walls = of(&d, SurfaceKind::HouseWall);
         assert!(same_span(span(&walls[0]), (0., 2.5)));
         assert!(same_span(span(&walls[1]), (2.5, 5.3)));
-        assert!((span(&of(&d, SurfaceKind::Furniture)[0]).0 - 2.82).abs() < 1e-4);
+        assert!((span(&of(&d, SurfaceKind::Timber)[0]).0 - 2.82).abs() < 1e-4);
         // a window's sill is measured from its own floor
         let (w, storey) = (d.objects[1].id, d.objects[1].storey);
         let kind = OpeningKind::Window {

@@ -22,11 +22,11 @@ const GLASS: Rgba = [0.75, 0.84, 0.87, 0.24];
 const THINNEST: f64 = 1e-4;
 const SIDES: usize = 24;
 
-fn minus(a: V, b: V) -> V {
+pub(crate) fn minus(a: V, b: V) -> V {
     [0, 1, 2].map(|i| a[i] - b[i])
 }
 
-fn cross(a: V, b: V) -> V {
+pub(crate) fn cross(a: V, b: V) -> V {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
@@ -34,7 +34,7 @@ fn cross(a: V, b: V) -> V {
     ]
 }
 
-fn dot(a: V, b: V) -> f64 {
+pub(crate) fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
