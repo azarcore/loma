@@ -108,7 +108,7 @@ faded, and the house stays in Garden the same way, so they always line up and sh
   T-junctions, on the plan and in 3D. Each straight piece is a wall of its own with its own length and thickness: drag a
   wall or a corner and the walls it meets follow, or double-click a wall to pick every wall joined to it.
 - **Doors and windows** that sit in a wall and slide along it: single, double or sliding doors with their swing shown,
-  windows with sill and head heights. In 3D they're real openings.
+  windows with sill and head heights. In 3D you look through the glass, and doors stand open the way you drew them.
 - **Rooms made from walls:** close a loop of walls and the room is there, filled to the inside faces with its name and
   floor area. Add an inner wall and it becomes two; take the wall away and they are one again. Move a wall and its rooms
   and the inner walls that end on it follow. Pick a floor finish for each, or click inside the walls to fill an empty one.
@@ -119,7 +119,8 @@ faded, and the house stays in Garden the same way, so they always line up and sh
   Loma works out how many steps it takes to reach the next floor, says when they are steep, and leaves an opening for
   them in the floor above: on the plan, in the floor areas and in 3D.
 - **Furniture at real sizes** — beds, sofas, tables, chairs, wardrobes, kitchen units, bath, shower and more — each with
-  a plan symbol you can recognise, to place, resize and rotate.
+  a plan symbol you can recognise, to place, resize and rotate. In 3D a sofa has its cushions, a bed its pillows and a
+  kitchen its worktop, at the size and in the colour you gave them.
 - The **garden list** gains a house section: rooms with their floor and area, flooring by finish, wall lengths, doors,
   windows, stairs and furniture.
 
@@ -137,8 +138,11 @@ faded, and the house stays in Garden the same way, so they always line up and sh
 
 Five ready-made gardens to adapt, or a blank plot. The **3D view** shows them the way they'll look: plants at their
 full-grown size with real leaves, flowers and fruit in the colours of your plan, light falling through the trees, grass,
-gravel, stone and wood underfoot, and a sky that follows the time of day. Orbit, pan and zoom with mouse or touch. It
-downloads only when you open it, so the app itself stays quick to load.
+gravel, stone and wood underfoot, and a sky that follows the time of day. Sheds, greenhouses, pergolas and raised beds
+stand among them, and the house shows its windows, doors, stairs and furniture. Orbit, pan and zoom with mouse or touch.
+It downloads only when you open it, so the app itself stays quick to load.
+
+<img src="docs/screenshots/3d-house.png" alt="A furnished house in the 3D view from above: living room, kitchen, hall, bedroom, bathroom and study, with glass in the windows and the doors open" />
 
 ### From plan to shopping list
 
