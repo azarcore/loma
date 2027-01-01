@@ -123,11 +123,14 @@ impl Piece {
     fn chair(&mut self, cover: Rgba) {
         let (h, x, z) = (self.h, self.x, self.z);
         let leg = (0.1 * self.small()).min(0.04);
-        self.legs(Timber, OAK, 0.47 * h, leg, 0.0);
-        self.block(Fabric, cover, [-x, x], [0.47 * h, 0.55 * h], [-z, z], 0.02);
+        self.legs(Timber, OAK, 0.5 * h, leg, 0.0);
+        // a little in from the wood at its corners
+        let (sx, sz) = (0.98 * x, 0.98 * z);
+        let high = [0.47 * h, 0.55 * h];
+        self.block(Fabric, cover, [-sx, sx], high, [-sz, sz], 0.02);
         for s in [-1.0, 1.0] {
             let post = [s * x, s * (x - leg)];
-            self.block(Timber, OAK, post, [0.55 * h, h], [-z, leg - z], 0.006);
+            self.block(Timber, OAK, post, [0.48 * h, h], [-z, leg - z], 0.006);
         }
         let between = [leg * 0.5 - x, x - leg * 0.5];
         let boards = [0.15 * leg - z, 0.85 * leg - z];
