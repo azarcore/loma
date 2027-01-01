@@ -221,17 +221,22 @@ fn show_up_to(view: View3d, state: RwSignal<EditorState>, top: Option<Option<Sto
     }
 }
 
-/// How far up to show the house, when it has more than one floor.
+/// How far up to show the house, when it has more than one floor or a roof.
 #[component]
 fn FloorPicker() -> impl IntoView {
     let view = expect_context::<View3d>();
     let state = expect_context::<RwSignal<EditorState>>();
-    // the whole house, then each floor below the top one, highest first
+    // the whole house, then each floor below the top one (and that too, when
+    // it has a roof to look under), highest first
     let choices = Memo::new(move |_| {
         state.with(|s| {
             let doc = s.doc();
-            let below_top = doc.storeys.iter().rev().skip(1).map(|f| Some(f.id));
-            let floors = below_top.chain((!doc.storeys.is_empty()).then_some(None));
+            let all = doc.storeys.iter().rev().map(|f| Some(f.id)).chain([None]);
+            let top = doc.storeys.last().map(|f| f.id);
+            let roofed = loma_core::query::shown_roofs(doc)
+                .iter()
+                .any(|r| r.floor == top);
+            let floors = all.skip(usize::from(!roofed));
             let choices: Vec<_> = floors.map(|f| (Some(f), floor_name(doc, f))).collect();
             choices
         })

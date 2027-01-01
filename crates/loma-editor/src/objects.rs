@@ -1,7 +1,7 @@
 //! Small helpers over object kinds used by tools.
 
 use kurbo::{Rect, Vec2};
-use loma_core::geometry::{Point, Shape};
+use loma_core::geometry::{Point, Shape, roof_corners, roof_edge};
 use loma_core::model::{Document, Object, ObjectKind};
 use loma_core::query::{dimension_line, opening_span, stairs_of};
 
@@ -32,6 +32,9 @@ pub fn translate_kind(kind: &ObjectKind, d: Vec2) -> ObjectKind {
         | ObjectKind::Sensor { position, .. }
         | ObjectKind::Label { position, .. }
         | ObjectKind::Furniture {
+            center: position, ..
+        }
+        | ObjectKind::Roof {
             center: position, ..
         }
         | ObjectKind::Stairs { foot: position, .. } => *position += d,
@@ -81,6 +84,10 @@ pub fn object_bounds(kind: &ObjectKind) -> Rect {
         ObjectKind::Furniture { .. } => corners_rect(kind),
         // an opening's bounds need its wall: see `opening_bounds`
         ObjectKind::Opening { .. } => Rect::ZERO,
+        // what of it runs on into another piece isn't part of it
+        ObjectKind::Roof { .. } => roof_edge(kind)
+            .and_then(|c| points_rect(&c))
+            .unwrap_or(Rect::ZERO),
         // how long stairs are depends on their floor: see `object_bounds_in`
         ObjectKind::Stairs { foot, .. } => Rect::from_points(*foot, *foot),
     }
@@ -144,6 +151,7 @@ pub fn object_vertices(doc: &Document, object: &Object) -> Vec<Point> {
         ObjectKind::Stairs { .. } => stairs_of(doc, object)
             .map(|s| s.outline)
             .unwrap_or_default(),
+        ObjectKind::Roof { .. } => roof_corners(kind).map(Vec::from).unwrap_or_default(),
         ObjectKind::Opening { .. } => Vec::new(),
     }
 }

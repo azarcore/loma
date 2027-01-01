@@ -120,7 +120,7 @@ impl EditorState {
         self.show_floor(floor);
     }
 
-    fn show_floor(&mut self, floor: Option<StoreyId>) {
+    pub(crate) fn show_floor(&mut self, floor: Option<StoreyId>) {
         self.floor = floor;
         self.selection.clear();
         self.notice = None;
@@ -205,12 +205,23 @@ impl EditorState {
                 .unwrap_or(items.len());
             items.splice(at..at, stairs);
         }
+        if self.part() == Part::House {
+            let roofs = loma_core::query::shown_roofs(self.doc());
+            let here = roofs.iter().filter(|r| r.floor == self.floor());
+            items.extend(here.flat_map(|r| crate::roof_drawing::items(r, selection)));
+        }
         items
     }
 
     /// The view, and the walls of the floor below to line up with.
     pub(crate) fn snap_view(&self) -> Cow<'_, Document> {
-        let view = self.view();
+        let mut view = self.view();
+        let roof = |o: &Object| matches!(o.kind, ObjectKind::Roof { .. });
+        if view.objects.iter().any(roof) {
+            // the walls under it are what to line up with: its own corners
+            // lie at their outer faces, and aren't drawn
+            view.to_mut().objects.retain(|o| !roof(o));
+        }
         let Some(floor) = self.floor() else {
             return view;
         };
@@ -322,7 +333,9 @@ impl EditorState {
                     index: top + i,
                 }
             });
-        let mut commands: Vec<Command> = too_tall.chain(walls).collect();
+        // the roof goes up with the walls it stood on
+        let roofs = crate::roofs::moved_to(doc, below, Some(id));
+        let mut commands: Vec<Command> = too_tall.chain(walls).chain(roofs).collect();
         commands.insert(0, floors.command());
         let empty = outer.is_empty();
         if !self.execute(Command::Batch { commands }, now_ms) {
@@ -346,9 +359,17 @@ impl EditorState {
             floors.ground = None;
         }
         let below = floor_below(self.doc(), id);
+        // the top floor's roof comes down onto the one below
+        let top = at == floors.above.len();
+        let roofs = match top {
+            true => crate::roofs::moved_to(self.doc(), Some(id), below),
+            false => Vec::new(),
+        };
         let commands = (self.doc().objects.iter())
             .filter(|o| o.storey == Some(id))
+            .filter(|o| !(top && matches!(o.kind, ObjectKind::Roof { .. })))
             .map(|o| Command::Delete { id: o.id })
+            .chain(roofs)
             .chain([floors.command()])
             .collect();
         let shown = self.floor;

@@ -69,9 +69,10 @@ fn roughness(p: Pattern) -> f32 {
     match p {
         Pattern::Ripples => 0.06,
         Pattern::Tiles => 0.35,
+        Pattern::Seams => 0.45,
         Pattern::Boards | Pattern::Grain => 0.5,
-        Pattern::Slabs => 0.75,
-        Pattern::Cladding | Pattern::Blocks => 0.85,
+        Pattern::Slabs | Pattern::Slates => 0.75,
+        Pattern::Cladding | Pattern::Blocks | Pattern::RoofTiles => 0.85,
         _ => 1.0,
     }
 }

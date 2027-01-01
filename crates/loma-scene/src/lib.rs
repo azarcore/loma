@@ -11,6 +11,7 @@ mod noise;
 mod openings;
 mod parts;
 mod plants;
+mod roofs;
 mod structures;
 mod surfaces;
 mod textures;
@@ -59,6 +60,10 @@ pub enum SurfaceKind {
     Painted,
     Metal,
     Glass,
+    RoofTiles,
+    Slate,
+    RoofMetal,
+    Felt,
 }
 
 /// Triangles with one normal per vertex (flat shaded), in metres.
@@ -230,6 +235,10 @@ pub fn natural_color(kind: SurfaceKind) -> Option<Rgba> {
         SurfaceKind::FloorTile => [0.76, 0.77, 0.76],
         SurfaceKind::FloorCarpet => [0.72, 0.69, 0.68],
         SurfaceKind::FloorStone => [0.74, 0.73, 0.70],
+        SurfaceKind::RoofTiles => [0.47, 0.29, 0.23],
+        SurfaceKind::Slate => [0.26, 0.29, 0.33],
+        SurfaceKind::RoofMetal => [0.47, 0.50, 0.51],
+        SurfaceKind::Felt => [0.25, 0.25, 0.26],
         SurfaceKind::Wall
         | SurfaceKind::HouseWall
         | SurfaceKind::Stairs
@@ -466,8 +475,8 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
                 }
                 None
             }
-            // cut into their walls
-            ObjectKind::Opening { .. } => continue,
+            // cut into their walls; put on together when all else stands
+            ObjectKind::Opening { .. } | ObjectKind::Roof { .. } => continue,
         };
         match built {
             Some((kind, color)) if !mb.is_empty() => scene.meshes.push(mb.finish(kind, color)),
@@ -475,6 +484,8 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
         }
     }
     scene.meshes.extend(furnishings);
+    let roofs = loma_core::query::shown_roofs(doc);
+    scene.meshes.extend(roofs::roofs(doc, &roofs));
     scene.cover = plants::cover(&scene.meshes, growth);
     for m in &mut scene.meshes {
         if m.kind == SurfaceKind::Hedge {
@@ -527,13 +538,14 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     scene.meshes.insert(0, ground::mesh(land));
     let top = doc.storeys.last().map(|s| Some(s.id));
     let tall = top.map_or(0.0, |top| doc.level(top) + doc.ceiling(top));
+    let tall = roofs.iter().map(|r| r.top).fold(tall, f64::max);
     scene.camera = Some(camera(bounds, tall));
     scene
 }
 
 /// Looking at the middle of the design from the bottom of the plan, far enough
 /// back to see all of it. `tall` is the height (mm) of a house with floors
-/// above the ground, else 0.
+/// above the ground or a roof, else 0.
 fn camera(bounds: Option<Rect>, tall: f64) -> CameraStart {
     let framed = bounds.filter(|b| [b.x0, b.y0, b.x1, b.y1].iter().all(|v| v.is_finite()));
     let (target, radius) = match framed {

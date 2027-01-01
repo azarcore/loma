@@ -8,6 +8,7 @@
 
 use kurbo::{Point, Rect, Vec2};
 use loma_core::date::Date;
+use loma_core::geometry::RoofPlan;
 use loma_core::model::{Document, GeoPoint, LinearKind, ObjectKind, PlantCategory, PlantSymbol};
 use loma_core::sun::sun_position;
 
@@ -30,6 +31,13 @@ pub enum Caster {
         bottom: f64,
         top: f64,
         cone: bool,
+    },
+    /// Anything convex: where `a·x + b·y + c·up ≤ d` for every plane.
+    Solid {
+        planes: Vec<[f64; 4]>,
+        /// Round it on the plan, and how high it reaches.
+        outline: Vec<Point>,
+        top: f64,
     },
 }
 
@@ -72,9 +80,32 @@ fn segment_box(a: Point, b: Point, thickness: f64) -> Option<Vec<Point>> {
     Some(vec![a + n, b + n, b - n, a - n])
 }
 
+/// A piece of roof, from the height of its lowest eaves up to its slopes.
+fn solid(roof: &RoofPlan) -> Caster {
+    let eaves = || roof.eaves.iter();
+    let low = eaves()
+        .filter_map(|p| roof.up_at(*p))
+        .fold(roof.top, f64::min);
+    let mut planes = vec![[0., 0., -1., -low]];
+    for f in &roof.faces {
+        // up ≤ at(p)
+        let (r, d) = (f.plane.rise, f.plane.at(Point::ZERO));
+        planes.push([-r.x, -r.y, 1., d]);
+    }
+    for (a, b) in eaves().zip(eaves().cycle().skip(1)) {
+        let out = Vec2::new(b.y - a.y, a.x - b.x);
+        planes.push([out.x, out.y, 0., out.dot(a.to_vec2())]);
+    }
+    Caster::Solid {
+        planes,
+        outline: roof.eaves.clone(),
+        top: roof.top,
+    }
+}
+
 /// Everything in the design that can cast a shadow, shaped as in 3D.
 pub fn casters(doc: &Document) -> Vec<Caster> {
-    let mut out = Vec::new();
+    let mut out: Vec<Caster> = loma_core::query::roofs(doc).iter().map(solid).collect();
     let walls = loma_core::query::house_outlines(doc);
     for o in &doc.objects {
         match &o.kind {
@@ -90,7 +121,7 @@ pub fn casters(doc: &Document) -> Vec<Caster> {
                     });
                 }
             }
-            // until roofs exist, a room is covered: a solid block at its height
+            // a room is covered, roof or not: a solid block at its height
             ObjectKind::Room { shape, height, .. } => {
                 let pts = shape.flatten(10.0);
                 if pts.len() >= 3 {
@@ -266,6 +297,26 @@ pub fn in_shadow(c: &Caster, p: Point, sun: SunDir) -> bool {
                 quadratic_min(qa, qb, qc, 0.0, t1) <= 0.0
             }
         }
+        Caster::Solid { planes, top, .. } => {
+            // the ray: p + along·u, up by along·rise; what is left of it
+            // inside every plane so far
+            let rise = sun.altitude.to_radians().tan();
+            let (mut from, mut to) = (0.0f64, sun.reach(*top));
+            for [a, b, c, d] in planes {
+                let (here, per) = (d - a * p.x - b * p.y, a * u.x + b * u.y + c * rise);
+                if per > 0.0 {
+                    to = to.min(here / per);
+                } else if per < 0.0 {
+                    from = from.max(here / per);
+                } else if here < 0.0 {
+                    return false;
+                }
+                if from > to + 1e-6 {
+                    return false;
+                }
+            }
+            true
+        }
     }
 }
 
@@ -275,6 +326,11 @@ pub fn caster_shadow_bounds(c: &Caster, sun: SunDir) -> Rect {
     let (base, height) = match c {
         Caster::Prism {
             footprint, height, ..
+        }
+        | Caster::Solid {
+            outline: footprint,
+            top: height,
+            ..
         } => {
             let mut r = Rect::from_points(footprint[0], footprint[0]);
             for p in footprint {
@@ -616,7 +672,7 @@ mod tests {
     use super::*;
     use crate::test_util::doc_with;
     use loma_core::geometry::Shape;
-    use loma_core::model::{AreaType, StructureKind};
+    use loma_core::model::{AreaType, Covering, RoofStyle, StructureKind};
 
     fn wall() -> ObjectKind {
         ObjectKind::Linear {
@@ -624,6 +680,14 @@ mod tests {
             shape: Shape::polyline(&[Point::new(0., 0.), Point::new(4000., 0.)], false),
             thickness: 200.,
             height: 2000.,
+        }
+    }
+
+    fn shed() -> ObjectKind {
+        ObjectKind::Structure {
+            kind: StructureKind::Shed,
+            footprint: Shape::rect(Point::new(9000., 9000.), 2000., 2000.),
+            height: 2200.,
         }
     }
 
@@ -1170,6 +1234,111 @@ mod tests {
         let mut d = overhanging();
         let before = fingerprint(&d);
         d.ground_ceiling = Some(2800.);
+        assert_ne!(fingerprint(&d), before);
+    }
+
+    /// A piece of roof on 2.5 m walls (none drawn), 8 × 6 m.
+    fn roof(style: RoofStyle, rotation: f64) -> ObjectKind {
+        ObjectKind::Roof {
+            center: Point::new(1000., 500.),
+            length: 8000.,
+            width: 6000.,
+            rotation,
+            style,
+            pitch: 35.,
+            overhang: 300.,
+            covering: Covering::Felt,
+        }
+    }
+
+    const STYLES: [RoofStyle; 4] = [
+        RoofStyle::Gable,
+        RoofStyle::Hip,
+        RoofStyle::Slope,
+        RoofStyle::Flat,
+    ];
+
+    #[test]
+    fn a_ridge_shades_further() {
+        let d = doc_with(vec![roof(RoofStyle::Gable, 0.)]);
+        let top = loma_core::query::roofs(&d)[0].top;
+        assert!((top - 2500. - 3000. * 35f64.to_radians().tan()).abs() < 1.);
+        let cs = casters(&d);
+        // the sun up the plan, square to the ridge at y = 500
+        let sun = sun(0., 30.);
+        let end = 500. + top / 30f64.to_radians().tan();
+        let shaded = |y: f64| cs.iter().any(|c| in_shadow(c, Point::new(1000., y), sun));
+        assert!(shaded(end - 1.) && !shaded(end + 1.), "{end}");
+        let b = caster_shadow_bounds(&cs[0], sun);
+        assert!(b.y1 >= end && b.y0 <= 500. - 3300.);
+    }
+
+    #[test]
+    fn shaded_as_the_3d_shape() {
+        for style in STYLES {
+            let d = doc_with(vec![roof(style, 20.)]);
+            let plan = &loma_core::query::roofs(&d)[0];
+            let eaves = plan.eaves.iter().filter_map(|p| plan.up_at(*p));
+            let low = eaves.fold(f64::INFINITY, f64::min);
+            let cs = casters(&d);
+            let (mut in_shade, mut wrong) = (0, 0);
+            for k in 0..1000 {
+                let f = |n: f64| (k as f64 * n).fract();
+                let p = Point::new(
+                    f(0.6180339) * 30_000. - 14_000.,
+                    f(0.7548777) * 30_000. - 14_500.,
+                );
+                let sun = sun(f(0.5698403) * 360., 8. + f(0.3819660) * 75.);
+                let (u, t) = (sun.toward(), sun.altitude.to_radians().tan());
+                // up the ray in steps of 5 mm of height
+                let walked = (0..=((plan.top - low) / 5.) as usize + 1).any(|i| {
+                    let up = (low + i as f64 * 5.).min(plan.top);
+                    (plan.up_at(p + u * (up / t))).is_some_and(|roof| up <= roof + 1e-6)
+                });
+                in_shade += walked as usize;
+                wrong += (walked != in_shadow(&cs[0], p, sun)) as usize;
+            }
+            // (a step can jump over a corner)
+            assert!(
+                in_shade >= 50 && wrong <= 3,
+                "{style:?}: {in_shade}, {wrong} wrong"
+            );
+        }
+    }
+
+    #[test]
+    fn a_flat_roof_shades_its_overhang() {
+        let cs = casters(&doc_with(vec![roof(RoofStyle::Flat, 0.)]));
+        // under the edge, 200 mm out from the wall at y = 3500
+        let shaded = |at: SunDir| {
+            cs.iter()
+                .any(|c| in_shadow(c, Point::new(1000., 3700.), at))
+        };
+        assert!(shaded(sun(180., 89.)));
+        assert!(!shaded(sun(180., 40.)), "low sun gets in under it");
+    }
+
+    #[test]
+    fn hidden_roofs_shade_like_hidden_sheds() {
+        let mut d = doc_with(vec![roof(RoofStyle::Hip, 0.), shed()]);
+        let all = casters(&d);
+        for l in &mut d.layers {
+            l.visible = false;
+        }
+        assert_eq!(casters(&d), all);
+        assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn changing_the_pitch_redoes_the_map() {
+        let mut d = doc_with(vec![roof(RoofStyle::Gable, 0.)]);
+        let before = fingerprint(&d);
+        d.objects[0].name = "Main roof".into();
+        assert_eq!(fingerprint(&d), before);
+        let ObjectKind::Roof { pitch, .. } = &mut d.objects[0].kind else {
+            panic!()
+        };
+        *pitch = 40.;
         assert_ne!(fingerprint(&d), before);
     }
 }

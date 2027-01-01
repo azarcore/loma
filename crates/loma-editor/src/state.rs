@@ -115,6 +115,11 @@ pub(crate) enum Gesture {
         foot: Point,
         press: Point,
     },
+    /// Roof tool: where a piece starts, and where the pointer went down.
+    Roof {
+        start: Point,
+        press: Point,
+    },
     /// Dragging a handle of the selected object. `at` is where the handle was,
     /// `press` where the pointer went down; `result` is the reshaped object so far.
     Handle {
@@ -809,7 +814,7 @@ impl EditorState {
     }
 
     /// Replace those of `objects` that differ, in one undo step.
-    fn replace_changed(&mut self, objects: Vec<Object>, now_ms: i64) {
+    pub(crate) fn replace_changed(&mut self, objects: Vec<Object>, now_ms: i64) {
         let commands: Vec<_> = objects
             .into_iter()
             .filter(|o| self.doc().object(o.id) != Some(o))
@@ -1177,7 +1182,8 @@ impl EditorState {
             .objects
             .iter()
             .filter(|o| !exclude.contains(&o.id) && doc.layer(o.layer).is_some_and(|l| l.visible))
-            .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. }))
+            // a roof is over your head: nothing lines up with it
+            .filter(|o| !matches!(o.kind, ObjectKind::Opening { .. } | ObjectKind::Roof { .. }))
             .map(|o| {
                 let b = object_bounds_in(doc, o);
                 if matches!(o.kind, loma_core::model::ObjectKind::PlotBoundary { .. }) {
@@ -1531,6 +1537,7 @@ impl EditorState {
             rooms.merged.then_some(crate::strings::EN.rooms_merged)
         };
         extra.extend(rooms.commands);
+        extra.extend(crate::roofs::follow(before, &after));
         if extra.is_empty() {
             return Ok((cmd, None));
         }

@@ -80,6 +80,7 @@ fn house_tool_id(t: HouseTool) -> ToolId {
         HouseTool::Room => ToolId::Room,
         HouseTool::FillRoom => ToolId::FillRoom,
         HouseTool::Stairs => ToolId::Stairs,
+        HouseTool::Roof => ToolId::Roof,
     }
 }
 

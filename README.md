@@ -114,22 +114,25 @@ faded, and the house stays in Garden the same way, so they always line up and sh
   and the inner walls that end on it follow. Pick a floor finish for each, or click inside the walls to fill an empty one.
 - **Floors:** add a floor above and it starts with the outer walls of the one below. Each floor is drawn on its own, with
   the walls below as faint lines to line up with, and has its own ceiling height. In 3D they stand on each other, and you
-  can look into any of them.
+  can take off the roof and look into any of them.
 - **Stairs:** straight, L- or U-shaped. Put them against a wall or in a corner and drag to choose which way they go up.
   Loma works out how many steps it takes to reach the next floor, says when they are steep, and leaves an opening for
   them in the floor above: on the plan, in the floor areas and in 3D.
+- **Roofs:** click a house and it has one, L-shaped houses and lower wings included. Gable, hip, single slope or flat;
+  tiles, slate, metal or felt; any pitch and overhang. Pieces run into each other with clean valleys, follow when you
+  move a wall, and show dashed on the plan. Loma works out how high the ridge is and how much roof there is to cover.
 - **Furniture at real sizes** — beds, sofas, tables, chairs, wardrobes, kitchen units, bath, shower and more — each with
   a plan symbol you can recognise, to place, resize and rotate. In 3D a sofa has its cushions, a bed its pillows and a
   kitchen its worktop, at the size and in the colour you gave them.
 - The **garden list** gains a house section: rooms with their floor and area, flooring by finish, wall lengths, doors,
-  windows, stairs and furniture.
+  windows, stairs, roof area by covering and furniture.
 
 ### Sun and shade
 
 - **Set north and your location** and the 3D view lights the garden with the real sun for any date and time — sunrise,
   sunset and shadows included — in your garden's own time zone (or yours).
 - The **sun map** tints the plan by hours of direct sun — full sun, part sun, shade — over the growing season or on one
-  day, with the house, walls, hedges and trees casting their shadows. Point anywhere to read its hours.
+  day, with the house and its roof, walls, hedges and trees casting their shadows. Point anywhere to read its hours.
 
 ### Start from a template, see it in 3D
 
@@ -139,10 +142,12 @@ faded, and the house stays in Garden the same way, so they always line up and sh
 Five ready-made gardens to adapt, or a blank plot. The **3D view** shows them the way they'll look: plants at their
 full-grown size with real leaves, flowers and fruit in the colours of your plan, light falling through the trees, grass,
 gravel, stone and wood underfoot, and a sky that follows the time of day. Sheds, greenhouses, pergolas and raised beds
-stand among them, and the house shows its windows, doors, stairs and furniture. Orbit, pan and zoom with mouse or touch.
+stand among them, and the house shows its roof, windows, doors, stairs and furniture. Orbit, pan and zoom with mouse or touch.
 It downloads only when you open it, so the app itself stays quick to load.
 
 <img src="docs/screenshots/3d-house.png" alt="A furnished house in the 3D view from above: living room, kitchen, hall, bedroom, bathroom and study, with glass in the windows and the doors open" />
+
+<img src="docs/screenshots/3d-roof.png" alt="The same house in the 3D view with a tiled gable roof on it" />
 
 ### From plan to shopping list
 
@@ -257,7 +262,7 @@ ready-made Raspberry Pi card, come next.
 | <kbd>P</kbd> | Path | | | |
 
 In **House**: <kbd>W</kbd> house wall, <kbd>I</kbd> interior wall, <kbd>O</kbd> door, <kbd>N</kbd> window,
-<kbd>R</kbd> room, <kbd>F</kbd> fill room, <kbd>S</kbd> stairs; <kbd>V</kbd>, <kbd>T</kbd>, <kbd>D</kbd> and <kbd>M</kbd> as above.
+<kbd>R</kbd> room, <kbd>F</kbd> fill room, <kbd>S</kbd> stairs, <kbd>P</kbd> roof; <kbd>V</kbd>, <kbd>T</kbd>, <kbd>D</kbd> and <kbd>M</kbd> as above.
 
 | Key | Does |
 | --- | --- |
@@ -316,8 +321,8 @@ and warnings, and never guesses or supplies intervals of its own.
 <details>
 <summary><b>Can I use it for things other than gardens?</b></summary>
 
-Yes — switch to **House** to plan rooms, doors, windows and furniture, on the same plan as the garden so the sun and
-shadows line up, one floor or several. Roofs are still to come.
+Yes — switch to **House** to plan rooms, doors, windows, stairs, roofs and furniture, on the same plan as the garden so the sun and
+shadows line up, one floor or several.
 </details>
 
 ## Where it's heading
@@ -342,7 +347,7 @@ shadows line up, one floor or several. Roofs are still to come.
 - [ ] Loma Hub: a ready-made Raspberry Pi image
 - [x] More than one storey: draw a house floor by floor
 - [x] Stairs between the floors: straight, L or U
-- [ ] Roofs
+- [x] Roofs: gable, hip, single slope and flat
 - [ ] More plants, and plant information beyond size
 - [ ] Optional sync between your devices
 - [ ] More languages

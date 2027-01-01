@@ -58,6 +58,8 @@ pub enum ToolKind {
     FillRoom,
     /// A click places stairs; dragging first chooses which way they go up.
     Stairs,
+    /// A click covers a house with a roof; dragging draws one piece.
+    Roof,
     /// A click places a piece of furniture.
     Furniture(crate::catalog::FurnitureDef),
     /// A click places a sensor from the Hub where it really is.
@@ -134,6 +136,7 @@ pub fn hint(
         ToolKind::Opening { .. } => s.hint_opening,
         ToolKind::FillRoom => s.hint_fill_room,
         ToolKind::Stairs => s.hint_stairs,
+        ToolKind::Roof => s.hint_roof,
         ToolKind::Furniture(_) => s.hint_furniture,
         ToolKind::PlaceSensor { .. } => s.sensor_hint,
     }

@@ -3,8 +3,8 @@
 use leptos::prelude::*;
 use loma_core::geometry::SegmentKind;
 use loma_core::model::{
-    AreaType, Document, DoorStyle, FloorFinish, LinearKind, Object, ObjectId, ObjectKind,
-    OpeningKind, StairStyle, TurnSide,
+    AreaType, Covering, Document, DoorStyle, FloorFinish, LinearKind, Object, ObjectId, ObjectKind,
+    OpeningKind, RoofStyle, StairStyle, TurnSide,
 };
 use loma_core::units::UnitSystem;
 use loma_editor::inspector::{
@@ -13,6 +13,7 @@ use loma_editor::inspector::{
     room_open, with_door_style, with_floor,
 };
 use loma_editor::layers::{Align, ZOrder};
+use loma_editor::roofs::{RoofChange, fact_lines};
 use loma_editor::stairs::{Facts, facts};
 use loma_editor::state::EditorState;
 use loma_editor::strings::{EN, category_label, door_style_label, floor_label, kind_label};
@@ -38,6 +39,8 @@ fn field_label(f: Field) -> &'static str {
         Field::Going => EN.field_going,
         Field::Steps => EN.field_steps,
         Field::TurnAfter => EN.field_turn_after,
+        Field::Pitch => EN.field_pitch,
+        Field::Overhang => EN.field_overhang,
     }
 }
 
@@ -312,6 +315,7 @@ fn house_controls(object: &Object) -> Option<AnyView> {
             .into_any())
         }
         ObjectKind::Stairs { style, turn, .. } => Some(stairs_controls(obj.id, *style, *turn)),
+        ObjectKind::Roof { .. } => Some(view! { <RoofControls /> }.into_any()),
         ObjectKind::Sensor { .. } => {
             let o = object.clone();
             Some(view! { <crate::devices::SensorPanel object=o /> }.into_any())
@@ -357,6 +361,74 @@ fn stairs_controls(id: ObjectId, style: StairStyle, turn: TurnSide) -> AnyView {
         </div>
     }
     .into_any()
+}
+
+/// The shape and covering of the roofs picked, which way they lie, and how
+/// high and large they are.
+#[component]
+fn RoofControls() -> impl IntoView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    // (ids, the shape and covering they share, whether all are flat, facts)
+    let picked = Memo::new(move |_| {
+        state.with(|s| {
+            let roofs = s.selected_roofs()?;
+            let ids: Vec<ObjectId> = roofs.iter().map(|o| o.id).collect();
+            let of = |o: &Object| match o.kind {
+                ObjectKind::Roof {
+                    style, covering, ..
+                } => Some((style, covering)),
+                _ => None,
+            };
+            let all: Vec<_> = roofs.iter().filter_map(|o| of(o)).collect();
+            let (style, covering) = *all.first()?;
+            let style = all.iter().all(|a| a.0 == style).then_some(style);
+            let covering = all.iter().all(|a| a.1 == covering).then_some(covering);
+            let flat = all.iter().all(|a| a.0 == RoofStyle::Flat);
+            let facts = fact_lines(s.doc(), &ids);
+            Some((ids, style, covering, flat, facts))
+        })
+    });
+    move || {
+        let (ids, style, covering, flat, facts) = picked.get()?;
+        let ids = StoredValue::new(ids);
+        let change =
+            move |to: RoofChange| state.update(|s| s.set_roofs(&ids.get_value(), to, now()));
+        let shapes = [
+            (RoofStyle::Gable, EN.roof_gable),
+            (RoofStyle::Hip, EN.roof_hip),
+            (RoofStyle::Slope, EN.roof_slope),
+            (RoofStyle::Flat, EN.roof_flat),
+        ];
+        let shapes = shapes.map(|(to, label)| {
+            view! {
+                <button type="button" aria-pressed=(style == Some(to)).to_string()
+                    on:click=move |_| change(RoofChange::Style(to))>{label}</button>
+            }
+        });
+        let coverings = [
+            (Covering::Tiles, EN.roof_tiles),
+            (Covering::Slate, EN.roof_slate),
+            (Covering::Metal, EN.roof_metal),
+            (Covering::Felt, EN.roof_felt),
+        ];
+        let coverings = coverings.map(|(to, label)| {
+            let falls_off = flat && matches!(to, Covering::Tiles | Covering::Slate);
+            view! {
+                <button type="button" aria-pressed=(covering == Some(to)).to_string() disabled=falls_off
+                    on:click=move |_| change(RoofChange::Covering(to))>{label}</button>
+            }
+        });
+        Some(view! {
+            <div class="roof-shape">
+                <div class="segmented" role="group" aria-label=EN.roof_shape>{shapes.collect_view()}</div>
+                <div class="segmented" role="group" aria-label=EN.roof_covering>{coverings.collect_view()}</div>
+                {(!flat).then(|| view! {
+                    <button type="button" class="chip" on:click=move |_| change(RoofChange::TurnRidge)>{EN.roof_turn}</button>
+                })}
+            </div>
+            {facts.map(|l| view! { <p class="roof-fact">{l}</p> }).collect_view()}
+        })
+    }
 }
 
 /// Stacking order, alignment (two or more objects) and which layer the selection is on.
@@ -466,6 +538,7 @@ fn drawn_with(kind: &ObjectKind) -> Option<ToolId> {
         ObjectKind::Room { .. } => ToolId::Room,
         ObjectKind::Furniture { .. } => ToolId::Furniture,
         ObjectKind::Stairs { .. } => ToolId::Stairs,
+        ObjectKind::Roof { .. } => ToolId::Roof,
         ObjectKind::Sensor { .. } => return None,
     })
 }
@@ -618,9 +691,14 @@ fn ObjectPanel(object: Object, units: UnitSystem, about: About) -> impl IntoView
     }
 }
 
-/// Thickness or height of several walls at once; empty when they differ.
+/// A size of several walls or roofs at once; empty when they differ.
 #[component]
-fn SharedWallField(field: Field, value: String) -> impl IntoView {
+fn SharedField(
+    field: Field,
+    value: String,
+    /// Sets it on all of them.
+    edit: fn(&mut EditorState, Field, &str, i64) -> Result<(), FieldError>,
+) -> impl IntoView {
     let state = expect_context::<RwSignal<EditorState>>();
     let initial = StoredValue::new(value.clone());
     let text = RwSignal::new(value);
@@ -635,13 +713,13 @@ fn SharedWallField(field: Field, value: String) -> impl IntoView {
             return;
         }
         let mut result = Ok(());
-        state.update(|s| result = s.edit_walls(field, &input, now()));
+        state.update(|s| result = edit(s, field, &input, now()));
         // the panel is drawn anew after a change
         if let Err(e) = result {
             error.set(Some(e.message(&EN)));
         }
     };
-    let id = format!("walls-{field:?}");
+    let id = format!("shared-{field:?}");
     view! {
         <div class="field">
             <label for=id.clone()>{field_label(field)}</label>
@@ -681,8 +759,8 @@ fn SharedWalls() -> impl IntoView {
         shared.get().map(|(_, thickness, height, locked)| {
             view! {
                 <div class="tiles shared-walls">
-                    <SharedWallField field=Field::Thickness value=thickness />
-                    <SharedWallField field=Field::Height value=height />
+                    <SharedField field=Field::Thickness value=thickness edit=EditorState::edit_walls />
+                    <SharedField field=Field::Height value=height edit=EditorState::edit_walls />
                 </div>
                 <label class="lock">
                     <input type="checkbox" checked=locked on:change=move |e| {
@@ -691,6 +769,36 @@ fn SharedWalls() -> impl IntoView {
                     } />
                     {EN.field_locked}
                 </label>
+            }
+        })
+    }
+}
+
+/// What several selected roofs share.
+#[component]
+fn SharedRoofs() -> impl IntoView {
+    let state = expect_context::<RwSignal<EditorState>>();
+    let shared = Memo::new(move |_| {
+        state.with(|s| {
+            Some((
+                // other roofs picked: start the boxes afresh
+                s.selected_roofs()?.iter().map(|o| o.id).collect::<Vec<_>>(),
+                s.shared_roof_value(Field::Pitch),
+                s.shared_roof_value(Field::Overhang)?,
+            ))
+        })
+    });
+    move || {
+        shared.get().map(|(_, pitch, overhang)| {
+            let pitch = pitch.map(|v| {
+                view! { <SharedField field=Field::Pitch value=v edit=EditorState::edit_roofs /> }
+            });
+            view! {
+                <div class="tiles shared-walls">
+                    {pitch}
+                    <SharedField field=Field::Overhang value=overhang edit=EditorState::edit_roofs />
+                </div>
+                <RoofControls />
             }
         })
     }
@@ -740,6 +848,7 @@ pub fn Inspector() -> impl IntoView {
             <aside class="card inspector small">
                 <p class="multi-count">{format!("{n} {}", EN.n_selected)}</p>
                 <SharedWalls />
+                <SharedRoofs />
                 <Arrange count=n />
                 <SelectionActions />
             </aside>

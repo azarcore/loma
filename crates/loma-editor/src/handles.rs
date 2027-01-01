@@ -58,6 +58,8 @@ impl Corner {
 pub enum HandleKind {
     Resize(Corner),
     Rotate,
+    /// A side of a piece of roof.
+    Side(usize),
     /// A point of the outline (index as in `Shape::vertices`), or a dimension's
     /// or house wall's start (0) / end (1).
     Vertex(usize),
@@ -206,6 +208,10 @@ impl EditorState {
             let offset = self.viewport.px_to_mm(ROTATE_OFFSET_PX);
             return crate::house_tools::furniture_handles(&o.kind, offset);
         }
+        if matches!(o.kind, ObjectKind::Roof { .. }) {
+            let offset = self.viewport.px_to_mm(ROTATE_OFFSET_PX);
+            return crate::roof_tool::handles(&o.kind, offset);
+        }
         if let Some(plan) = loma_core::query::stairs_of(self.doc(), o) {
             let offset = self.viewport.px_to_mm(ROTATE_OFFSET_PX);
             return crate::stairs::stair_handle(&o.kind, &plan, offset)
@@ -296,6 +302,10 @@ impl EditorState {
                 crate::house_tools::reshape_furniture(&o.kind, kind, at, point, m.shift, min)?;
             return Some((new, snap));
         }
+        if matches!(o.kind, ObjectKind::Roof { .. }) {
+            let new = crate::roof_tool::reshaped(self, o, kind, at, target, m)?;
+            return Some((new, None));
+        }
         if matches!(o.kind, ObjectKind::Stairs { .. }) {
             let new = crate::stairs::turned(&o.kind, at, target, m.shift);
             return new.is_finite().then_some((new, None));
@@ -319,6 +329,7 @@ impl EditorState {
                 }
                 (shape.scaled(anchor, sx, sy), Some(s))
             }
+            HandleKind::Side(_) => return None,
             HandleKind::Rotate => {
                 let c = shape.bounding_box().center();
                 let a0 = (at - c).atan2();

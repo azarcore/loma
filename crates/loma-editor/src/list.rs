@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use loma_core::model::{
-    AreaType, Document, FloorFinish, LinearKind, ObjectKind, OpeningKind, PlantCategory,
+    AreaType, Covering, Document, FloorFinish, LinearKind, ObjectKind, OpeningKind, PlantCategory,
     StairStyle, StructureKind,
 };
 use loma_core::units::{UnitSystem, format_area, format_length};
@@ -126,8 +126,11 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             ObjectKind::Structure { kind, .. } => {
                 *structures.entry(structure_order(*kind)).or_default() += 1.0;
             }
-            ObjectKind::Label { .. } | ObjectKind::Dimension { .. } | ObjectKind::Sensor { .. } => {
-            }
+            // roofs are counted together, below
+            ObjectKind::Label { .. }
+            | ObjectKind::Dimension { .. }
+            | ObjectKind::Sensor { .. }
+            | ObjectKind::Roof { .. } => {}
             ObjectKind::Stairs { style, width, .. } => {
                 let Some(plan) = loma_core::query::stairs_of(doc, o) else {
                     continue;
@@ -321,6 +324,23 @@ pub fn garden_list(doc: &Document, gravel_depth_mm: f64) -> Vec<Row> {
             format!("{}, {}", EN.list_walls, format_length(t as f64, units)),
             mm / 1000.0,
             Unit::Metre,
+            String::new(),
+        );
+    }
+    let roofs = loma_core::query::roofs(doc);
+    for (covering, key, label) in [
+        (Covering::Tiles, "tiles", EN.roof_tiles),
+        (Covering::Slate, "slate", EN.roof_slate),
+        (Covering::Metal, "metal", EN.roof_metal),
+        (Covering::Felt, "felt", EN.roof_felt),
+    ] {
+        let faces = roofs.iter().filter(|r| r.covering == covering);
+        let mm2: f64 = faces.flat_map(|r| &r.faces).map(|f| pos(f.area)).sum();
+        push(
+            format!("roof:{key}"),
+            format!("{}, {}", EN.kind_roof, label.to_lowercase()),
+            mm2 / 1e6,
+            Unit::SquareMetre,
             String::new(),
         );
     }
@@ -1252,5 +1272,46 @@ mod tests {
                 row("Bedroom", "Wood, First floor")
             ]
         );
+    }
+
+    #[test]
+    fn the_list_has_roof_area() {
+        let roof = |x: f64, y: f64, length: f64, width: f64, rotation: f64| ObjectKind::Roof {
+            center: Point::new(x, y),
+            length,
+            width,
+            rotation,
+            style: loma_core::model::RoofStyle::Gable,
+            pitch: 35.,
+            overhang: 300.,
+            covering: Covering::Tiles,
+        };
+        let mut d = Document::new("g", 0);
+        assert!(
+            garden_list(&d, 50.)
+                .iter()
+                .all(|r| !r.key.starts_with("roof"))
+        );
+        add(&mut d, "Roof", roof(0., 0., 10_300., 7_300., 0.));
+        let main = row(&garden_list(&d, 50.), "roof:tiles").clone();
+        // 10.9 × 7.9 m with the overhang, up 35°
+        assert!((main.quantity - 10.9 * 7.9 / 35f64.to_radians().cos()).abs() < 1e-6);
+        assert_eq!(main.label, "Roof, tiles");
+        assert!(main.priceable && main.unit == Unit::SquareMetre && main.section == Section::House);
+
+        // a wing 4.3 m wide and 4 m long against its front: what it covers
+        // of the main roof isn't counted twice
+        add(&mut d, "Roof", roof(-3000., 5650., 4000., 4300., 90.));
+        let both = row(&garden_list(&d, 50.), "roof:tiles").quantity;
+        let ground = 10.9 * 7.9 + 4.9 * 4.0;
+        assert!(
+            (both - ground / 35f64.to_radians().cos()).abs() < 0.01,
+            "{both}"
+        );
+
+        let prices = BTreeMap::from([("roof:tiles".to_string(), 40.)]);
+        assert!((cost(&main, &prices).unwrap() - 40. * main.quantity).abs() < 1e-6);
+        let csv = to_csv(&garden_list(&d, 50.), &prices, UnitSystem::Metric, "EUR");
+        assert!(csv.contains("\"Roof, tiles\""), "{csv}");
     }
 }
