@@ -846,3 +846,62 @@ fn a_wall_under_a_roof_line_is_picked_first() {
         "its ridge"
     );
 }
+
+#[test]
+fn hips_and_gables_cover_as_much() {
+    let mut r = dice(11);
+    for n in 0..400 {
+        // an L of any size: all pieces at one pitch cover its plan / cos 35°
+        let (w, h) = (r(5000., 14_000.).round(), r(5000., 14_000.).round());
+        let (a, b) = (r(0.3, 0.7), r(0.3, 0.7));
+        let ring = [
+            (0., 0.),
+            (w, 0.),
+            (w, (h * b).round()),
+            ((w * a).round(), (h * b).round()),
+            ((w * a).round(), h),
+            (0., h),
+        ];
+        let mut d = doc(vec![]);
+        outline(&mut d, None, &ring, [0., 17.3, 90.][n % 3]);
+        let laid = lay_roof(&d, None, turned(1000., 1000., [0., 17.3, 90.][n % 3])).unwrap();
+        let covered = |style: RoofStyle| {
+            let mut d = d.clone();
+            for l in &laid {
+                let k = with(
+                    roof(l.center.x, l.center.y, l.length, l.width),
+                    style,
+                    35.,
+                    300.,
+                    l.rotation,
+                );
+                add(&mut d, None, k);
+            }
+            m2(&roofs(&d))
+        };
+        let (gable, hip) = (covered(RoofStyle::Gable), covered(RoofStyle::Hip));
+        assert!(near(gable, hip, gable * 0.001), "{n}: {gable} {hip}");
+    }
+}
+
+#[test]
+fn a_tap_beside_a_wall_picks_the_wall() {
+    // a phone: 40 mm to a pixel, 6 of them within reach
+    let mut d = doc(vec![
+        wall((0., 0.), (8000., 0.), 2500.),
+        wall((0., 3100.), (8000., 3100.), 2500.),
+    ]);
+    let r = add(&mut d, None, roof(4000., 3000., 8300., 6300.));
+    let (outer, inner) = (Some(d.objects[0].id), Some(d.objects[1].id));
+    let hit = |y| hit_test(&d, Point::new(4000., y), 240.);
+    // (its face is at -150, the eaves at -450, the ridge at 3000)
+    for y in [-160., -230., -300.] {
+        assert_eq!(hit(y), outer, "{y}");
+    }
+    for y in [-400., -450., -600.] {
+        assert_eq!(hit(y), Some(r), "{y}");
+    }
+    for y in [2860., 2940., 3000.] {
+        assert_eq!(hit(y), inner, "{y}");
+    }
+}

@@ -351,8 +351,7 @@ fn format_angle(radians: f64) -> String {
 }
 
 pub(crate) fn format_degrees(degrees: f64) -> String {
-    // (adding 0 makes -0 into 0)
-    let text = format!("{:.1}", (degrees * 10.0).round() / 10.0 + 0.0);
+    let text = format!("{:.1}", round1(degrees));
     format!("{}°", text.strip_suffix(".0").unwrap_or(&text))
 }
 
@@ -452,7 +451,7 @@ pub fn apply_segment_kind(
 }
 
 fn round1(x: f64) -> f64 {
-    (x * 10.0).round() / 10.0
+    (x * 10.0).round() / 10.0 + 0.0 // (-0 becomes 0)
 }
 
 /// A room with its floor finish changed.
@@ -875,6 +874,18 @@ mod tests {
             (12.54, "12.5°"),
         ] {
             assert_eq!(format_degrees(degrees), text);
+            let roof = ObjectKind::Roof {
+                center: Point::ZERO,
+                length: 8000.0,
+                width: 6000.0,
+                rotation: degrees,
+                style: loma_core::model::RoofStyle::Gable,
+                pitch: 35.0,
+                overhang: 300.0,
+                covering: loma_core::model::Covering::Tiles,
+            };
+            let o = Object::new("", roof, loma_core::model::LayerId::new());
+            assert_eq!(field_value(&o, Field::Rotation, UnitSystem::Metric), text);
         }
     }
 

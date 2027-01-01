@@ -164,13 +164,20 @@ fn topmost(
     if !matches!(top.kind, ObjectKind::Roof { .. }) {
         return Some(top.id);
     }
-    // a roof's line lies over the whole house: what is right at the point is meant
+    // a roof's line lies over the whole house: what is under it is meant,
+    // unless the line is clearly nearer
+    let line = (outlines.roofs.get_or_init(|| shown_roofs(doc)).iter())
+        .filter(|r| r.id == top.id)
+        .flat_map(|r| &r.lines)
+        .map(|l| segment_distance(l.a.at, l.b.at, p))
+        .fold(tolerance, f64::min);
+    let reach = (line + tolerance / 2.0).min(tolerance);
     let solid = |o: &Object| {
         counts(o)
             && o.kind.is_house()
             && !matches!(o.kind, ObjectKind::Roof { .. } | ObjectKind::Room { .. })
     };
-    Some(find(0.0, &solid).unwrap_or(top).id)
+    Some(find(reach, &solid).unwrap_or(top).id)
 }
 
 /// The topmost object at `p` (within `tolerance` mm) that passes `filter`,

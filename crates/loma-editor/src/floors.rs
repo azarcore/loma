@@ -217,8 +217,9 @@ impl EditorState {
     pub(crate) fn snap_view(&self) -> Cow<'_, Document> {
         let mut view = self.view();
         let roof = |o: &Object| matches!(o.kind, ObjectKind::Roof { .. });
-        if self.part() != Part::House && view.objects.iter().any(roof) {
-            // not drawn in Garden: nothing to line up with
+        if view.objects.iter().any(roof) {
+            // the walls under it are what to line up with: its own corners
+            // lie at their outer faces, and aren't drawn
             view.to_mut().objects.retain(|o| !roof(o));
         }
         let Some(floor) = self.floor() else {

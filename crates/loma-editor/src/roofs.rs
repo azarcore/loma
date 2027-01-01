@@ -85,11 +85,11 @@ fn on_face(side: &Side, w: &Wall) -> Option<(f64, f64)> {
     Some((face, beyond))
 }
 
-/// How much of `side` the wall runs along (mm).
-fn beside(side: &Side, w: &Wall) -> f64 {
+/// How much of `side` a line from `start` to `end` runs along (mm).
+fn beside(side: &Side, start: Point, end: Point) -> f64 {
     let (v, len) = (side.b - side.a, side.a.distance(side.b));
     let t = |p: Point| (p - side.a).dot(v) / len.max(1e-9);
-    let (s, e) = (t(w.start), t(w.end));
+    let (s, e) = (t(start), t(end));
     s.max(e).min(len) - s.min(e).max(0.0)
 }
 
@@ -124,17 +124,43 @@ impl Turn {
     }
 }
 
+/// A roof piece as its walls take it along.
+struct Followed<'a> {
+    object: &'a Object,
+    sides: [Side; 4],
+    /// Which sides lie on a wall.
+    held: [bool; 4],
+    step: Step,
+}
+
+enum Step {
+    /// The whole piece went along.
+    Whole(ObjectKind),
+    /// Each side moved out this far.
+    Sides([f64; 4]),
+}
+
+impl Followed<'_> {
+    fn kind(&self) -> ObjectKind {
+        match &self.step {
+            Step::Whole(kind) => kind.clone(),
+            Step::Sides(moved) => resized(&self.object.kind, &self.sides, *moved),
+        }
+    }
+}
+
 /// What the roofs do when walls change from `before` to `after`: each side
 /// lying on the face of a wall moves with it, and a piece whose walls all
-/// went the same way goes with them. Locked pieces, and ones changed
-/// themselves, stay as they are.
+/// went the same way goes with them. A side on no wall that meets another
+/// piece's stays with that one. Locked pieces, and ones changed themselves,
+/// stay as they are.
 pub fn follow(before: &Document, after: &Document) -> Vec<Command> {
     if !(after.objects.iter()).any(|o| matches!(o.kind, ObjectKind::Roof { .. }))
         || crate::house::same_walls(before, after)
     {
         return Vec::new();
     }
-    let mut out = Vec::new();
+    let mut pieces = Vec::new();
     for o in &after.objects {
         if !matches!(o.kind, ObjectKind::Roof { .. })
             || o.locked
@@ -143,8 +169,8 @@ pub fn follow(before: &Document, after: &Document) -> Vec<Command> {
         {
             continue;
         }
-        // its own floor's walls first; a lean-to's high side may have only
-        // the wall of the floor above
+        // a lean-to's high side is held by the wall of the floor above, also
+        // where a wall of its own floor stands under that one
         let own = walls(before, o.storey);
         let next = match o.storey {
             None => before.storeys.first(),
@@ -153,20 +179,59 @@ pub fn follow(before: &Document, after: &Document) -> Vec<Command> {
                 .and_then(|i| before.storeys.get(i + 1)),
         };
         let above = next.map_or(Vec::new(), |s| walls(before, Some(s.id)));
-        if let Some(kind) = followed(&o.kind, &own, &above, |id| after.object(id).and_then(wall)) {
-            let object = Object { kind, ..o.clone() };
-            out.push(Command::Replace { object });
-        }
+        pieces.extend(followed(o, &own, &above, |id| {
+            after.object(id).and_then(wall)
+        }));
     }
-    out
+    let moved: Vec<Option<[Side; 4]>> = (pieces.iter())
+        .map(|p| sides(&p.kind()).filter(|_| p.kind() != p.object.kind))
+        .collect();
+    for i in 0..pieces.len() {
+        let me = &pieces[i];
+        let Step::Sides(mut step) = me.step else {
+            continue;
+        };
+        for k in (0..4).filter(|k| !me.held[*k]) {
+            let side = &me.sides[k];
+            let with = (pieces.iter().zip(&moved))
+                .filter(|(other, _)| other.object.storey == me.object.storey)
+                .filter_map(|(other, new)| Some((other, new.as_ref()?)))
+                .flat_map(|(other, new)| other.sides.iter().zip(new))
+                .find(|(was, _)| meet(side, was));
+            if let Some((was, new)) = with
+                && new.out.dot(was.out) >= IN_LINE
+            {
+                step[k] = (new.a - was.a).dot(side.out);
+            }
+        }
+        pieces[i].step = Step::Sides(step);
+    }
+    (pieces.iter())
+        .map(|p| (p, p.kind()))
+        .filter(|(p, kind)| *kind != p.object.kind)
+        .map(|(p, kind)| Command::Replace {
+            object: Object {
+                kind,
+                ..p.object.clone()
+            },
+        })
+        .collect()
 }
 
-fn followed(
-    kind: &ObjectKind,
+/// Do two pieces meet along these sides, from either side of one line?
+fn meet(a: &Side, b: &Side) -> bool {
+    a.out.dot(b.out) <= -IN_LINE
+        && (b.a - a.a).dot(a.out).abs() <= ON_FACE
+        && beside(a, b.a, b.b) >= ALONG
+}
+
+fn followed<'a>(
+    object: &'a Object,
     own: &[Wall],
     above: &[Wall],
     now: impl Fn(ObjectId) -> Option<Wall>,
-) -> Option<ObjectKind> {
+) -> Option<Followed<'a>> {
+    let kind = &object.kind;
     let sides = sides(kind)?;
     // the wall each side lies on, and which of its faces
     let held: [Option<(&Wall, f64)>; 4] = sides.map(|side| {
@@ -174,18 +239,24 @@ fn followed(
             (0..walls.len())
                 .filter_map(|i| {
                     let (face, beyond) = on_face(&side, &walls[i])?;
-                    let long = beside(&side, &walls[i]);
+                    let long = beside(&side, walls[i].start, walls[i].end);
                     let held = face.abs() <= ON_FACE && long >= ALONG;
                     (held && (beyond > 0.0 || !only_beyond)).then_some((i, beyond, long))
                 })
                 // of two sharing the side alike, the one under the roof
                 .max_by(|a, b| a.2.total_cmp(&b.2).then(b.1.total_cmp(&a.1)))
         };
-        most(own, false)
-            .map(|(i, beyond, _)| (&own[i], beyond))
-            .or_else(|| most(above, true).map(|(i, beyond, _)| (&above[i], beyond)))
+        most(above, true)
+            .map(|(i, beyond, _)| (&above[i], beyond))
+            .or_else(|| most(own, false).map(|(i, beyond, _)| (&own[i], beyond)))
     });
     let center = sides[0].a.midpoint(sides[1].b);
+    let done = |step: Step| Followed {
+        object,
+        sides,
+        held: held.map(|h| h.is_some()),
+        step,
+    };
 
     // all gone the same way?
     let turns: Vec<(usize, Option<Turn>)> = (held.iter().enumerate())
@@ -206,13 +277,14 @@ fn followed(
         } = &mut out
         {
             let to = first.apply(*center);
-            if to.distance(*center) < 1e-6 && first.angle.abs() < 1e-9 {
-                return None;
+            if to.distance(*center) >= 1e-6 || first.angle.abs() >= 1e-9 {
+                *center = to;
+                *rotation = normalize_degrees(*rotation + first.angle.to_degrees());
             }
-            *center = to;
-            *rotation = normalize_degrees(*rotation + first.angle.to_degrees());
         }
-        return Some(out);
+        if out != *kind {
+            return Some(done(Step::Whole(out)));
+        }
     }
 
     // else each side by itself
@@ -227,10 +299,15 @@ fn followed(
         };
         step().filter(|d| d.abs() > 1e-6).unwrap_or(0.0)
     });
-    if moved == [0.0; 4] {
-        return None;
-    }
+    Some(done(Step::Sides(moved)))
+}
+
+/// `kind` with each side moved out this far.
+fn resized(kind: &ObjectKind, sides: &[Side; 4], moved: [f64; 4]) -> ObjectKind {
     let mut out = kind.clone();
+    if moved == [0.0; 4] {
+        return out;
+    }
     let ObjectKind::Roof {
         center,
         length,
@@ -238,7 +315,7 @@ fn followed(
         ..
     } = &mut out
     else {
-        return None;
+        return out;
     };
     for (size, i) in [(width, 0), (length, 1)] {
         let (mut a, mut b) = (moved[i], moved[i + 2]);
@@ -256,7 +333,7 @@ fn followed(
         *size = fits;
         *center += sides[i].out * (a / 2.0) + sides[i + 2].out * (b / 2.0);
     }
-    Some(out)
+    out
 }
 
 /// The roofs on `floor`.
@@ -587,7 +664,57 @@ mod tests {
         // the wall they share moves both
         drag(&mut s, p(5500., 6000.), p(5500., 5500.));
         assert_eq!(bounds(&s, main), [-150., -150., 8150., 5650.]);
-        assert_eq!(bounds(&s, wing)[3], 10_150.);
+        assert_eq!(bounds(&s, wing), [-150., 5650., 3150., 10_150.]);
+        drag(&mut s, p(5500., 5500.), p(5500., 7000.));
+        assert_eq!(bounds(&s, main), [-150., -150., 8150., 7150.]);
+        assert_eq!(bounds(&s, wing), [-150., 7150., 3150., 10_150.]);
+        assert!(s.undo(1));
+        assert!(s.undo(1));
+        assert_eq!(bounds(&s, main), [-150., -150., 8150., 6150.]);
+        assert_eq!(bounds(&s, wing), [-150., 6150., 3150., 10_150.]);
+    }
+
+    /// A house of two floors with a part of one floor below it on the plan.
+    fn with_lean_to() -> (EditorState, ObjectId) {
+        let mut s = house(&PLAIN);
+        assert!(s.add_floor(1));
+        s.set_floor(None);
+        s.set_tool(house_tool(HouseTool::ExteriorWall));
+        for q in [(8000., 6000.), (8000., 9000.), (0., 9000.), (0., 6000.)] {
+            click(&mut s, p(q.0, q.1), ALT);
+        }
+        s.handle(Input::Key(Key::Enter, NO), 1);
+        s.set_tool(ToolKind::Select);
+        s.selection.clear();
+        let id = add(&mut s, None, piece(-150., 6150., 8150., 9150., 0.));
+        (s, id)
+    }
+
+    #[test]
+    fn a_lean_to_stays_against_the_wall_above() {
+        for y in [4000., 7000.] {
+            let (mut s, id) = with_lean_to();
+            drag(&mut s, p(4000., 6000.), p(4000., y));
+            assert_eq!(bounds(&s, id), [-150., 6150., 8150., 9150.], "{y}");
+        }
+        for y in [5000., 7000.] {
+            let (mut s, id) = with_lean_to();
+            let up = s.doc().storeys[0].id;
+            s.set_floor(Some(up));
+            drag(&mut s, p(4000., 6000.), p(4000., y));
+            assert_eq!(bounds(&s, id), [-150., y + 150., 8150., 9150.], "{y}");
+        }
+    }
+
+    #[test]
+    fn nothing_snaps_to_a_roof() {
+        let mut s = house(&PLAIN);
+        add(&mut s, None, piece(-150., -150., 8150., 6150., 0.));
+        for floor in [Part::House, Part::Garden] {
+            s.set_part(floor);
+            let view = s.snap_view();
+            assert!(!(view.objects.iter()).any(|o| matches!(o.kind, ObjectKind::Roof { .. })));
+        }
     }
 
     #[test]

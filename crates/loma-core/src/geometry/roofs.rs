@@ -223,6 +223,7 @@ fn edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
 }
 
 /// The part of a convex ring where `side` isn't below zero (`side` is straight).
+/// No corner comes twice: an edge without length has no side to cut along.
 fn clip(ring: &[Point], side: impl Fn(Point) -> f64) -> Vec<Point> {
     let mut out = Vec::with_capacity(ring.len() + 1);
     for (a, b) in edges(ring) {
@@ -233,6 +234,11 @@ fn clip(ring: &[Point], side: impl Fn(Point) -> f64) -> Vec<Point> {
         if (x > 0.0 && y < 0.0) || (x < 0.0 && y > 0.0) {
             out.push(a.lerp(b, x / (x - y)));
         }
+    }
+    let same = |a: &Point, b: &Point| a.distance_squared(*b) < 1e-12;
+    out.dedup_by(|a, b| same(a, b));
+    while out.len() > 1 && same(&out[0], &out[out.len() - 1]) {
+        out.pop();
     }
     out
 }
