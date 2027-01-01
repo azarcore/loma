@@ -345,7 +345,7 @@ mod tests {
         assert!(any(&|p| p[1] > 1.51) && any(&|p| p[2] > 0.31) && any(&|p| p[2] < -0.31));
         // what's behind the leaves is darker
         let behind = s.meshes.iter().find(|m| m.kind == SurfaceKind::Hedge);
-        assert!(behind.unwrap().tints.iter().all(|t| *t < 0.8));
+        assert!(behind.unwrap().paint.iter().all(|t| t[0] < 0.8));
     }
 
     #[test]

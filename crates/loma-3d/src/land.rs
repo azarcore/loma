@@ -144,8 +144,16 @@ impl Patterns {
     pub fn material(&self, m: &MeshData) -> (StandardMaterial, Option<Covered>) {
         let [r, g, b, a] = m.color;
         let mut mat = self.plain_material(Color::srgba(r, g, b, a), 0.9);
-        if m.kind == SurfaceKind::Water {
-            mat.reflectance = 0.6;
+        match m.kind {
+            SurfaceKind::Water => mat.reflectance = 0.6,
+            SurfaceKind::Painted => mat.perceptual_roughness = 0.5,
+            SurfaceKind::Metal => mat.perceptual_roughness = 0.35,
+            SurfaceKind::Glass => {
+                mat.perceptual_roughness = 0.05;
+                mat.reflectance = 0.8;
+                mat.alpha_mode = AlphaMode::Blend;
+            }
+            _ => {}
         }
         let Some((pattern, metres)) = pattern(m.kind) else {
             return (mat, None);
@@ -175,7 +183,19 @@ impl Covered {
 /// would freeze the page for a fifth of a second when 3D opens.
 fn mesh(at: Vec<[f32; 3]>, facing: Vec<[f32; 3]>, paint: Vec<[f32; 4]>, corners: Indices) -> Mesh {
     let both = at.iter().zip(&facing);
-    let (uvs, tangents): (Vec<_>, Vec<_>) = both.map(|(p, n)| on_surface(*p, *n)).unzip();
+    let lay = both.map(|(p, n)| on_surface(*p, *n)).collect();
+    mesh_laid(at, facing, lay, paint, corners)
+}
+
+/// `mesh`, with how its texture lies at each corner.
+fn mesh_laid(
+    at: Vec<[f32; 3]>,
+    facing: Vec<[f32; 3]>,
+    lay: Vec<([f32; 2], [f32; 4])>,
+    paint: Vec<[f32; 4]>,
+    corners: Indices,
+) -> Mesh {
+    let (uvs, tangents): (Vec<_>, Vec<_>) = lay.into_iter().unzip();
     // only the graphics card keeps them
     Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -190,15 +210,16 @@ fn mesh(at: Vec<[f32; 3]>, facing: Vec<[f32; 3]>, paint: Vec<[f32; 4]>, corners:
 }
 
 pub fn to_mesh(m: &MeshData) -> Mesh {
-    let shade = |i: usize| m.tints.get(i).copied().unwrap_or(1.0);
-    let paint = (0..m.positions.len()).map(|i| [shade(i), shade(i), shade(i), 1.0]);
+    let paint = (0..m.positions.len()).map(|i| {
+        let [r, g, b] = m.paint.get(i).copied().unwrap_or([1.0; 3]);
+        [r, g, b, 1.0]
+    });
+    let (at, facing) = (m.positions.clone(), m.normals.clone());
     let corners = Indices::U32(m.indices.clone());
-    mesh(
-        m.positions.clone(),
-        m.normals.clone(),
-        paint.collect(),
-        corners,
-    )
+    if m.lay.len() == at.len() {
+        return mesh_laid(at, facing, m.lay.clone(), paint.collect(), corners);
+    }
+    mesh(at, facing, paint.collect(), corners)
 }
 
 /// A plant, or what covers a hedge or lawn.

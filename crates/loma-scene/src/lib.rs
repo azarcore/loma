@@ -7,6 +7,7 @@ mod ground;
 mod house;
 mod lines;
 mod noise;
+mod parts;
 mod plants;
 mod surfaces;
 mod textures;
@@ -50,6 +51,12 @@ pub enum SurfaceKind {
     FloorStone,
     Furniture,
     Stairs,
+    Fabric,
+    Timber,
+    /// Painted wood, china and the like.
+    Painted,
+    Metal,
+    Glass,
 }
 
 /// Triangles with one normal per vertex (flat shaded), in metres.
@@ -60,8 +67,11 @@ pub struct MeshData {
     pub indices: Vec<u32>,
     pub color: Rgba,
     pub kind: SurfaceKind,
-    /// How light each corner is (1 is as `color`), or empty.
-    pub tints: Vec<f32>,
+    /// What `color` is multiplied by at each corner (linear light), or empty.
+    pub paint: Vec<[f32; 3]>,
+    /// How the texture lies at each corner: where on it (metres), and the
+    /// way it runs with its handedness. Empty: as `on_surface` says.
+    pub lay: Vec<([f32; 2], [f32; 4])>,
 }
 
 /// A plant standing on the ground at its mature size (metres).
@@ -161,7 +171,8 @@ impl MeshBuilder {
             indices: self.indices,
             color,
             kind,
-            tints: Vec::new(),
+            paint: Vec::new(),
+            lay: Vec::new(),
         }
     }
 }
@@ -220,7 +231,12 @@ pub fn natural_color(kind: SurfaceKind) -> Option<Rgba> {
         SurfaceKind::Wall
         | SurfaceKind::HouseWall
         | SurfaceKind::Furniture
-        | SurfaceKind::Stairs => return None,
+        | SurfaceKind::Stairs
+        | SurfaceKind::Fabric
+        | SurfaceKind::Timber
+        | SurfaceKind::Painted
+        | SurfaceKind::Metal
+        | SurfaceKind::Glass => return None,
     };
     Some([r, g, b, 1.0])
 }
@@ -419,7 +435,7 @@ pub fn build_with(doc: &Document, growth: Growth) -> Scene {
     scene.cover = plants::cover(&scene.meshes, growth);
     for m in &mut scene.meshes {
         if m.kind == SurfaceKind::Hedge {
-            m.tints = vec![plants::BEHIND; m.positions.len()];
+            m.paint = vec![[plants::BEHIND; 3]; m.positions.len()];
         }
     }
     for o in plants {
@@ -1204,7 +1220,7 @@ mod tests {
             let g = &s.meshes[0];
             assert_eq!(g.kind, SurfaceKind::Ground);
             assert!(g.positions.len() < 6_000, "{} corners", g.positions.len());
-            assert_eq!(g.tints.len(), g.positions.len());
+            assert_eq!(g.paint.len(), g.positions.len());
             assert!(g.positions.iter().all(|p| p[1] == -0.01));
             for axis in [0, 2] {
                 let far = [w, 0.0, h][axis] as f32 / 1000.0;
@@ -1217,7 +1233,7 @@ mod tests {
                 .iter()
                 .find(|m| m.kind == SurfaceKind::Plot)
                 .unwrap();
-            assert!(plot.positions[0][1] > -0.01 && plot.tints.is_empty());
+            assert!(plot.positions[0][1] > -0.01 && plot.paint.is_empty());
         }
     }
 
