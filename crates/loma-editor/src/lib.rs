@@ -131,6 +131,7 @@ pub mod plan_labels;
 pub mod plant_key;
 pub mod print;
 pub mod reminders;
+pub mod roofs;
 pub mod rooms;
 pub mod search;
 pub mod sensors;

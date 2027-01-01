@@ -1531,6 +1531,7 @@ impl EditorState {
             rooms.merged.then_some(crate::strings::EN.rooms_merged)
         };
         extra.extend(rooms.commands);
+        extra.extend(crate::roofs::follow(before, &after));
         if extra.is_empty() {
             return Ok((cmd, None));
         }

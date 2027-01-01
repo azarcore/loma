@@ -322,7 +322,9 @@ impl EditorState {
                     index: top + i,
                 }
             });
-        let mut commands: Vec<Command> = too_tall.chain(walls).collect();
+        // the roof goes up with the walls it stood on
+        let roofs = crate::roofs::moved_to(doc, below, Some(id));
+        let mut commands: Vec<Command> = too_tall.chain(walls).chain(roofs).collect();
         commands.insert(0, floors.command());
         let empty = outer.is_empty();
         if !self.execute(Command::Batch { commands }, now_ms) {
@@ -346,9 +348,17 @@ impl EditorState {
             floors.ground = None;
         }
         let below = floor_below(self.doc(), id);
+        // the top floor's roof comes down onto the one below
+        let top = at == floors.above.len();
+        let roofs = match top {
+            true => crate::roofs::moved_to(self.doc(), Some(id), below),
+            false => Vec::new(),
+        };
         let commands = (self.doc().objects.iter())
             .filter(|o| o.storey == Some(id))
+            .filter(|o| !(top && matches!(o.kind, ObjectKind::Roof { .. })))
             .map(|o| Command::Delete { id: o.id })
+            .chain(roofs)
             .chain([floors.command()])
             .collect();
         let shown = self.floor;
