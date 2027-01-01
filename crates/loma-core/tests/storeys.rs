@@ -6,8 +6,8 @@ use loma_core::command::{Command, CommandError};
 use loma_core::geometry::Point;
 use loma_core::io::{from_json, to_json};
 use loma_core::model::{
-    DEFAULT_CEILING, Document, DoorStyle, Object, ObjectId, ObjectKind, OpeningKind, PlantCategory,
-    PlantSymbol, Storey, StoreyId, WallAnchor,
+    Covering, DEFAULT_CEILING, Document, DoorStyle, Object, ObjectId, ObjectKind, OpeningKind,
+    PlantCategory, PlantSymbol, RoofStyle, Storey, StoreyId, WallAnchor,
 };
 use loma_core::query::{floor_below, floor_view, house_outlines, outer_walls, up_to};
 
@@ -267,6 +267,26 @@ fn up_to_leaves_the_lower_floors() {
     assert_eq!(ids(&up_to(&d, b)), [shrub, below, upper, top]);
     // what is left still saves and opens
     assert_eq!(from_json(&to_json(&cut).unwrap()).unwrap(), cut);
+}
+
+#[test]
+fn up_to_takes_off_the_roof_over_it() {
+    let mut d = with_floors(2500., &[2400.]);
+    let a = Some(d.storeys[0].id);
+    let roof = || ObjectKind::Roof {
+        center: Point::ZERO,
+        length: 8000.,
+        width: 6000.,
+        rotation: 0.,
+        style: RoofStyle::Gable,
+        pitch: 35.,
+        overhang: 300.,
+        covering: Covering::Tiles,
+    };
+    let lean_to = add(&mut d, None, roof());
+    let _main = add(&mut d, a, roof());
+    assert_eq!(ids(&up_to(&d, a)), [lean_to]);
+    assert_eq!(ids(&up_to(&d, None)), []);
 }
 
 #[test]

@@ -25,10 +25,16 @@ pub enum Pattern {
     Plaster,
     Weave,
     Ripples,
+    /// Curved clay tiles in rows, each row over the next.
+    RoofTiles,
+    Slates,
+    /// Sheets of metal with raised seams down the slope.
+    Seams,
+    Felt,
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 12] = [
+    pub const ALL: [Pattern; 16] = [
         Pattern::Turf,
         Pattern::Soil,
         Pattern::Gravel,
@@ -41,6 +47,10 @@ impl Pattern {
         Pattern::Plaster,
         Pattern::Weave,
         Pattern::Ripples,
+        Pattern::RoofTiles,
+        Pattern::Slates,
+        Pattern::Seams,
+        Pattern::Felt,
     ];
 }
 
@@ -64,6 +74,10 @@ pub fn pattern(kind: SurfaceKind) -> Option<(Pattern, f32)> {
         SurfaceKind::Water => (Pattern::Ripples, 2.0),
         SurfaceKind::Timber => (Pattern::Grain, 1.2),
         SurfaceKind::Fabric => (Pattern::Weave, 0.4),
+        SurfaceKind::RoofTiles => (Pattern::RoofTiles, 2.4),
+        SurfaceKind::Slate => (Pattern::Slates, 2.4),
+        SurfaceKind::RoofMetal => (Pattern::Seams, 2.0),
+        SurfaceKind::Felt => (Pattern::Felt, 2.0),
         SurfaceKind::Hedge | SurfaceKind::Painted | SurfaceKind::Metal | SurfaceKind::Glass => {
             return None;
         }
@@ -232,6 +246,37 @@ fn stones(size: usize, nx: usize, ny: usize, shifted: bool, joint: f32) -> Vec<(
         .collect()
 }
 
+/// Where a pixel is on its tile or slate: 0..1 across it and down it, and a
+/// number per tile.
+struct Laid {
+    across: f32,
+    down: f32,
+    own: f32,
+}
+
+/// `ny` rows of `nx` tiles, every other row shifted when `shifted`.
+fn rows(size: usize, nx: usize, ny: usize, shifted: bool) -> Vec<Laid> {
+    (0..size * size)
+        .map(|k| {
+            let y = (k / size) as f32 * ny as f32 / size as f32;
+            let row = y as usize;
+            let half = if shifted && row % 2 == 1 { 0.5 } else { 0.0 };
+            let x = (k % size) as f32 * nx as f32 / size as f32 + half;
+            Laid {
+                across: x.fract(),
+                down: y.fract(),
+                own: hash((x as usize % nx) as i32, row as i32, 9),
+            }
+        })
+        .collect()
+}
+
+/// The shade a row casts on the top of the next: `dark` at first, gone after
+/// `far`.
+fn under(down: f32, far: f32, dark: f32) -> f32 {
+    dark + (1.0 - dark) * ease((down / far).min(1.0))
+}
+
 /// The grain of wood running from left to right.
 fn grain(size: usize) -> Layer {
     let (long, fine) = (noise(size, 5, 110, 60), noise(size, 14, 240, 61));
@@ -362,6 +407,66 @@ fn recipe(p: Pattern, n: usize) -> (Vec<[f32; 3]>, Layer, f32) {
             (color.collect(), over, 1.2)
         }
         Pattern::Ripples => (vec![grey(0.95); n * n], rough(n, 5, 3, 90), 1.3),
+        // the top of these pictures is up the slope
+        Pattern::RoofTiles => {
+            let all = rows(n, 8, 8, false);
+            let worn = rough(n, 8, 4, 100);
+            let both = || all.iter().zip(&worn);
+            let color = both().map(|(t, w)| {
+                let round = 0.5 - 0.5 * (t.across * std::f32::consts::TAU).cos();
+                let v = (0.74 + 0.12 * (t.own - 0.5) + 0.12 * (w - 0.5))
+                    * (0.70 + 0.30 * round)
+                    * under(t.down, 0.12, 0.55);
+                [v, v * (0.97 + 0.05 * t.own), v * (0.93 + 0.1 * t.own)]
+            });
+            let height = both().map(|(t, w)| {
+                let round = 0.5 - 0.5 * (t.across * std::f32::consts::TAU).cos();
+                2.6 * round + 0.55 * t.down + 0.2 * w
+            });
+            (color.collect(), height.collect(), 2.0)
+        }
+        Pattern::Slates => {
+            let all = rows(n, 8, 12, true);
+            let worn = rough(n, 8, 5, 110);
+            let both = || all.iter().zip(&worn);
+            let side = |t: &Laid| (t.across.min(1.0 - t.across) / 0.02).min(1.0);
+            let color = both().map(|(t, w)| {
+                let v = (0.72 + 0.16 * (t.own - 0.5) + 0.16 * (w - 0.5))
+                    * (0.55 + 0.45 * side(t))
+                    * under(t.down, 0.14, 0.45);
+                [v * (0.98 + 0.05 * t.own), v, v]
+            });
+            let height = both().map(|(t, w)| 0.5 * t.down + 0.3 * side(t) + 0.35 * w);
+            (color.collect(), height.collect(), 1.6)
+        }
+        Pattern::Seams => {
+            let worn = rough(n, 6, 4, 120);
+            // four seams, each a narrow ridge
+            let ridge = |k: usize| {
+                let x = ((k % n) as f32 * 4.0 / n as f32 + 0.5).fract();
+                (1.0 - (x - 0.5).abs() / 0.03).max(0.0)
+            };
+            let color = worn.iter().enumerate();
+            let color = color.map(|(k, w)| {
+                let x = ((k % n) as f32 * 4.0 / n as f32 + 0.5).fract();
+                let shade = 1.0 - 0.35 * (1.0 - (x - 0.56).abs() / 0.04).max(0.0);
+                grey((0.84 + 0.1 * (w - 0.5) + 0.1 * ridge(k)) * shade)
+            });
+            let height = (worn.iter().enumerate()).map(|(k, w)| 3.0 * ridge(k) + 0.1 * w);
+            (color.collect(), height.collect(), 1.2)
+        }
+        Pattern::Felt => {
+            let grit = noise(n, n / 2, n / 2, 130);
+            let worn = rough(n, 6, 4, 131);
+            // two widths, the upper one over the lower
+            let lap = |k: usize| ((k / n) as f32 * 2.0 / n as f32).fract();
+            let both = || grit.iter().zip(&worn).enumerate();
+            let color = both().map(|(k, (g, w))| {
+                grey((0.72 + 0.3 * (g - 0.5) + 0.16 * (w - 0.5)) * under(lap(k), 0.02, 0.6))
+            });
+            let height = both().map(|(k, (g, w))| 0.35 * g + 0.2 * w + 0.5 * lap(k));
+            (color.collect(), height.collect(), 1.2)
+        }
     }
 }
 

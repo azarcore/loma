@@ -1222,6 +1222,61 @@ const checks = {
     await rests();
     check("no errors", errors.length === 0, errors);
   },
+
+  /** One click puts a roof on a house: in 3D it is there, comes off to look in, and is kept. */
+  async roof(context) {
+    const { page, errors, opened, close, ready, look, rests } = await in3d(context);
+    const file = JSON.parse(design("Roof"));
+    const thing = (n, kind) => ({ ...onRect(file, n, "plot_boundary", null, 0, 0, 1, 1), name: kind.type, kind });
+    const corners = [[1000, 1500], [7000, 1500], [7000, 6500], [1000, 6500]].map(([x, y]) => ({ x, y }));
+    const walls = corners.map((start, i) => thing(i + 3, { type: "wall", start, end: corners[(i + 1) % 4], thickness: 200, height: 2500 }));
+    await drop(page, JSON.stringify({ ...file, storeys: [], objects: [onRect(file, 1, "plot_boundary", null, 0, 0, 8000, 8000), ...walls] }));
+    await page.setViewportSize({ width: 1360, height: 830 });
+    await page.getByRole("button", { name: "House", exact: true }).first().click();
+    await sleep(300);
+    await page.keyboard.press("p");
+    const { at, zoom } = await plot(page);
+    await page.mouse.click(at.left + 3000 * zoom, at.top + 3000 * zoom);
+    await page.locator(".roof-fact").first().waitFor();
+    const facts = await page.locator(".roof-fact").allInnerTexts();
+    check("the panel says how high and how large", /\d m above/.test(facts[0]) && /^\d+(\.\d+)? m²/.test(facts[1]), facts);
+    await page.keyboard.press("Escape");
+    await until("the roof to be saved", async () => (await stored(page)).some((d) => d.objects === 6));
+
+    /** How much redder than blue the middle of the house is, as a share. */
+    const red = async () => {
+      const { mean: [r, , b] } = await look(0.42, 0.42, 0.16, 0.16);
+      return (r - b) / r;
+    };
+    const floor = (name) => page.locator(".view3d-floors").getByRole("button", { name, exact: true });
+    const show = async () => {
+      await page.keyboard.press("3");
+      await opened();
+      await ready();
+    };
+    await show();
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+    const on = await red();
+    check("tiles on the house", on > 0.3, on);
+    await floor("Ground floor").click();
+    await sleep(500);
+    await ready();
+    const off = await red();
+    check("the roof comes off", off < on - 0.15, [on, off]);
+    await floor("Whole house").click();
+    await sleep(500);
+    await ready();
+    check("and goes on again", Math.abs((await red()) - on) < 0.05);
+    await rests();
+    await close();
+
+    await page.reload();
+    await page.waitForSelector("svg.plan .obj.roof", { state: "attached" });
+    await show();
+    const again = await red();
+    check("it is kept", Math.abs(again - on) < 0.08, [on, again]);
+    check("no errors", errors.length === 0, errors);
+  },
   /** What is selected slides out from under its panel, and nothing else does. */
   async reveal(context) {
     const viewport = { width: 1360, height: 830 };
@@ -1365,6 +1420,7 @@ const checks = {
       bed: [...arrange, "Area", "Edges", "Type"],
       path: [...arrange, "Edges", "Length", "Width"],
       stairs: [...arrange, "L-shaped", "Layer", "Rotation", "Step depth", "Steps", "Straight", "U-shaped", "Width"],
+      roof: [...arrange, "Flat", "Felt", "Gable", "Hip", "Layer", "Length", "Metal", "Overhang", "Pitch", "Rotation", "Single slope", "Slate", "Tiles", "Turn the ridge", "Width"],
     };
     const page = await smallGarden(context);
     await page.setViewportSize({ width: 1360, height: 830 });
@@ -1403,6 +1459,14 @@ const checks = {
     await page.mouse.click(700, 500);
     await sleep(300);
     await all("stairs");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("p");
+    await page.mouse.move(420, 560);
+    await page.mouse.down();
+    await page.mouse.move(520, 640, { steps: 4 });
+    await page.mouse.up();
+    await sleep(300);
+    await all("roof");
 
     for (const size of PHONES) {
       const phone = await smallGarden(await onPhone(context, size));
@@ -1564,7 +1628,7 @@ function serve() {
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   let failed = 0;
   // 3D keeps every processor busy without a graphics chip, and the others count on quick answers
-  const last = ([name]) => ["natural", "plants", "home"].includes(name);
+  const last = ([name]) => ["natural", "plants", "home", "roof"].includes(name);
   const one = async ([name, run]) => {
     const context = await browser.newContext({ viewport: { width: 1360, height: 830 }, serviceWorkers: "block" });
     context.setDefaultTimeout(8000);

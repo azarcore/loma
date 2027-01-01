@@ -66,14 +66,16 @@ pub fn floor_view(doc: &Document, floor: Option<StoreyId>) -> Cow<'_, Document> 
     }))
 }
 
-/// The design without the floors above `floor`.
+/// The design without the floors above `floor` and the roof over it, to look
+/// in. Roofs over lower floors stay.
 pub fn up_to(doc: &Document, floor: Option<StoreyId>) -> Document {
     let kept = floor
         .and_then(|id| doc.storeys.iter().position(|s| s.id == id))
         .map_or(0, |i| i + 1);
     let storeys = &doc.storeys[..kept];
     let mut out = cut(doc, |o| {
-        o.storey.is_none_or(|f| storeys.iter().any(|s| s.id == f))
+        let over = o.storey == floor && matches!(o.kind, ObjectKind::Roof { .. });
+        !over && o.storey.is_none_or(|f| storeys.iter().any(|s| s.id == f))
     });
     if kept < doc.storeys.len() {
         // as high as it was, so its stairs keep their steps
